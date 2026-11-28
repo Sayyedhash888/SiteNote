@@ -1,5 +1,5 @@
 const $ = id => document.getElementById(id);
-const root = '/__scopeshield_notebook';
+const root = '/__sitenote_notebook';
 const reviewRoute = /^\/(owner|r)\/([^/]+)\/?$/.exec(location.pathname);
 const key = reviewRoute?.[2];
 const reviewApi = '/api/session/' + encodeURIComponent(key || '');
@@ -25,7 +25,7 @@ async function api(path, body) {
     throw Error('The notebook could not be reached. Check your connection and try again.');
   }
   const data = await response.json().catch(() => ({}));
-  if (!response.ok) throw Object.assign(Error(data.error || 'ScopeShield could not complete this request. Try again.'), { status: response.status, note: data.note });
+  if (!response.ok) throw Object.assign(Error(data.error || 'SiteNote could not complete this request. Try again.'), { status: response.status, note: data.note });
   return data;
 }
 function newId() { return crypto.randomUUID(); }
@@ -107,7 +107,8 @@ function strokeOverlay(strokes, width, height) {
   }
   return overlay;
 }
-function snapshotFigure(label, snapshot, strokes = []) {
+function snapshotFigure(label, snapshot, { strokes = [], text, textPosition, textAnnotations } = {}) {
+  const labels = textAnnotations || (textPosition ? [{ text, position: textPosition }] : []);
   const figure = node('figure', 'snapshot');
   figure.append(node('figcaption', '', snapshot ? `${label} · ${snapshot.viewport.width} × ${snapshot.viewport.height}` : label));
   if (!snapshot) {
@@ -121,7 +122,7 @@ function snapshotFigure(label, snapshot, strokes = []) {
   }
   const container = node('div', 'snapshot-image');
   const image = node('img');
-  image.alt = label + (strokes.length ? ', with reviewer marks' : '');
+  image.alt = label + (strokes.length || labels.length ? ', with reviewer annotations' : '');
   image.width = snapshot.width;
   image.height = snapshot.height;
   image.addEventListener('error', () => {
@@ -131,11 +132,16 @@ function snapshotFigure(label, snapshot, strokes = []) {
   image.src = snapshot.url || root + reviewApi + '/snapshots/' + snapshot.id;
   container.append(image);
   if (strokes.length) container.append(strokeOverlay(strokes, snapshot.width, snapshot.height));
+  for (const { text: value, position } of labels) {
+    const annotation = node('span', 'snapshot-text', value);
+    positionNoteLabel(annotation, position);
+    container.append(annotation);
+  }
   figure.append(container);
   return figure;
 }
 function comparison(container, note, after = note.after) {
-  container.replaceChildren(snapshotFigure('Before', note.before, note.strokes));
+  container.replaceChildren(snapshotFigure('Before', note.before, note));
   if (after) container.append(snapshotFigure('After', after));
   if (note.before && after && !screenshots.matches(after.width, after.height, note.before)) {
     container.append(node('p', 'hint', 'The snapshots have different proportions. Each is shown at its original aspect ratio.'));
@@ -156,11 +162,14 @@ function renderNotes() {
   const focused = list.contains(document.activeElement) ? document.activeElement : null;
   const openHistory = new Set([...list.querySelectorAll('details[open]')].map(item => item.closest('article').dataset.id));
   $('count').textContent = state.notes.length;
+  $('notes-count').textContent = state.notes.length;
+  $('notes-count').hidden = !state.notes.length;
   $('search').hidden = state.notes.length < 5 && !$('search').value;
   for (const button of document.querySelectorAll('[data-filter]')) button.setAttribute('aria-pressed', String(button.dataset.filter === filter));
   const search = $('search').value.trim().toLocaleLowerCase();
   const notes = state.notes.filter(note => (filter === 'all' || filter === note.status) &&
-    (!search || [note.text, ...note.history.map(event => event.feedback || '')].some(text => text.toLocaleLowerCase().includes(search))));
+    (!search || [note.text, ...(note.textAnnotations || []).map(label => label.text),
+      ...note.history.map(event => event.feedback || '')].some(text => text.toLocaleLowerCase().includes(search))));
   const cards = [];
   if (!notes.length) {
     const blank = node('div', 'empty-notes');
@@ -178,6 +187,12 @@ function renderNotes() {
     author.append(timestamp);
     meta.append(author, node('span', 'badge', statusName(note.status)));
     card.append(meta, node('p', '', note.text));
+    const labels = (note.textAnnotations || []).map(label => label.text);
+    if (labels.length && labels.join('\n') !== note.text) {
+      const annotations = node('ul', 'note-annotations');
+      for (const label of labels) annotations.append(node('li', '', label));
+      card.append(annotations);
+    }
     function button(label, id, click, strong = false) {
       const control = node('button', 'button' + (strong ? ' dark' : ''), label);
       control.type = 'button';
@@ -196,12 +211,17 @@ function renderNotes() {
         compare(note.after ? 'Snapshot comparison' : note.before ? 'Before snapshot' : 'Earlier drawing', note.after);
       }));
     }
-    if (state.role === 'owner' && note.status === 'open') {
-      card.append(button('Mark fixed', 'fixed', event => openAction('fixed', note, event.currentTarget), true));
+    if (state.local && markupTarget(note)) {
+      card.append(button('Show on site', 'jump', () => jumpToMarkup('note:' + note.id, note)));
     }
-    if (state.role === 'guest' && note.status === 'fixed' && note.after) {
-      card.append(button('Looks good', 'approved', event => openAction('approved', note, event.currentTarget), true),
-        button('Needs more work', 'open', event => openAction('open', note, event.currentTarget)));
+    if (state.role === 'owner' && (note.status === 'open' || (note.status === 'fixed' && !note.after))) {
+      card.append(button(note.status === 'fixed' ? 'Attach after snapshot' : 'Mark fixed', 'fixed',
+        event => openAction('fixed', note, event.currentTarget), true));
+    }
+    if (note.status === 'fixed' && !note.after) card.append(node('p', 'hint', 'Waiting for an after snapshot before approval.'));
+    if (state.role === 'guest' && note.status === 'fixed') {
+      if (note.after) card.append(button('Looks good', 'approved', event => openAction('approved', note, event.currentTarget), true));
+      card.append(button('Needs more work', 'open', event => openAction('open', note, event.currentTarget)));
     }
     if (note.history.length || note.legacy) {
       const details = node('details');
@@ -214,9 +234,11 @@ function renderNotes() {
           'Imported from the demo. Attach an after snapshot to request approval.' : 'Imported from the demo without a before snapshot.'));
       }
       for (const event of note.history) {
-        const description = event.to === 'fixed' ? 'marked fixed' : event.to === 'open' ? 'requested more work' : 'approved';
+        const description = event.evidence ? 'attached after snapshot' :
+          event.to === 'fixed' ? 'marked fixed' : event.to === 'open' ? 'requested more work' : 'approved';
         const entry = node('li', '', roleName(event.by) + ' ' + description + ' · ' + dateLabel(event.at));
         if (event.feedback) entry.append(node('p', '', event.feedback));
+        if (event.summary) entry.append(node('p', '', event.summary));
         if (event.snapshot && event.snapshot.id !== note.after?.id) {
           entry.append(button('View earlier fix', 'history-' + event.snapshot.id, () => compare('Earlier fix', event.snapshot)));
         }
@@ -243,11 +265,13 @@ let pending = {};
 let draftReady = false;
 function persist() {
   if (!draftReady) return;
+  queueLiveDraft();
   const text = $('note').value;
   const strokes = preview.draft();
-  const hasDraft = text || strokes.length || Object.keys(pending).length;
+  const textAnnotations = preview.textDraft();
+  const hasDraft = text || strokes.length || textAnnotations.length || Object.keys(pending).length;
   try {
-    if (hasDraft) sessionStorage.setItem(draftKey, JSON.stringify({ text, strokes, pending: Object.entries(pending) }));
+    if (hasDraft) sessionStorage.setItem(draftKey, JSON.stringify({ text, strokes, textAnnotations, pending: Object.entries(pending) }));
     else sessionStorage.removeItem(draftKey);
     changeText($('draft-status'), hasDraft ? 'Draft kept in this tab' : '');
   } catch {
@@ -255,28 +279,137 @@ function persist() {
   }
   $('note-length').textContent = text.length + ' / 500';
 }
-const preview = createPreview({ changed: persist, notify: statusMessage, health: renderPreviewStatus });
+const preview = createPreview({
+  changed: persist, moved: queueLiveDraft, resized: () => { queueLiveDraft(); renderLiveDrafts(); },
+  notify: statusMessage, health: renderPreviewStatus, editingText: () => setNotesOpen(false), liveChanged: renderLiveDrafts
+});
 function restoreDraft() {
   draftKey = 'scopeshield.draft.' + state.draftId;
   try {
     const saved = JSON.parse(sessionStorage.getItem(draftKey));
     if (saved) {
-      $('note').value = saved.text || '';
+      setDraftText(saved.text || '');
       pending = Object.fromEntries(saved.pending || []);
       preview.restore(saved.strokes || []);
+      preview.restoreText(saved.textAnnotations || []);
     }
   } catch {}
   draftReady = true;
   persist();
 }
-$('note').addEventListener('input', () => { $('note-error').textContent = ''; persist(); });
-$('focus-note').onclick = () => $('note').focus();
+function setDraftText(value) {
+  $('note').value = value;
+}
+function draftNoteText() {
+  return $('note').value.trim() || preview.textAnnotations().map(label => label.text).join('\n').slice(0, 500).trim();
+}
+$('note').addEventListener('input', () => {
+  $('note-error').textContent = '';
+  persist();
+});
+
+function setNotesOpen(open) {
+  $('review-panel').hidden = !open;
+  $('toggle-notes').setAttribute('aria-expanded', String(open));
+}
+$('toggle-notes').onclick = () => {
+  const open = $('review-panel').hidden;
+  setNotesOpen(open);
+  if (open) $('close-notes').focus();
+};
+function closeNotes() {
+  setNotesOpen(false);
+  const addNote = $('quick-attach').hidden ? $('focus-note') : $('quick-attach');
+  (previewFullscreen() ? addNote : $('toggle-notes')).focus();
+}
+$('close-notes').onclick = closeNotes;
+$('review-panel').addEventListener('keydown', event => {
+  if (event.key === 'Escape') { event.preventDefault(); closeNotes(); }
+});
+$('focus-note').onclick = () => {
+  setNotesOpen(true);
+  $('note').focus();
+};
+function startNote(opener) {
+  if (!draftNoteText()) {
+    const message = 'Describe the change before attaching a snapshot.';
+    if (opener === $('quick-attach')) {
+      $('text-mode').click();
+      return statusMessage(message);
+    }
+    return fieldError('note', message, 'note-error');
+  }
+  $('note-error').textContent = '';
+  openAction('add', null, opener);
+}
+$('quick-attach').onclick = () => startNote($('quick-attach'));
 $('note-form').onsubmit = event => {
   event.preventDefault();
-  if (!$('note').value.trim()) return fieldError('note', 'Describe the change before attaching a snapshot.', 'note-error');
-  $('note-error').textContent = '';
-  openAction('add', null, $('review-note'));
+  startNote($('review-note'));
 };
+
+function previewFullscreen() {
+  return document.body.classList.contains('preview-fullscreen');
+}
+let switchingFullscreen = false, nativeFullscreen = false;
+function showPreviewFullscreen(active) {
+  if (previewFullscreen() === active) return;
+  const focus = document.activeElement;
+  document.body.classList.toggle('preview-fullscreen', active);
+  $('exit-fullscreen').hidden = !active;
+  if (active) {
+    setNotesOpen(false);
+    if (focus?.closest('.preview-toolbar, .review-panel, .top')) $('browse').focus({ preventScroll: true });
+  } else if (focus === $('exit-fullscreen')) $('enter-fullscreen').focus({ preventScroll: true });
+}
+async function togglePreviewFullscreen() {
+  if (switchingFullscreen || $('workspace').hidden || document.querySelector('dialog[open]') ||
+      document.body.classList.contains('capturing')) return;
+  switchingFullscreen = true;
+  try {
+    if (previewFullscreen()) {
+      if (nativeFullscreen && document.fullscreenElement) await document.exitFullscreen();
+      showPreviewFullscreen(false);
+    } else {
+      if (document.fullscreenEnabled) {
+        try {
+          await document.documentElement.requestFullscreen();
+          nativeFullscreen = document.fullscreenElement === document.documentElement;
+        } catch { nativeFullscreen = false; }
+      }
+      showPreviewFullscreen(true);
+    }
+  } finally { switchingFullscreen = false; }
+}
+document.addEventListener('fullscreenchange', () => {
+  if (nativeFullscreen && document.fullscreenElement !== document.documentElement) {
+    nativeFullscreen = false;
+    showPreviewFullscreen(false);
+  }
+});
+$('enter-fullscreen').onclick = $('exit-fullscreen').onclick = togglePreviewFullscreen;
+let firstF = 0, fPresses = 0;
+window.addEventListener('blur', () => { fPresses = 0; });
+window.addEventListener('keydown', event => {
+  if ($('workspace').hidden || event.defaultPrevented || event.isComposing ||
+      event.ctrlKey || event.altKey || event.metaKey || event.shiftKey ||
+      document.querySelector('dialog[open]') || event.target.closest?.('input, textarea, select, [contenteditable], [role="textbox"]')) {
+    fPresses = 0;
+    return;
+  }
+  if (event.key === 'Escape' && previewFullscreen()) {
+    event.preventDefault();
+    togglePreviewFullscreen();
+  }
+  if (event.key.toLowerCase() !== 'f') { fPresses = 0; return; }
+  if (event.repeat) return;
+  if (!fPresses || event.timeStamp - firstF > 900) { firstF = event.timeStamp; fPresses = 0; }
+  if (++fPresses === 3) {
+    fPresses = 0;
+    event.preventDefault();
+    togglePreviewFullscreen();
+  }
+});
 
 async function copy(input, success, status) {
   try {
@@ -288,13 +421,48 @@ async function copy(input, success, status) {
     status.textContent = 'Press Ctrl+C or Command+C to copy the selected text.';
   }
 }
+let changingClientAccess = false;
+function renderClientAccess() {
+  const active = !!state.guest;
+  $('client-access-description').textContent = active ? 'Anyone with this client link can add feedback and approve fixes.' :
+    'Client access is off. Create a new link when you’re ready to invite a client again.';
+  $('share-link').value = active ? location.origin + '/r/' + state.guest : '';
+  for (const id of ['client-link-fields', 'copy-link', 'end-client-access']) $(id).hidden = !active;
+  $('new-client-link').hidden = active;
+  $('confirm-client-access').hidden = true;
+  $('client-access-actions').hidden = false;
+}
 $('share').onclick = () => {
-  $('share-link').value = location.origin + '/r/' + state.guest;
-  $('share-hint').textContent = ['127.0.0.1', 'localhost', '[::1]'].includes(location.hostname) ?
-    'This link works on this computer. To invite someone remotely, use a hosted HTTPS notebook.' : '';
+  renderClientAccess();
+  $('share-hint').textContent = state.guest && ['127.0.0.1', 'localhost', '[::1]'].includes(location.hostname) ?
+    'This localhost link works on this computer. Use a hosted HTTPS notebook to invite someone remotely.' : '';
   $('share-dialog').showModal();
 };
 $('copy-link').onclick = () => copy($('share-link'), 'Copied. Share this link privately.', $('share-hint'));
+$('end-client-access').onclick = () => {
+  $('client-access-actions').hidden = true;
+  $('confirm-client-access').hidden = false;
+  $('cancel-end-client').focus();
+};
+$('cancel-end-client').onclick = () => { renderClientAccess(); $('end-client-access').focus(); };
+async function changeClientAccess(action, button) {
+  if (changingClientAccess) return;
+  changingClientAccess = button.disabled = true;
+  try {
+    const result = await api(reviewApi + '/client-access', { action, guest: state.guest });
+    state.guest = result.guest;
+    renderClientAccess();
+    changeText($('share-hint'), result.guest ? 'New client link ready.' : 'Client access ended.');
+    (result.guest ? $('copy-link') : $('new-client-link')).focus();
+  } catch (error) {
+    changeText($('share-hint'), error.message);
+  } finally {
+    changingClientAccess = button.disabled = false;
+    refreshState();
+  }
+}
+$('confirm-end-client').onclick = event => changeClientAccess('end', event.currentTarget);
+$('new-client-link').onclick = event => changeClientAccess('invite', event.currentTarget);
 function updateCommand() {
   const port = $('bridge-port').valueAsNumber;
   const valid = Number.isInteger(port) && port >= 1 && port <= 65535;
@@ -309,7 +477,84 @@ $('bridge-port').oninput = () => {
   }
 };
 $('copy-command').onclick = () => copy($('command'), 'Command copied. Run it in your terminal.', $('setup-hint'));
+$('copy-mcp-config').onclick = () => copy($('mcp-config'), 'Config copied. Keep it private.', $('mcp-config-status'));
+
+function updateMcpConfig() {
+  const launcher = $('mcp-path').value.trim();
+  const valid = /^(?:[a-z]:[\\/]|\\\\|\/)/i.test(launcher);
+  $('copy-mcp-config').disabled = !valid;
+  if (!valid) { $('mcp-config').value = ''; return; }
+  const config = { command: 'node', args: [launcher], env: { SITENOTE_REVIEW_URL: location.origin + location.pathname } };
+  $('mcp-config').value = $('mcp-format').value === 'json' ? JSON.stringify({ mcpServers: { sitenote: config } }, null, 2) :
+    '[mcp_servers.sitenote]\ncommand = "node"\nargs = ' + JSON.stringify(config.args) +
+    '\nenv = { SITENOTE_REVIEW_URL = ' + JSON.stringify(config.env.SITENOTE_REVIEW_URL) + ' }';
+}
+$('mcp-path').oninput = $('mcp-format').onchange = updateMcpConfig;
+
+const packetPath = root + reviewApi + '/packet';
+let packetBlob, packetRequest, offeredPacket, pendingPacket;
+
+function packetPreference() { return 'sitenote.autoPacket.' + state.draftId; }
+$('auto-packet').onchange = event => {
+  if (!state) return;
+  try { localStorage.setItem(packetPreference(), String(event.target.checked)); } catch {}
+};
+window.addEventListener('storage', event => {
+  if (state?.role === 'owner' && event.key === packetPreference()) $('auto-packet').checked = event.newValue !== 'false';
+});
+
+function dismissPacket() {
+  $('packet-banner').hidden = true;
+  if (packetBlob) URL.revokeObjectURL(packetBlob);
+  packetBlob = undefined;
+}
+$('packet-dismiss').onclick = dismissPacket;
+
+async function downloadPacket(version) {
+  if (version && (!/^[0-9a-f]{64}$/.test(version) || offeredPacket === version)) return;
+  if (!state || packetRequest) { if (version) pendingPacket = version; return; }
+  if (version && !$('auto-packet').checked) return;
+  if (version) offeredPacket = version;
+  packetRequest = true;
+  const button = $('download-packet');
+  button.disabled = true;
+  const retry = $('packet-retry');
+  try {
+    const response = await fetch(packetPath + (version ? '?version=' + version : ''), { signal: AbortSignal.timeout(90000) });
+    if (response.status === 204) return;
+    if (response.status === 404) throw Error('This SiteNote server does not have packet export.');
+    if (!response.ok || response.headers.get('Content-Type') !== 'application/zip') throw Error();
+    const blob = await response.blob();
+    dismissPacket();
+    packetBlob = URL.createObjectURL(blob);
+    retry.href = packetBlob;
+    retry.download = /filename="?(sitenote-feedback(?:-[0-9a-f]{10})?\.zip)"?/.exec(response.headers.get('Content-Disposition'))?.[1] || 'sitenote-feedback.zip';
+    retry.onclick = null;
+    changeText($('packet-message'), 'Feedback packet ready. If the download didn’t start, use the button below.');
+    $('packet-banner').hidden = false;
+    if (!version || $('auto-packet').checked) retry.click();
+  } catch (error) {
+    dismissPacket();
+    retry.href = '#download-packet';
+    retry.removeAttribute('download');
+    retry.onclick = event => { event.preventDefault(); downloadPacket(); };
+    changeText($('packet-message'), error.message || 'The feedback packet could not be downloaded. Try again.');
+    $('packet-banner').hidden = false;
+  } finally {
+    packetRequest = false;
+    button.disabled = false;
+    startPendingPacket();
+  }
+}
+$('download-packet').onclick = () => downloadPacket();
+
+function startPendingPacket() {
+  const next = pendingPacket;
+  pendingPacket = undefined;
+  if (next) downloadPacket(next);
+}
 $('open-setup').onclick = () => {
+  setNotesOpen(true);
   $('bridge-box').open = true;
   $('bridge-box').querySelector('summary').focus();
 };
@@ -330,8 +575,19 @@ function render(next) {
   $('role-label').textContent = roleName(state.role);
   $('project').hidden = false;
   $('share').hidden = state.role !== 'owner';
-  document.title = state.name + ' · ScopeShield';
+  if (state.role === 'owner' && previous?.guest !== state.guest && $('share-dialog').open) renderClientAccess();
+  $('packet-empty-hint').hidden = state.role !== 'owner' || state.notes.some(note => note.before || note.after);
+  document.title = state.name + ' · SiteNote';
   if (!previous) {
+    const developer = state.role === 'owner';
+    for (const id of ['auto-packet-control', 'download-packet', 'mcp-setup']) $(id).hidden = !developer;
+    if (developer) {
+      $('download-mcp-launcher').href = root + reviewApi + '/mcp-launcher';
+      $('mcp-path').value = state.mcpScriptPath || '';
+      updateMcpConfig();
+      try { $('auto-packet').checked = localStorage.getItem(packetPreference()) !== 'false'; } catch {}
+      startPendingPacket();
+    }
     $('review-context').textContent = state.role === 'owner' ? 'Respond to feedback and send fixes for approval.' : 'Add feedback and check fixes here.';
     $('help-copy').textContent = state.local ?
       'Keep the local site and bridge running. If the preview shows a port error, start the site on that port and reload the preview. Sites that need cookies, storage, live-reload sockets, or streaming may work differently.' :
@@ -367,14 +623,152 @@ function render(next) {
     renderPreviewStatus();
   }
   if (!previous || JSON.stringify(previous.notes) !== JSON.stringify(state.notes)) renderNotes();
+  renderLiveDrafts();
   watchActionVersion();
 }
 
 let socket, reconnect, retrySync, refreshing = false, queued = false, terminated = false, wait = 800;
+let draftTimer, lastLiveDraft = 'null', liveReady = false;
+const liveDrafts = new Map();
+let preferredMarkup, draftCardsSignature;
+
+function markupTarget(item) {
+  return [...item.strokes, ...(item.textAnnotations || [])].find(mark => mark.witness?.page && mark.witness.context)?.witness;
+}
+
+function jumpToMarkup(id, item) {
+  if (!preview.focusTarget(markupTarget(item))) return statusMessage('Connect the local preview to jump to this markup.');
+  preferredMarkup = id;
+  const notesWereOpen = !$('review-panel').hidden;
+  setNotesOpen(false);
+  preview.setMode('browse');
+  if (notesWereOpen && id.startsWith('note:')) $('browse').focus({ preventScroll: true });
+  renderLiveDrafts();
+}
+
+function queueLiveDraft() {
+  if (!draftReady || state?.role !== 'guest' || !liveReady || draftTimer) return;
+  draftTimer = setTimeout(() => {
+    draftTimer = undefined;
+    if (!liveReady || socket?.readyState !== WebSocket.OPEN) return;
+    if (socket.bufferedAmount > 128 * 1024) return queueLiveDraft();
+    const viewport = preview.viewport();
+    if (!viewport.width || !viewport.height) return;
+    const strokes = preview.liveStrokes();
+    const textAnnotations = preview.textAnnotations(true).filter(item => item.witness || preview.isReady());
+    const text = $('note').value.trim();
+    const draft = strokes.length || textAnnotations.length || text ? { viewport, strokes, textAnnotations, text } : null;
+    const serialized = JSON.stringify(draft);
+    if (serialized === lastLiveDraft) return;
+    socket.send('{"type":"draft","draft":' + serialized + '}');
+    lastLiveDraft = serialized;
+  }, 80);
+}
+
+function renderLiveDrafts() {
+  const region = $('live-drafts');
+  const own = preview.viewport();
+  const planes = [], cards = [];
+  const drafts = [...liveDrafts].map(([id, item]) => ({ id: 'draft:' + id, item, live: true }));
+  const saved = (state?.local ? state.notes : []).filter(markupTarget).map(item => ({ id: 'note:' + item.id, item }));
+  const groups = [...drafts, ...saved];
+  groups.sort((first, second) => Number(second.id === preferredMarkup) - Number(first.id === preferredMarkup));
+  const targets = [];
+  for (const { id, live, item: group } of groups) {
+    group.strokes.forEach((item, index) => {
+      if (!live && !item.witness?.page) return;
+      if (item.witness) targets.push({ ...item.witness, id: id + ':s:' + index });
+    });
+    (group.textAnnotations || []).forEach((item, index) => {
+      if (!live && !item.witness?.page) return;
+      if (item.witness) targets.push({ ...item.witness, id: id + ':t:' + index });
+    });
+  }
+  const matched = preview.checkLiveTargets(targets);
+  function project(item, match) {
+    const source = item.witness;
+    if (!source || !match || !own.width || !own.height) return;
+    const [xScale, yScale] = match.size.map((value, index) => value / source.size[index]);
+    const scale = Math.sqrt(xScale * yScale);
+    if (scale < .3 || scale > 3 || Math.max(xScale, yScale) / Math.min(xScale, yScale) > 1.35) return;
+    const point = ([x, y]) => [
+      match.point[0] + (x - source.point[0]) * source.viewport.width / own.width * scale,
+      match.point[1] + (y - source.point[1]) * source.viewport.height / own.height * scale
+    ];
+    if (!item.points) return { ...item, position: point(item.position), alignment: item.position };
+    const size = item.size * Math.min(source.viewport.width, source.viewport.height) / Math.min(own.width, own.height) * scale;
+    return { size, points: item.points.map(point) };
+  }
+  function renderMarks(container, strokes, labels, width, height) {
+    if (strokes.length) container.append(strokeOverlay(strokes, width, height));
+    for (const { text, position, alignment } of labels) {
+      const label = node('span', 'snapshot-text', text);
+      positionNoteLabel(label, position);
+      if (alignment) label.style.translate = `-${alignment[0]}% -${alignment[1]}%`;
+      container.append(label);
+    }
+  }
+  for (const { id, live, item } of groups) {
+    const { strokes: originalStrokes, textAnnotations: originalLabels = [] } = item;
+    const projectedStrokes = originalStrokes.map((mark, index) => project(mark, matched.get(id + ':s:' + index)));
+    const projectedLabels = originalLabels.map((mark, index) => project(mark, matched.get(id + ':t:' + index)));
+    const strokes = projectedStrokes.filter(Boolean);
+    const labels = projectedLabels.filter(Boolean);
+    if ((strokes.length || labels.length) && own.width && own.height) {
+      const plane = node('div', 'live-draft-view');
+      plane.style.width = own.width + 'px';
+      plane.style.height = own.height + 'px';
+      renderMarks(plane, strokes, labels, own.width, own.height);
+      planes.push(plane);
+    }
+    if (live) cards.push({ id, item, strokes: originalStrokes.filter((_, index) => !projectedStrokes[index]),
+      labels: originalLabels.filter((_, index) => !projectedLabels[index]) });
+  }
+  region.hidden = !cards.length && !planes.length;
+  $('live-draft-marks').replaceChildren(...planes);
+  $('live-draft-caption').hidden = !cards.length;
+  changeText($('live-draft-status'), cards.length > 1 ? 'Live client drafts' : cards.length ? 'Live client draft' : '');
+  const context = $('live-draft-context');
+  context.hidden = !cards.some(card => card.strokes.length || card.labels.length);
+  changeText(context, state?.local ? 'Marks appear on the site when their target is visible.' : 'Client sketch from their preview.');
+  const signature = JSON.stringify(cards);
+  if (draftCardsSignature === signature) return;
+  draftCardsSignature = signature;
+  const focused = document.activeElement?.dataset.draftJump;
+  const list = $('live-draft-notes');
+  list.replaceChildren(...cards.map(({ id, item, strokes, labels }) => {
+    const card = node('div', 'live-draft-card');
+    const canJump = state?.local && markupTarget(item);
+    const content = canJump ? node('button', 'button live-draft-jump') : card;
+    if (canJump) {
+      content.type = 'button';
+      content.dataset.draftJump = id;
+      content.append(node('span', '', 'Jump to markup'));
+      content.onclick = () => jumpToMarkup(id, item);
+      card.append(content);
+    }
+    if (strokes.length || labels.length) {
+      const { width, height } = item.viewport;
+      const sketch = node('span', 'live-draft-sketch');
+      sketch.setAttribute('aria-hidden', 'true');
+      sketch.style.aspectRatio = width + ' / ' + height;
+      sketch.style.maxWidth = 126 * width / height + 'px';
+      renderMarks(sketch, strokes, labels, width, height);
+      content.append(sketch);
+    }
+    if (item.text) card.append(node('p', '', item.text));
+    if (item.textAnnotations.length) card.append(node('p', 'sr-only', item.textAnnotations.map(label => label.text).join('\n')));
+    return card;
+  }));
+  if (focused) [...list.querySelectorAll('button')].find(button => button.dataset.draftJump === focused)?.focus({ preventScroll: true });
+}
+
 function connection(text, online = false) {
   $('connection').hidden = false;
   $('connection').dataset.online = String(online);
   changeText($('connection'), text);
+  $('live-sharing').hidden = state?.role !== 'guest';
+  changeText($('live-sharing'), online ? 'Developer sees your draft live' : 'Draft stays here while offline');
 }
 function sessionMessage(title, message, retry) {
   $('session-message').hidden = false;
@@ -383,6 +777,26 @@ function sessionMessage(title, message, retry) {
   $('retry-session').hidden = !retry;
   $('home-link').hidden = retry;
 }
+function showReviewUnavailable(ended = false) {
+  if (terminated) return;
+  terminated = true;
+  liveReady = false;
+  clearTimeout(draftTimer);
+  clearTimeout(retrySync);
+  clearTimeout(reconnect);
+  socket?.close();
+  preview.setSource('', state?.local ?? false);
+  for (const dialog of document.querySelectorAll('dialog[open]')) dialog.close();
+  if (previewFullscreen()) {
+    showPreviewFullscreen(false);
+    if (nativeFullscreen && document.fullscreenElement) document.exitFullscreen().catch(() => {});
+  }
+  $('workspace').hidden = true;
+  $('connection').hidden = true;
+  sessionMessage(ended ? 'Client access ended' : 'Review link unavailable', ended ?
+    'Ask the developer for a new review link if you need to continue.' : 'Check the full link with the person who shared it.', false);
+  $('home-link').focus({ preventScroll: true });
+}
 async function refreshState() {
   if (terminated) return;
   if (refreshing) { queued = true; return; }
@@ -390,6 +804,7 @@ async function refreshState() {
   clearTimeout(retrySync);
   try {
     const next = await api(reviewApi);
+    if (terminated) return;
     if (!['owner', 'guest'].includes(next.role)) throw Error('The notebook returned an unexpected response.');
     const initializing = !state;
     $('session-message').hidden = true;
@@ -399,12 +814,9 @@ async function refreshState() {
     const live = socket?.readyState === WebSocket.OPEN;
     connection(live ? 'Live' : navigator.onLine ? 'Connecting' : 'Offline', live);
   } catch (error) {
+    if (terminated) return;
     if (error.status === 404) {
-      terminated = true;
-      socket?.close();
-      $('workspace').hidden = true;
-      $('connection').hidden = true;
-      sessionMessage('Review link unavailable', 'Check the full link with the person who shared it.', false);
+      showReviewUnavailable();
     } else {
       connection('Offline');
       if (!state) sessionMessage('Could not open this review', error.message, true);
@@ -424,11 +836,36 @@ function connect() {
   url.searchParams.set('key', key);
   socket = new WebSocket(url);
   socket.onmessage = event => {
-    if (event.data === '{"type":"ready"}') wait = 800;
-    refreshState();
+    let message;
+    try { message = JSON.parse(event.data); } catch { return; }
+    if (message.type === 'client_disconnected_packet_ready') {
+      if (reviewRoute[1] === 'owner') downloadPacket(message.version);
+      return;
+    }
+    if (message.type === 'draft') {
+      if (message.draft) liveDrafts.set(message.id, message.draft);
+      else liveDrafts.delete(message.id);
+      renderLiveDrafts();
+      return;
+    }
+    if (message.type === 'ready') {
+      wait = 800;
+      liveReady = true;
+      lastLiveDraft = 'null';
+      queueLiveDraft();
+    }
+    if (message.type === 'ready' || message.type === 'changed') refreshState();
   };
-  socket.onclose = () => {
+  socket.onclose = event => {
+    liveReady = false;
+    clearTimeout(draftTimer);
+    draftTimer = undefined;
+    if (liveDrafts.size) {
+      liveDrafts.clear();
+      renderLiveDrafts();
+    }
     if (terminated) return;
+    if (event.code === 4003) return showReviewUnavailable(true);
     connection('Reconnecting');
     reconnect = setTimeout(connect, wait);
     wait = Math.min(wait * 2, 12000);

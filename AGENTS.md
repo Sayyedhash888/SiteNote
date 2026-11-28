@@ -1,10 +1,10 @@
 # Project instructions
 
-ScopeShield is a hosted client review notebook. Read docs/SPEC.md and PLANS.md before changing implementation. Existing code is an earlier demo and does not establish compliance with the current specification.
+SiteNote is a hosted client review notebook. Read docs/SPEC.md and PLANS.md before changing implementation. Existing code is an earlier demo and does not establish compliance with the current specification.
 
 ## Stack and commands
 
-ScopeShield uses Node.js, Express, the `ws` WebSocket library, and browser HTML, CSS, and JavaScript. Run `npm install`, `npm start` for the notebook on port 3000, and `npm test` for the test suite. Run `node demo.js 3210` in a second terminal to review a local app on port 3210. Use HTTPS and WebSocket upgrades on hosted deployments.
+SiteNote uses Node.js, Express, the `ws` WebSocket library, and browser HTML, CSS, and JavaScript. Run `npm install`, `npm start` for the notebook on port 3000, and `npm test` for the test suite. Run `node demo.js 3210` in a second terminal to review a local app on port 3210. Use HTTPS and WebSocket upgrades on hosted deployments.
 
 ## Rules
 

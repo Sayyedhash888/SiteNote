@@ -1,36 +1,112 @@
 const express = require('express');
 const { createRelay } = require('./relay');
-const { openStore, publicNote, ReviewError } = require('./review-store');
+const { openStore, publicNote, ReviewError, readLiveDraft, packetVersion } = require('./review-store');
+const { noteContext, exportSnapshot, packetZip } = require('./review-export');
 const { WebSocketServer, WebSocket } = require('ws');
-const { createHash } = require('node:crypto');
+const { createHash, randomUUID } = require('node:crypto');
 const { isIP } = require('node:net');
+const { pipeline } = require('node:stream/promises');
 const path = require('node:path');
 
 const app = express();
 const file = process.env.DATA_FILE || path.join(__dirname, 'data.json');
 const store = openStore(file);
 const publicDir = path.join(__dirname, 'public');
-const wss = new WebSocketServer({ noServer: true, maxPayload: 1024 });
-const relay = createRelay({ findPreview: store.findPreview, viewChanged: broadcast });
+const notebookPrefixes = ['/__sitenote_notebook', '/__scopeshield_notebook'];
+const livePaths = ['/live', ...notebookPrefixes.map(prefix => prefix + '/live')];
+const wss = new WebSocketServer({ noServer: true, maxPayload: 128 * 1024 });
+const relay = createRelay({ findPreview: store.findPreview, findPreviewAccess: store.findPreviewAccess, viewChanged: broadcast });
+const presence = new Map();
+const packetTransfers = new Set();
+let snapshotRenders = 0;
 
-function broadcast(session) {
+function sendLive(client, message) {
+  if (client.readyState !== WebSocket.OPEN) return;
+  if (client.bufferedAmount > 256 * 1024) client.terminate();
+  else client.send(message, error => { if (error) client.terminate(); });
+}
+
+function broadcast(session, message = '{"type":"changed"}', role) {
   for (const client of wss.clients) {
-    if (client.readyState === WebSocket.OPEN && client.reviewId === session.owner) {
-      if (client.bufferedAmount > 65536) client.terminate();
-      else client.send('{"type":"changed"}', error => { if (error) client.terminate(); });
-    }
+    if (client.reviewId === session.owner && (!role || client.role === role)) sendLive(client, message);
   }
+}
+
+function notifyPacket(session, visit) {
+  if (visit.clients || !visit.pending) return;
+  const version = packetVersion(session);
+  if (!version || visit.offered === version || version === session.downloadedPacket) return;
+  const developers = [...wss.clients].filter(client => client.reviewId === session.owner &&
+    client.role === 'owner' && client.readyState === WebSocket.OPEN);
+  if (!developers.length) return;
+  visit.offered = version;
+  const message = JSON.stringify({ type: 'client_disconnected_packet_ready', version });
+  for (const client of developers) sendLive(client, message);
+}
+
+function subscribe(client, session, role) {
+  client.reviewId = session.owner;
+  client.role = role;
+  client.alive = true;
+  client.on('error', () => client.terminate());
+  client.on('pong', () => { client.alive = true; });
+  sendLive(client, '{"type":"ready"}');
+  if (role === 'owner') {
+    client.on('message', () => client.close(1008));
+    for (const peer of wss.clients) {
+      if (peer.reviewId === session.owner && peer.liveDraft) sendLive(client, peer.liveDraft);
+    }
+    const visit = presence.get(session.owner);
+    if (visit) notifyPacket(session, visit);
+    return;
+  }
+
+  const visit = presence.get(session.owner) ?? { clients: 0 };
+  presence.set(session.owner, visit);
+  clearTimeout(visit.timer);
+  visit.pending = undefined;
+  visit.clients++;
+
+  const id = randomUUID();
+  const draftMessage = draft => JSON.stringify({ type: 'draft', id, draft });
+  // Drafts belong to this connection and disappear when it closes.
+  let windowStart = 0, updates = 0;
+  client.on('message', (data, binary) => {
+    if (!store.find(session.guest)) return client.close(4003, 'Client access ended');
+    const now = Date.now();
+    if (now - windowStart >= 1000) { windowStart = now; updates = 0; }
+    if (++updates > 30 || binary) return client.close(1008);
+    try {
+      const input = JSON.parse(data);
+      if (input?.type !== 'draft') throw Error();
+      const draft = readLiveDraft(input.draft);
+      const message = draftMessage(draft);
+      const next = draft ? message : null;
+      if (next === (client.liveDraft ?? null)) return;
+      client.liveDraft = next;
+      broadcast(session, message, 'owner');
+    } catch { client.close(1008); }
+  });
+  client.on('close', () => {
+    if (client.liveDraft) broadcast(session, draftMessage(null), 'owner');
+    if (--visit.clients) return;
+    visit.timer = setTimeout(() => {
+      const current = store.find(session.owner);
+      visit.pending = true;
+      notifyPacket(current, visit);
+    }, 10000).unref();
+  });
 }
 
 function view(session, role) {
   return {
     name: session.name,
-    url: session.local ? (relay.online(session.previewId) ? '/preview/' + session.previewId + '/' : '') : session.url,
+    url: session.local ? (relay.online(session.previewId) ? '/preview/' + (session.previewAccessId ?? session.previewId) + '/' : '') : session.url,
     local: session.local,
     notes: session.notes.map(publicNote),
     role,
     draftId: createHash('sha256').update(session[role]).digest('hex').slice(0, 32),
-    ...(role === 'owner' ? { guest: session.guest, port: session.port, previewId: session.previewId } : {})
+    ...(role === 'owner' ? { guest: session.guest ?? null, port: session.port, previewId: session.previewId } : {})
   };
 }
 
@@ -40,6 +116,20 @@ function review(req, _res, next) {
   req.review = session;
   req.role = session.owner === req.params.key ? 'owner' : 'guest';
   next();
+}
+
+function developer(req, _res, next) {
+  const key = /^Bearer ([\w-]+)$/i.exec(req.get('Authorization') || '')?.[1];
+  const session = key && store.find(key);
+  if (!session || session.owner !== key) throw new ReviewError(403, 'Use the developer review credential.');
+  req.review = session;
+  next();
+}
+
+function findNote(session, id) {
+  const note = session.notes.find(item => item.id === id);
+  if (!note) throw new ReviewError(404, 'This review item could not be found.');
+  return note;
 }
 
 function publicUrl(value, host) {
@@ -73,11 +163,14 @@ app.use((_req, res, next) => {
 app.get('/preview/:id', (req, res, next) => {
   if (req.path.endsWith('/')) return next();
   res.set('Cache-Control', 'no-store');
+  if (!store.findPreviewAccess(req.params.id)) return res.sendStatus(404);
   res.redirect(307, '/preview/' + encodeURIComponent(req.params.id) + '/' + (req.url.includes('?') ? req.url.slice(req.url.indexOf('?')) : ''));
 });
-app.get('/preview/:id/__scopeshield/preview-hook.js', (req, res) => {
+app.get(['/preview/:id/__sitenote/preview-hook.js', '/preview/:id/__scopeshield/preview-hook.js'], (req, res) => {
   res.set('Cache-Control', 'no-store');
-  if (!relay.online(req.params.id)) return res.sendStatus(503);
+  const session = store.findPreviewAccess(req.params.id);
+  if (!session) return res.sendStatus(404);
+  if (!relay.online(session.previewId)) return res.sendStatus(503);
   if (req.get('Origin') === 'null') res.set('Access-Control-Allow-Origin', 'null');
   res.sendFile(path.join(publicDir, 'preview-hook.js'));
 });
@@ -85,8 +178,8 @@ app.all(['/preview/:id/*path', '/preview/:id/'], relay.admit,
   express.raw({ type: () => true, limit: '4mb', inflate: false }), relay.preview);
 
 app.use((req, res, next) => {
-  const prefix = '/__scopeshield_notebook';
-  if (req.url.startsWith(prefix + '/')) req.url = req.url.slice(prefix.length);
+  const prefix = notebookPrefixes.find(value => req.url.startsWith(value + '/'));
+  if (prefix) req.url = req.url.slice(prefix.length);
   res.set('Content-Security-Policy', "default-src 'self'; style-src 'self'; img-src 'self' blob: data:; media-src 'self' blob:; frame-src 'self' https:; frame-ancestors 'none'; base-uri 'none'; object-src 'none'; form-action 'self'");
   res.set('Cache-Control', 'no-store');
   if (req.method === 'POST') {
@@ -123,11 +216,25 @@ app.post('/api/sessions', (req, res) => {
   }
   res.json(store.create({ name, url, port, operationId: req.body.operationId }));
 });
-app.get('/api/session/:key', review, (req, res) => res.json(view(req.review, req.role)));
+const mcpScript = path.join(__dirname, 'mcp-server.js');
+const loopbackHosts = ['localhost', '127.0.0.1', '::1', '[::1]'];
+let mcpBundle;
+app.get('/api/session/:key', review, (req, res) => {
+  const details = view(req.review, req.role);
+  if (req.role === 'owner' && loopbackHosts.includes(req.hostname) &&
+      ['::1', '127.0.0.1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress)) details.mcpScriptPath = mcpScript;
+  res.json(details);
+});
+app.get('/api/session/:key/mcp-launcher', review, (req, res) => {
+  if (req.role !== 'owner') throw new ReviewError(403, 'Use the developer review link to get the MCP launcher.');
+  mcpBundle ??= require('esbuild').buildSync({ entryPoints: [mcpScript], bundle: true, platform: 'node',
+    target: 'node22', format: 'cjs', write: false, minify: true }).outputFiles[0].text;
+  res.attachment('sitenote-mcp.cjs').type('application/octet-stream').send(mcpBundle);
+});
 app.get('/api/session/:key/snapshots/:id', review, (req, res, next) => {
   const image = store.snapshotPath(req.review, req.params.id);
   if (!image) throw new ReviewError(404, 'This snapshot could not be found.');
-  res.type('webp').set('Cache-Control', 'private, max-age=3600, immutable');
+  res.type('webp').set('Cache-Control', 'no-store');
   res.sendFile(image, { cacheControl: false }, error => { if (error) next(error); });
 });
 function respond(res, result) {
@@ -136,6 +243,63 @@ function respond(res, result) {
 }
 app.post('/api/session/:key/notes', review, (req, res) => respond(res, store.add(req.review, req.role, req.body)));
 app.post('/api/session/:key/notes/:id', review, (req, res) => respond(res, store.transition(req.review, req.role, req.params.id, req.body)));
+app.post('/api/session/:key/client-access', review, (req, res) => {
+  if (req.role !== 'owner') throw new ReviewError(403, 'Only the developer can change access.');
+  const next = store.setClientAccess(req.review, req.body.action, req.body.guest);
+  if (next !== req.review) {
+    if (!next.guest) {
+      for (const client of wss.clients) {
+        if (client.reviewId === next.owner && client.role === 'guest') client.close(4003, 'Client access ended');
+      }
+    }
+    broadcast(next, undefined, 'owner');
+  }
+  res.json({ guest: next.guest });
+});
+app.get('/api/dev/review', developer, (req, res) => {
+  const session = req.review;
+  res.json({ projectName: session.name, previewMode: session.local ? 'Local' : 'Live URL',
+    bridgeStatus: session.local ? (relay.online(session.previewId) ? 'connected' : 'offline') : 'not_applicable',
+    notes: session.notes.map(noteContext) });
+});
+app.get('/api/dev/notes/:id', developer, (req, res) => res.json(noteContext(findNote(req.review, req.params.id))));
+app.get('/api/dev/notes/:id/snapshots/:snapshotId', developer, async (req, res) => {
+  const note = findNote(req.review, req.params.id);
+  const { snapshotId } = req.params;
+  const kind = note.before?.id === snapshotId ? 'before' : 'after';
+  const file = (kind === 'before' || note.history.some(event => event.snapshot?.id === snapshotId)) &&
+    store.snapshotPath(req.review, snapshotId);
+  if (!file) throw new ReviewError(404, 'This snapshot could not be found.');
+  if (snapshotRenders >= 4) throw new ReviewError(429, 'Snapshot export is busy. Try again.');
+  snapshotRenders++;
+  try { res.type('webp').send(await exportSnapshot(file, note, kind)); }
+  finally { snapshotRenders--; }
+});
+app.post('/api/dev/notes/:id/fix', developer, (req, res) => respond(res,
+  store.transition(req.review, 'owner', req.params.id, { ...req.body, status: 'fixed' }, { agent: true })));
+app.get('/api/session/:key/packet', review, async (req, res) => {
+  if (req.role !== 'owner') throw new ReviewError(403, 'Use the developer review link to download a packet.');
+  const session = req.review;
+  const version = packetVersion(session);
+  const automatic = req.query.version !== undefined;
+  if (automatic && (!version || req.query.version !== version || session.downloadedPacket === version ||
+      presence.get(session.owner)?.clients || packetTransfers.has(session.owner))) return res.sendStatus(204);
+  if (req.method === 'HEAD') return res.type('zip').end();
+  if (packetTransfers.has(session.owner) || packetTransfers.size >= 2) {
+    throw new ReviewError(429, 'Feedback packet export is busy. Try again.');
+  }
+  const controller = new AbortController();
+  res.once('close', () => controller.abort());
+  packetTransfers.add(session.owner);
+  try {
+    res.attachment('sitenote-feedback' + (version ? '-' + version.slice(0, 10) : '') + '.zip');
+    await pipeline(packetZip(session, version, store.snapshotPath, controller.signal), res);
+    if (version) store.recordPacket(session.owner, version);
+  } catch (error) {
+    if (!controller.signal.aborted || res.writableFinished) console.error('Feedback packet export failed', error.code || error.name);
+    if (!res.headersSent && !res.destroyed) throw error;
+  } finally { packetTransfers.delete(session.owner); }
+});
 app.get(['/r/:key', '/owner/:key'], (_req, res) => res.sendFile(path.join(publicDir, 'index.html')));
 app.use(express.static(publicDir));
 app.use((_req, _res, next) => next(new ReviewError(404, 'This page could not be found.')));
@@ -147,31 +311,26 @@ app.use((error, req, res, next) => {
     : status === 415 ? 'This request encoding is unsupported.'
     : status === 400 ? 'The request is invalid.'
     : status === 404 ? 'The requested file could not be found.'
-    : 'ScopeShield could not complete this request. Try again.';
+    : 'SiteNote could not complete this request. Try again.';
   res.set('Cache-Control', 'no-store').status(status).json({ error: message, note: error.note });
 });
 
 const port = process.env.PORT || 3000;
-const server = app.listen(port, () => console.log('ScopeShield listening on ' + port));
+const server = app.listen(port, () => console.log('SiteNote listening on ' + port));
 server.requestTimeout = 30000;
 server.on('upgrade', (req, socket, head) => {
   let url;
   try { url = new URL(req.url, 'http://localhost'); } catch { return socket.destroy(); }
   const match = /^\/relay\/([\w-]+)$/.exec(url.pathname);
   if (match) return relay.upgrade(req, socket, head, match[1]);
-  if (['/live', '/__scopeshield_notebook/live'].includes(url.pathname)) {
+  if (livePaths.includes(url.pathname)) {
     const key = url.searchParams.get('key');
     const session = store.find(key);
     if (!session || (req.headers.origin && !sameHost(req.headers.origin, req))) {
       return socket.end('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n');
     }
     return wss.handleUpgrade(req, socket, head, client => {
-      client.reviewId = session.owner;
-      client.alive = true;
-      client.on('error', () => client.terminate());
-      client.on('message', () => client.close(1008));
-      client.on('pong', () => { client.alive = true; });
-      client.send('{"type":"ready"}');
+      subscribe(client, session, session.owner === key ? 'owner' : 'guest');
     });
   }
   socket.end('HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n');

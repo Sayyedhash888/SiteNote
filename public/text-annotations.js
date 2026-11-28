@@ -1,0 +1,273 @@
+function positionNoteLabel(element, [x, y]) {
+  element.style.left = x + '%';
+  element.style.top = y + '%';
+  element.style.translate = `-${x}% -${y}%`;
+}
+
+function createTextAnnotations({ locate, viewport, pct, changed, moved, notify, tell }) {
+  const layer = document.getElementById('text-layer');
+  const template = document.getElementById('text-shape-template');
+  const place = document.getElementById('place-text');
+  const hint = document.getElementById('text-placement-hint');
+  const removeButton = document.getElementById('delete-text');
+  const labels = [];
+  let selected, editing;
+  let interactive = false, browsing = false;
+
+  function travel(label) {
+    const { width, height } = viewport();
+    return { width, height, x: Math.max(width - label.shape.offsetWidth, 1),
+      y: Math.max(height - label.shape.offsetHeight, 1) };
+  }
+
+  function position(label) {
+    if (!label.shift) return label.position;
+    const area = travel(label);
+    return [label.position[0] + label.shift[0] * area.width / area.x,
+      label.position[1] + label.shift[1] * area.height / area.y];
+  }
+
+  function fits(point) { return point.every(n => n >= -.01 && n <= 100.01); }
+  function shown(label, point) { return !label.stale && (!browsing || label.tracked) && !label.occluded && fits(point); }
+
+  function update(enabled, visible, browse) {
+    interactive = enabled;
+    browsing = browse;
+    layer.hidden = !enabled && !(visible && labels.length);
+    layer.inert = !enabled;
+    layer.classList.toggle('interactive', enabled);
+    place.hidden = !enabled;
+    hint.hidden = !enabled || labels.length > 0;
+    removeButton.hidden = !enabled || !selected;
+    for (const label of labels) {
+      const point = position(label);
+      const onScreen = shown(label, point);
+      positionNoteLabel(label.shape, point);
+      label.shape.classList.toggle('out-of-view', !onScreen);
+      label.shape.inert = !onScreen;
+      label.shape.classList.toggle('selected', enabled && label === selected);
+      label.shape.classList.toggle('editing', enabled && label === editing);
+      label.editor.hidden = !enabled || label !== editing;
+      label.value.tabIndex = enabled && onScreen && label !== editing ? 0 : -1;
+    }
+  }
+
+  function untrack(label) {
+    if (label.anchorId) tell('remove-anchor', { id: label.anchorId });
+    label.anchorId = null;
+    label.tracked = false;
+    label.shift = null;
+    label.occluded = false;
+    label.witness = undefined;
+  }
+
+  function track(label) {
+    untrack(label);
+    label.anchorId = crypto.randomUUID();
+    const [x, y] = label.position;
+    tell('anchor', { id: label.anchorId, x: x / 100, y: y / 100, checkVisibility: true });
+  }
+
+  function move(label, x, y) {
+    label.position = [pct(x), pct(y)];
+    positionNoteLabel(label.shape, label.position);
+  }
+
+  function remove(label) {
+    if (label === editing) editing = null;
+    if (label === selected) selected = null;
+    untrack(label);
+    labels.splice(labels.indexOf(label), 1);
+    label.shape.remove();
+    changed();
+  }
+
+  function finish() {
+    if (!editing) return;
+    const label = editing;
+    editing = null;
+    if (!label.editor.value.trim()) remove(label);
+    else changed();
+  }
+
+  function edit(label) {
+    if (editing === label) return;
+    finish();
+    selected = editing = label;
+    changed();
+    label.editor.focus({ preventScroll: true });
+  }
+
+  function add(text, [x, y]) {
+    const shape = template.content.firstElementChild.cloneNode(true);
+    const value = shape.querySelector('.canvas-note-value');
+    const editor = shape.querySelector('textarea');
+    const label = { id: crypto.randomUUID(), shape, value, editor };
+    let drag, lastTap;
+    editor.value = text;
+    function syncText() {
+      const current = editor.value;
+      value.textContent = current.endsWith('\n') ? current + '\u200b' : current || 'Type here';
+    }
+    syncText();
+    move(label, x, y);
+    layer.append(shape);
+    labels.push(label);
+    editor.oninput = () => { syncText(); changed(); };
+    editor.onblur = () => { if (editing === label) finish(); };
+    editor.onkeydown = event => {
+      if (event.isComposing || !(event.key === 'Escape' || (event.key === 'Enter' && (event.ctrlKey || event.metaKey)))) return;
+      event.preventDefault();
+      finish();
+      (shape.isConnected ? value : place).focus({ preventScroll: true });
+    };
+    value.onfocus = () => {
+      if (selected === label) return;
+      selected = label;
+      changed();
+    };
+    value.ondblclick = () => edit(label);
+    value.onpointerdown = event => {
+      if (!interactive || !event.isPrimary || event.button !== 0) return;
+      event.preventDefault();
+      value.focus({ preventScroll: true });
+      value.setPointerCapture(event.pointerId);
+      const area = travel(label);
+      drag = { id: event.pointerId, x: event.clientX, y: event.clientY, position: position(label), width: area.x, height: area.y };
+    };
+    value.onpointermove = event => {
+      if (event.pointerId !== drag?.id) return;
+      const dx = event.clientX - drag.x;
+      const dy = event.clientY - drag.y;
+      if (!drag.moved && Math.hypot(dx, dy) < 4) return;
+      if (!drag.moved) untrack(label);
+      drag.moved = true;
+      lastTap = null;
+      move(label, drag.position[0] + dx / drag.width * 100, drag.position[1] + dy / drag.height * 100);
+      moved();
+    };
+    value.onpointerup = event => {
+      if (event.pointerId !== drag?.id) return;
+      if (drag.moved) return;
+      if (event.pointerType !== 'touch') return;
+      if (lastTap && event.timeStamp - lastTap.time < 420 &&
+          Math.hypot(event.clientX - lastTap.x, event.clientY - lastTap.y) < 24) {
+        lastTap = null;
+        edit(label);
+      } else lastTap = { time: event.timeStamp, x: event.clientX, y: event.clientY };
+    };
+    value.onlostpointercapture = () => {
+      if (drag?.moved) { track(label); changed(); }
+      drag = null;
+    };
+    value.onkeydown = event => {
+      if (event.key === 'Enter' || event.key === ' ') {
+        event.preventDefault();
+        return edit(label);
+      }
+      if (['Delete', 'Backspace', 'Escape'].includes(event.key)) {
+        event.preventDefault();
+        selected = null;
+        if (event.key === 'Escape') changed();
+        else remove(label);
+        place.focus({ preventScroll: true });
+        return;
+      }
+      const delta = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[event.key];
+      if (!delta) return;
+      event.preventDefault();
+      const step = event.shiftKey ? 5 : 1;
+      const [x, y] = position(label);
+      move(label, x + delta[0] * step, y + delta[1] * step);
+      track(label);
+      changed();
+    };
+    return label;
+  }
+
+  place.onpointerdown = event => { if (editing) event.preventDefault(); };
+  place.onclick = event => {
+    finish();
+    if (labels.length >= 20) return notify('This draft has 20 text labels. Delete one or send the note.');
+    const label = add('', event.detail ? locate(event) : [50, Math.min(90, 35 + labels.length * 5)]);
+    track(label);
+    edit(label);
+  };
+  removeButton.onclick = () => {
+    if (selected) remove(selected);
+    place.focus({ preventScroll: true });
+  };
+
+  return {
+    update, finish,
+    focus: () => place.focus({ preventScroll: true }),
+    read(live = false, withWitness = false) {
+      return labels.flatMap(label => {
+        const point = position(label);
+        const text = label.editor.value.trim();
+        if (label.stale) return [];
+        if (live && text && label.witness?.context) return [{ text, position: label.position, witness: label.witness }];
+        if (!text || !shown(label, point)) return [];
+        const witness = label.witness;
+        return [{ text, position: point.map(pct), ...(withWitness && witness ? {
+          witness: { ...witness, point: witness.point.map((value, index) => pct(value + (label.shift?.[index] || 0))) }
+        } : {}) }];
+      });
+    },
+    draft: () => labels.map(({ id, editor, position, witness, stale }) =>
+      ({ id, text: editor.value.trim(), position, witness, stale })).filter(label => label.text),
+    visibleIds: () => labels.filter(label => label.editor.value.trim() && shown(label, position(label))).map(label => label.id),
+    anchorReady(entry) {
+      const label = labels.find(item => item.anchorId === entry.id);
+      if (label) {
+        label.tracked = true;
+        label.witness = entry.witness;
+        label.occluded = entry.visible === false;
+      }
+      return !!label;
+    },
+    anchorMove(entry) {
+      const label = labels.find(item => item.anchorId === entry.id);
+      if (!label) return;
+      if (entry.missing === true) {
+        if (label.witness) label.occluded = true;
+        else untrack(label);
+      } else if (Number.isFinite(entry.x) && Number.isFinite(entry.y)) {
+        label.tracked = true;
+        label.shift = [entry.x * 100, entry.y * 100];
+        label.occluded = entry.visible === false;
+      }
+    },
+    resetAnchors() {
+      for (const label of labels) {
+        if (label.witness?.context) label.occluded = true;
+        else { untrack(label); label.stale = true; }
+      }
+    },
+    parkUntracked() {
+      for (const label of labels) if (!label.witness?.context) label.stale = true;
+    },
+    hideAnchors() {
+      for (const label of labels) {
+        if (label.witness?.context) label.occluded = true;
+        else label.stale = true;
+      }
+    },
+    restoreAnchors() {
+      for (const label of labels) {
+        if (label.witness?.context && !label.stale) tell('restore-anchor', { target: { ...label.witness, id: label.anchorId } });
+      }
+    },
+    clear(ids) {
+      for (const label of [...labels]) if (!ids || ids.includes(label.id)) remove(label);
+    },
+    restore(saved) {
+      for (const { id, text, position, witness, stale } of saved.slice(0, 20)) {
+        const label = add(text, position);
+        Object.assign(label, { id: id ?? label.id, witness, stale: stale || !witness?.context,
+          occluded: true, anchorId: crypto.randomUUID() });
+      }
+      changed();
+    }
+  };
+}

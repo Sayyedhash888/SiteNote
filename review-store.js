@@ -27,19 +27,58 @@ function readViewport(value) {
   return { width: value.width, height: value.height };
 }
 
+function isPosition(point) {
+  return Array.isArray(point) && point.length === 2 && point.every(n => Number.isFinite(n) && n >= 0 && n <= 100);
+}
+
+function readTextAnnotations(value) {
+  if (value === undefined) return;
+  if (!Array.isArray(value) || value.length > 20) throw new ReviewError(400, 'Use up to 20 text labels per note.');
+  return value.map(label => {
+    const text = typeof label?.text === 'string' ? label.text.trim() : '';
+    if (!text || text.length > 500 || !isPosition(label.position)) {
+      throw new ReviewError(400, 'Each text label needs up to 500 characters and a position within the preview.');
+    }
+    return { text, position: label.position };
+  });
+}
+
 function readStrokes(value) {
   if (!Array.isArray(value) || value.length > 48) throw new ReviewError(400, 'Use up to 48 strokes per note.');
   let count = 0;
   return value.map(stroke => {
     const { points, size } = stroke ?? {};
     if (!Array.isArray(points) || !points.length || (count += points.length) > 3000 ||
-        !points.every(point => Array.isArray(point) && point.length === 2 &&
-          point.every(n => Number.isFinite(n) && n >= 0 && n <= 100)) ||
+        !points.every(isPosition) ||
         ![0.25, 0.5, 0.9].includes(size)) {
       throw new ReviewError(400, 'The drawing is too large or contains invalid coordinates.');
     }
     return { size, points };
   });
+}
+
+function withWitness(items, source) {
+  return items.map((item, index) => {
+    const witness = source[index]?.witness;
+    if (!witness) return item;
+    const { point, offset, path, key, size, viewport, page, context } = witness;
+    if (!isPosition(point) || !isPosition(offset) || typeof key !== 'string' || !/^[0-9a-f]{8}$/.test(key) ||
+        !Array.isArray(path) || path.length > 32 || !path.every(n => Number.isSafeInteger(n) && n >= 0 && n <= 100000) ||
+        !Array.isArray(size) || size.length !== 2 || !size.every(n => Number.isFinite(n) && n > 0 && n <= 100000) ||
+        !viewport || ![viewport.width, viewport.height].every(n => Number.isInteger(n) && n >= 1 && n <= 10000)) return item;
+    const route = typeof page === 'string' && page.length <= 1024 && /^\/(?!\/)[^#?\\\s]*(?:#!?\/[^#?\\\s]*)?$/.test(page) ? { page } : {};
+    const identity = typeof context === 'string' && /^[0-9a-f]{8}$/.test(context) ? { context } : {};
+    return { ...item, witness: { point, offset, path, key, size, viewport: readViewport(viewport), ...route, ...identity } };
+  });
+}
+
+function readLiveDraft(value) {
+  if (value === null) return null;
+  const { viewport, strokes, textAnnotations, text } = value ?? {};
+  if (typeof text !== 'string' || text.length > 500) throw new ReviewError(400, 'Invalid live draft.');
+  const draft = { viewport: readViewport(viewport), strokes: withWitness(readStrokes(strokes), strokes),
+    textAnnotations: withWitness(readTextAnnotations(textAnnotations) || [], textAnnotations || []), text: text.trim() };
+  return draft.strokes.length || draft.textAnnotations.length || draft.text ? draft : null;
 }
 
 function frameSize(bytes, type, offset, end) {
@@ -99,9 +138,13 @@ function readSnapshot(value, viewport, matchAspect) {
   if (matchAspect && Math.abs(width * viewport.height - height * viewport.width) > Math.max(
     width * viewport.height * 0.03, viewport.width, viewport.height
   )) {
-    throw new ReviewError(400, 'Crop to the same proportions as the marked preview or remove the marks.');
+    throw new ReviewError(400, 'Crop to the same proportions as the annotated preview or remove the annotations.');
   }
-  return { bytes, meta: { id: id(), width, height, size: bytes.length, viewport } };
+  return { bytes, meta: { id: id(), width, height, size: bytes.length, viewport: viewport ?? { width, height } } };
+}
+
+function packetVersion(session) {
+  if (session.notes.length) return hash(JSON.stringify(session.notes.map(note => [note.id, note.version])));
 }
 
 function normalize(session) {
@@ -145,10 +188,14 @@ function openStore(file) {
   const sessions = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : {};
   const byKey = new Map();
   const byPreview = new Map();
+  const byPreviewAccess = new Map();
   function index(session) {
     byKey.set(session.owner, session);
-    byKey.set(session.guest, session);
-    if (session.previewId) byPreview.set(session.previewId, session);
+    if (session.guest) byKey.set(session.guest, session);
+    if (session.previewId) {
+      byPreview.set(session.previewId, session);
+      byPreviewAccess.set(session.previewAccessId ?? session.previewId, session);
+    }
   }
   const assets = file + '.snapshots';
   const imageSizes = new Map();
@@ -202,6 +249,11 @@ function openStore(file) {
       console.error('Review store write failed', error.code || error.name);
       throw new ReviewError(503, 'The notebook could not save this change. Try again in a moment.');
     }
+    const previous = sessions[session.owner];
+    if (previous?.guest && previous.guest !== session.guest) byKey.delete(previous.guest);
+    if (session.previewAccessId && session.previewAccessId !== (previous?.previewAccessId ?? previous?.previewId)) {
+      byPreviewAccess.delete(previous?.previewAccessId ?? previous?.previewId);
+    }
     sessions[session.owner] = session;
     index(session);
     if (snapshot) recordImage(session, snapshot.meta);
@@ -220,11 +272,21 @@ function openStore(file) {
         return { owner: previous.owner, guest: previous.guest };
       }
     }
-    if (byKey.size >= 2000) throw new ReviewError(503, 'This notebook has reached its session limit.');
+    if (Object.keys(sessions).length >= 1000) throw new ReviewError(503, 'This notebook has reached its session limit.');
     const session = { owner: id(), guest: id(), name, url, port, local: !url, notes: [],
       previewId: url ? undefined : id(), creationId: operationId };
     commit(session);
     return { owner: session.owner, guest: session.guest };
+  }
+
+  function setClientAccess(session, action, guest) {
+    if (!['end', 'invite'].includes(action)) throw new ReviewError(400, 'Choose an access action.');
+    if (guest !== (session.guest ?? null)) throw new ReviewError(409, 'The client link changed. Reopen invite settings and try again.');
+    if ((action === 'invite') === !!session.guest) return session;
+    const next = { ...session, guest: action === 'invite' ? id() : null };
+    if (session.local && action === 'end') next.previewAccessId = id();
+    commit(next);
+    return next;
   }
 
   function operation(data, role) {
@@ -245,20 +307,31 @@ function openStore(file) {
     const text = typeof data.text === 'string' ? data.text.trim() : '';
     if (!text || text.length > 500) throw new ReviewError(400, 'Enter a note between 1 and 500 characters.');
     const viewport = readViewport(data.viewport);
-    const strokes = readStrokes(data.strokes);
-    op.hash = hash(JSON.stringify([text, viewport, strokes, data.snapshot]));
+    let strokes = readStrokes(data.strokes);
+    const { textPosition } = data;
+    let textAnnotations = readTextAnnotations(data.textAnnotations);
+    if (session.local) {
+      strokes = withWitness(strokes, data.strokes);
+      if (textAnnotations) textAnnotations = withWitness(textAnnotations, data.textAnnotations);
+    }
+    if (textPosition !== undefined && (!isPosition(textPosition) || textAnnotations !== undefined)) {
+      throw new ReviewError(400, 'Place the text within the preview using coordinates from 0 to 100.');
+    }
+    const contents = [text, viewport, strokes, data.snapshot];
+    if (textPosition || textAnnotations) contents.push(textPosition || textAnnotations);
+    op.hash = hash(JSON.stringify(contents));
     const existing = session.notes.find(note => note.operation?.id === op.id && note.operation.role === role);
     if (existing && replay(existing.operation, op, existing)) return { note: existing, replayed: true };
     if (session.notes.length >= maxNotes) throw new ReviewError(409, 'This review has reached its limit of 200 notes.');
-    const before = readSnapshot(data.snapshot, viewport, strokes.length > 0);
-    const note = { id: id(), text, strokes, viewport, before: before.meta, status: 'open', author: role, version: 1,
+    const before = readSnapshot(data.snapshot, viewport, strokes.length > 0 || !!textPosition || !!textAnnotations?.length);
+    const note = { id: id(), text, strokes, textPosition, textAnnotations, viewport, before: before.meta, status: 'open', author: role, version: 1,
       created: new Date().toISOString(), history: [], operation: op };
     const next = { ...session, notes: [...session.notes, note] };
     commit(next, before);
     return { note, session: next };
   }
 
-  function transition(session, role, noteId, data) {
+  function transition(session, role, noteId, data, { agent = false } = {}) {
     const current = session.notes.find(note => note.id === noteId);
     if (!current) throw new ReviewError(404, 'This review item could not be found.');
     const { status, version } = data;
@@ -268,13 +341,18 @@ function openStore(file) {
     if (!Number.isInteger(version) || version < 0) throw new ReviewError(400, 'A valid item version is required.');
     const op = operation(data, role);
     const feedback = typeof data.feedback === 'string' ? data.feedback.trim() : '';
-    op.hash = hash(JSON.stringify([status, version, feedback, data.viewport, data.snapshot]));
+    const summary = typeof data.fixSummary === 'string' ? data.fixSummary.trim() : '';
+    if (agent && (!summary || summary.length > 500)) throw new ReviewError(400, 'Enter a fix summary of up to 500 characters.');
+    const contents = [status, version, feedback, data.viewport, data.snapshot];
+    if (agent) contents.push(summary);
+    op.hash = hash(JSON.stringify(contents));
     if (current.history.some(event => replay(event.operation, op, current))) return { note: current, replayed: true };
     if (version !== current.version) {
       throw new ReviewError(409, 'This item changed in another review. Check the latest version and try again.', publicNote(current));
     }
     const requiredState = status === 'fixed' ? 'open' : 'fixed';
-    if (current.status !== requiredState || (status === 'approved' && !current.after)) {
+    const addingEvidence = status === 'fixed' && current.status === 'fixed' && !current.after && data.snapshot !== undefined;
+    if ((!addingEvidence && current.status !== requiredState) || (status === 'approved' && !current.after)) {
       throw new ReviewError(409, 'That action is unavailable for the current item.', publicNote(current));
     }
     if (current.history.length >= (status === 'approved' ? maxTransitions : maxTransitions - 1)) {
@@ -283,19 +361,30 @@ function openStore(file) {
     if (status === 'open' && (!feedback || feedback.length > 500)) {
       throw new ReviewError(400, 'Explain what still needs work in up to 500 characters.');
     }
-    const after = status === 'fixed' ? readSnapshot(data.snapshot, readViewport(data.viewport), false) : undefined;
+    const needsImage = status === 'fixed' && (!agent || data.snapshot !== undefined);
+    const after = needsImage ? readSnapshot(data.snapshot,
+      agent && data.viewport === undefined ? undefined : readViewport(data.viewport), false) : undefined;
     const event = { by: role, from: current.status, to: status, at: new Date().toISOString(), operation: op };
     if (after) event.snapshot = after.meta;
+    if (agent) event.summary = summary;
+    if (addingEvidence) event.evidence = true;
     if (status === 'approved') event.snapshotId = current.after.id;
     if (status === 'open') {
       event.feedback = feedback;
       event.snapshotId = current.after?.id;
     }
-    const note = { ...current, status, version: version + 1, after: after?.meta ?? current.after,
+    const note = { ...current, status, version: version + 1, after: status === 'fixed' ? after?.meta : current.after,
       history: [...current.history, event] };
     const next = { ...session, notes: session.notes.map(item => item === current ? note : item) };
     commit(next, after);
     return { note, session: next };
+  }
+
+  function recordPacket(owner, version) {
+    const session = byKey.get(owner);
+    if (session.downloadedPacket !== version && packetVersion(session) === version) {
+      commit({ ...session, downloadedPacket: version });
+    }
   }
 
   function snapshotPath(session, snapshotId) {
@@ -305,7 +394,8 @@ function openStore(file) {
     }
   }
 
-  return { find: key => byKey.get(key), findPreview: id => byPreview.get(id), create, add, transition, snapshotPath };
+  return { find: key => byKey.get(key), findPreview: id => byPreview.get(id), findPreviewAccess: id => byPreviewAccess.get(id),
+    create, add, transition, snapshotPath, recordPacket, setClientAccess };
 }
 
-module.exports = { openStore, ReviewError, publicNote };
+module.exports = { openStore, ReviewError, publicNote, readLiveDraft, packetVersion };

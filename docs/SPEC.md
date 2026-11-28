@@ -1,8 +1,8 @@
-# ScopeShield V1 specification
+# SiteNote V1 specification
 
 ## Product and scope
 
-ScopeShield is a hosted review notebook for a developer and a client reviewing a working website. The developer connects a public preview URL or a local development server. The client opens a shareable link, browses the site, draws on the visible preview, and adds a note. The developer sees feedback live, marks an item fixed, and the client reviews the before and after images and confirms it with **Looks good**.
+SiteNote is a hosted review notebook for a developer and a client reviewing a working website. The developer connects a public preview URL or a local development server. The client opens a shareable link, browses the site, draws on the visible preview, and adds a note. The developer sees feedback live, marks an item fixed, and the client reviews the before and after images and confirms it with **Looks good**.
 
 The notebook interface is monochrome black and white, with custom SVG icons, no emoji, and no orange or purple gradients. Support desktop and touch input, accessible controls, visible focus, and a text alternative for feedback.
 
@@ -20,8 +20,9 @@ This document defines the target V1. Existing demo code predates this specificat
 
 1. The developer chooses **Live URL** or **Local project**. A Live URL must use public HTTPS and allow embedding.
 2. For a local project, keep the website running, enter its port, and run the command from the owner review. The bridge uses Node.js and the backend URL, with no additional tunnel software.
-3. The bridge authenticates with the owner key. Reviewers open their separate guest link, which grants access to that session's preview and notes. Keep both bearer links private according to their roles. Hosted access requires a publicly reachable HTTPS ScopeShield deployment.
+3. The bridge authenticates with the owner key. Reviewers open their separate guest link, which grants access to that session's preview and notes. Keep both bearer links private according to their roles. Hosted access requires a publicly reachable HTTPS SiteNote deployment.
 4. If the bridge stops, the review shows the preview as offline. Rerun the same command to reconnect without changing the review links or losing feedback.
+5. The developer can end client access, which closes client sessions and revokes the client and relayed preview links. The developer link, bridge, and saved review history remain available. A new invitation uses a new client link.
 
 ## Notebook and marking
 
@@ -29,20 +30,22 @@ The workspace contains a preview, a Browse/Marker switch, and a thread of review
 
 - In **Browse**, the iframe receives pointer and keyboard input for normal navigation and scrolling. In **Marker**, a transparent drawing layer above the iframe accepts mouse, pen, and touch input, while the underlying page does not receive pointer events. Offer undo, clear, cancel, and a short text note. A note can be submitted without drawing for accessibility.
 - Store each stroke point as a percentage of the visible preview viewport width and height, bounded from 0 to 100. Store viewport aspect ratio and dimensions as context, never raw pixel drawing coordinates. Render against the same aspect ratio where possible and label mismatches. Normalize at capture time so the saved drawing scales with its review image.
-- Cross-origin iframe restrictions prevent the notebook from reliably reading the target page URL, DOM, scroll position, or navigation state. For local bridge previews, the injected helper tracks a marked element while it remains in the page, including inside scrolling containers. For other previews or pages that block the helper, a mark refers to the visible preview at the moment it was made. Freeze the captured before image for review and annotate it with the normalized strokes. Show the live page separately for browsing. Guests can describe the page in the note when necessary.
+- The local bridge helper associates markup with a page path, element, and nearby content. Markup returns when the same content is visible, including when visitors return to a slide or tab that reuses the same elements. The live draft card and saved note can jump to the page and scroll to the target when the relevant content is open. Reviewers may need to select the matching slide or tab if it has no URL of its own. Page paths omit query strings. For public URL previews, previews that block the helper, older anchors without content identity, or elements that can no longer be located, reviewers use the sketch or annotated before image as their reference. The before image stays fixed as the live page changes.
 - A submitted item includes an ID, author role, note, percentage strokes, before WebP snapshot, creation timestamp, current state, and append-only transition history. The developer receives the saved item via WebSocket after the server commits it. A reconnect fetches the latest durable state and reconciles events by ID. Show offline, saving, saved, and error states. Retain unsent drafts locally when practical and never claim a failed submission is saved.
+- Navigating or resizing must allow new markup while keeping earlier marks separate. A new snapshot includes markup visible in that view. Anchored marks may reappear in their original view, and untracked marks must stay off unrelated pages.
 
 ## Before and after snapshots
 
 The browser cannot silently read or screenshot an arbitrary cross-origin iframe. V1 asks the reviewer to explicitly share the browser tab containing the notebook using the browser's screen-capture picker. Crop the captured tab to the visible preview bounds in the browser, verify that the correct surface was selected, and show a preview for confirmation before uploading. Compress the image to WebP in the browser, with bounded dimensions and size. Upload only the cropped, confirmed WebP and lightweight JSON. Never upload a full tab, other windows, or video stream. Stop capture tracks promptly. If the browser cannot verify the selected surface, crop reliably, or export WebP, report the limitation and offer manual screenshot upload with client-side crop and WebP conversion.
 
-Capture a before image when the guest submits the note and an after image when the developer marks it fixed. The developer confirms the after image shows the intended page. If a user declines capture or upload fails, keep the note or status change as a draft and explain how to retry. A fixed item is ready for approval only after its after image is saved. Never manufacture a snapshot or imply it represents the current preview after later changes. For the relevant browser limits, see [MDN screen capture](https://developer.mozilla.org/en-US/docs/Web/API/Screen_Capture_API/Using_Screen_Capture) and [MDN same-origin policy](https://developer.mozilla.org/en-US/docs/Web/Security/Same-origin_policy).
+Capture a before image when the guest submits the note and an after image when the developer submits a fix from the notebook. The developer confirms the after image shows the intended page. If a user declines capture or upload fails, keep the note or status change as a draft and explain how to retry. Dev MCP can record a fix summary before evidence is available. A fixed item is ready for approval only after its after image is saved. Never manufacture a snapshot or imply it represents the current preview after later changes. For the relevant browser limits, see [MDN screen capture](https://developer.mozilla.org/en-US/docs/Web/API/Screen_Capture_API/Using_Screen_Capture) and [MDN same-origin policy](https://developer.mozilla.org/en-US/docs/Web/Security/Same-origin_policy).
 
 ## Item state machine
 
 | Current | Action | Actor | Next | Required effect |
 | --- | --- | --- | --- | --- |
-| Open | Mark fixed | Owner | Fixed | Commit an after WebP, timestamp, and transition atomically |
+| Open | Mark fixed | Owner | Fixed | Commit the transition and after WebP atomically. Dev MCP may record a summary and defer evidence. |
+| Fixed, awaiting evidence | Attach after snapshot | Owner | Fixed | Commit the evidence at the current version and enable approval. |
 | Fixed | Looks good | Guest | Approved | Record approval against the current after image and timestamp |
 | Fixed | Needs more work | Guest | Open | Record the feedback and retain prior snapshots and history |
 

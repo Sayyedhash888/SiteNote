@@ -1,13 +1,17 @@
-function createPreview({ changed, notify, health }) {
+function createPreview({ changed, moved, resized, notify, health, editingText, liveChanged }) {
   const canvas = document.getElementById('canvas');
   const frame = document.getElementById('preview');
   const wrap = document.getElementById('preview-wrap');
   const context = canvas.getContext('2d');
   const controls = name => document.getElementById(name);
-  let strokes = [], active, basis, issue = '', marker = false, local = false, url = '', generation = 0;
+  let strokes = [], active, mode = 'browse', local = false, url = '', generation = 0;
   let scale = 1;
   let ready = false;
   let upstreamError = false;
+  let checkSignature, checkSequence = 0, checkKeys = new Map(), matched = new Map();
+  let page = '', focus, watchGeneration = 0;
+  const pct = value => Math.round(Math.max(0, Math.min(100, value)) * 100) / 100;
+  const text = createTextAnnotations({ locate, viewport, pct, notify, moved, tell, changed: () => { update(); changed(); } });
 
   function viewport() {
     const { width, height } = canvas.getBoundingClientRect();
@@ -18,35 +22,101 @@ function createPreview({ changed, notify, health }) {
     if (local && url) frame.contentWindow.postMessage({ type: 'scopeshield:' + type, ...fields }, '*');
   }
 
-  function canDraw() { return !!url && ready && !upstreamError && !issue && !!context; }
+  function available() { return !!url && ready && !upstreamError; }
+  function canDraw() { return available() && !!context; }
 
   function sameSize(a, b) { return a && b && a.width === b.width && a.height === b.height; }
 
-  function markIssue() {
-    if (issue) return issue;
-    if (strokes.some(stroke => !fits(stroke))) return 'Some marks are outside this view. Return to the marked area or clear the drawing.';
-    return '';
-  }
-
-  function fits(stroke) {
+  function fits(stroke, area = viewport()) {
     const x = stroke.x || 0;
     const y = stroke.y || 0;
-    return !stroke.missing && stroke.points.every(([px, py]) => px + x >= 0 && px + x <= 100 && py + y >= 0 && py + y <= 100);
+    return !stroke.stale && !stroke.missing && !stroke.occluded && sameSize(stroke.viewport, area) &&
+      stroke.points.every(([px, py]) => px + x >= 0 && px + x <= 100 && py + y >= 0 && py + y <= 100);
+  }
+
+  function visibleStrokes() {
+    const area = viewport();
+    return available() ? strokes.filter(stroke => fits(stroke, area)) : [];
+  }
+
+  function checkLiveTargets(targets) {
+    if (!local || !available()) return new Map();
+    targets = targets.filter(target => !target.page || target.page === page).slice(0, 136);
+    const signature = JSON.stringify(targets);
+    if (signature !== checkSignature) {
+      checkSignature = signature;
+      const next = new Map(targets.map(target => [target.id, JSON.stringify(target)]));
+      for (const id of matched.keys()) {
+        if (!next.has(id) || next.get(id) !== checkKeys.get(id)) matched.delete(id);
+      }
+      checkKeys = next;
+      tell('check-live', { sequence: ++checkSequence, targets });
+    }
+    return matched;
+  }
+
+  function finishFocus(found) {
+    if (!focus) return;
+    clearTimeout(focus.timer);
+    focus = undefined;
+    if (!found) notify('Could not find that markup on the current site. The sketch or saved snapshot is still available.');
+  }
+
+  function focusTarget(witness) {
+    if (!local || !available() || !witness?.page) return false;
+    const base = new URL(url, location.href);
+    const destination = new URL(base.pathname.replace(/\/$/, '') + witness.page, base);
+    if (destination.origin !== base.origin || !destination.pathname.startsWith(base.pathname)) return false;
+    if (focus) clearTimeout(focus.timer);
+    focus = { target: { ...witness, id: crypto.randomUUID() }, timer: setTimeout(() => finishFocus(false), 8000) };
+    frame.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    if (page === witness.page) tell('focus-target', { target: focus.target });
+    else if (page && page.split('#')[0] === witness.page.split('#')[0]) {
+      tell('focus-route', { target: focus.target });
+    } else {
+      ready = false;
+      invalidate();
+      frame.src = destination.href;
+    }
+    return true;
   }
 
   function update() {
-    canvas.classList.toggle('drawing', marker && canDraw());
-    canvas.classList.toggle('visible', (marker && canDraw()) || strokes.length > 0);
-    frame.inert = marker && canDraw();
+    const marker = mode === 'marker';
+    const textMode = mode === 'text' && available();
+    const markerInput = marker && !frame.hidden;
+    const drawing = marker && canDraw();
+    wrap.classList.toggle('annotating', mode !== 'browse');
+    frame.inert = mode !== 'browse';
+    canvas.classList.toggle('marker-input', markerInput);
+    canvas.classList.toggle('drawing', drawing);
+    canvas.classList.toggle('visible', markerInput || strokes.length > 0);
     controls('marker').setAttribute('aria-pressed', String(marker));
-    controls('browse').setAttribute('aria-pressed', String(!marker));
+    controls('browse').setAttribute('aria-pressed', String(mode === 'browse'));
+    controls('text-mode').setAttribute('aria-pressed', String(textMode));
+    controls('text-mode').disabled = !available();
+    text.update(textMode, available(), mode === 'browse');
+    const hasText = text.read().length > 0;
+    controls('quick-attach').hidden = !hasText;
+    controls('focus-note').hidden = hasText;
     controls('marker-tools').hidden = !marker;
-    controls('marker').disabled = !canDraw() && !strokes.length;
+    controls('marker').disabled = !available() && !strokes.length;
     controls('marker-undo').disabled = !strokes.length;
     controls('marker-clear').disabled = !strokes.length;
-    const message = markIssue();
-    const label = message || (strokes.length ? `${strokes.length} ${strokes.length === 1 ? 'mark' : 'marks'} in this draft.` :
-      marker ? 'Draw on the preview, or add a note in words.' : 'Draw in Marker mode or describe the change in words.');
+    const notice = controls('marker-notice');
+    let blocked = '';
+    if (marker && !drawing) {
+      blocked = !url || upstreamError ? 'Reconnect the preview before drawing.' :
+        !ready ? 'Wait for the preview to load before drawing.' : 'The drawing surface is unavailable.';
+    }
+    notice.hidden = !blocked;
+    if (notice.textContent !== blocked) notice.textContent = blocked;
+    const visible = visibleStrokes().length;
+    const otherMarks = strokes.length > visible || text.draft().length > text.read().length;
+    controls('discard-hidden-marks').hidden = !otherMarks || !available();
+    const label = otherMarks ? 'Other draft marks are hidden in this view. A new snapshot includes the marks visible here.' :
+      visible ? `${visible} ${visible === 1 ? 'mark' : 'marks'} in this view.` :
+        marker ? 'Draw on the preview, or add a note in words.' : 'Draw in Marker mode or describe the change in words.';
     if (controls('stroke-status').textContent !== label) controls('stroke-status').textContent = label;
     draw();
   }
@@ -54,11 +124,9 @@ function createPreview({ changed, notify, health }) {
   function draw() {
     if (!context) return;
     context.clearRect(0, 0, canvas.width, canvas.height);
-    if (issue) return;
     context.lineCap = 'round';
     context.lineJoin = 'round';
-    for (const stroke of strokes) {
-      if (stroke.missing) continue;
+    for (const stroke of visibleStrokes()) {
       const x = point => (point[0] + (stroke.x || 0)) * canvas.width / 100;
       const y = point => (point[1] + (stroke.y || 0)) * canvas.height / 100;
       context.beginPath();
@@ -82,106 +150,193 @@ function createPreview({ changed, notify, health }) {
     const dimensions = [width * scale, height * scale].map(Math.round);
     if (canvas.width !== dimensions[0]) canvas.width = dimensions[0];
     if (canvas.height !== dimensions[1]) canvas.height = dimensions[1];
-    if (strokes.length && width && height && !sameSize(basis, { width, height }) && !issue) {
-      issue = 'The preview size changed. Clear and redraw the marks, or use a saved snapshot.';
-      changed();
-    }
     update();
+    resized();
   }
   new ResizeObserver(resize).observe(canvas);
 
-  const pct = value => Math.round(Math.max(0, Math.min(100, value)) * 100) / 100;
   function locate(event) {
     const box = canvas.getBoundingClientRect();
     return [pct((event.clientX - box.left) / box.width * 100), pct((event.clientY - box.top) / box.height * 100)];
   }
 
+  function anchorStroke(stroke, x, y, bounds) {
+    tell('anchor', { id: stroke.id, x: x / 100, y: y / 100, checkVisibility: true, bounds });
+  }
+
+  function anchorLoop(stroke) {
+    if (!local || stroke.points.length < 8) return;
+    const xs = stroke.points.map(point => point[0]), ys = stroke.points.map(point => point[1]);
+    const left = Math.min(...xs), top = Math.min(...ys);
+    const width = Math.max(...xs) - left, height = Math.max(...ys) - top;
+    const first = stroke.points[0], last = stroke.points.at(-1);
+    if (width < 2 || height < 2 || Math.hypot(last[0] - first[0], last[1] - first[1]) > Math.hypot(width, height) * .4) return;
+    const dx = stroke.x || 0, dy = stroke.y || 0;
+    tell('remove-anchor', { id: stroke.id });
+    stroke.id = crypto.randomUUID();
+    stroke.points = stroke.points.map(([x, y]) => [pct(x + dx), pct(y + dy)]);
+    Object.assign(stroke, { x: 0, y: 0, tracked: false, missing: false, occluded: false, witness: undefined });
+    anchorStroke(stroke, pct(left + width / 2 + dx), pct(top + height / 2 + dy), { width, height });
+  }
+
   canvas.addEventListener('pointerdown', event => {
-    if (!marker || !canDraw() || !event.isPrimary || event.button !== 0) return;
+    if (mode !== 'marker') return;
+    event.preventDefault();
+    if (!canDraw() || !event.isPrimary || event.button !== 0) return;
     if (strokes.length >= 48 || strokes.reduce((sum, stroke) => sum + stroke.points.length, 0) >= 3000) {
-      return notify('The drawing is full. Undo a mark or start another note.');
+      return notify('The draft is full. Undo a mark, discard hidden marks in Notes, or send the marks in this view.');
     }
     const [x, y] = locate(event);
     canvas.setPointerCapture(event.pointerId);
-    basis = viewport();
-    const stroke = { id: crypto.randomUUID(), size: Number(controls('marker-size').value), points: [[x, y]] };
+    const stroke = { id: crypto.randomUUID(), viewport: viewport(), size: Number(controls('marker-size').value), points: [[x, y]] };
     active = { pointer: event.pointerId, stroke, count: strokes.reduce((sum, item) => sum + item.points.length, 1) };
     strokes.push(stroke);
-    tell('anchor', { id: stroke.id, x: x / 100, y: y / 100 });
+    anchorStroke(stroke, x, y);
     update();
     changed();
   });
   canvas.addEventListener('pointermove', event => {
-    if (event.pointerId !== active?.pointer || active.count >= 3000) return;
+    if (event.pointerId !== active?.pointer || active.count >= 3000 || mode !== 'marker' || !canDraw()) return;
     const point = locate(event);
     const last = active.stroke.points.at(-1);
     if (Math.hypot(point[0] - last[0], point[1] - last[1]) < .19) return;
     active.stroke.points.push(point);
     active.count++;
     draw();
+    moved();
   });
   for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) canvas.addEventListener(type, event => {
     if (event.pointerId !== active?.pointer) return;
+    if (type === 'pointerup' && mode === 'marker' && canDraw()) anchorLoop(active.stroke);
     active = null;
     update();
     changed();
   });
   window.addEventListener('message', event => {
     if (!local || !url || event.source !== frame.contentWindow || event.origin !== 'null' || !event.data) return;
+    if (event.data.type === 'scopeshield:preview-page') {
+      if (event.data.generation !== watchGeneration || typeof event.data.page !== 'string') return;
+      if (page && page !== event.data.page) {
+        generation++;
+        parkStrokes();
+        text.hideAnchors();
+        update();
+      }
+      page = event.data.page;
+      if (focus?.target.page === page) tell('focus-target', { target: focus.target });
+      liveChanged();
+      return;
+    }
+    if (event.data.type === 'scopeshield:focus-result') {
+      if (focus && event.data.id === focus.target.id) finishFocus(event.data.found === true);
+      return;
+    }
+    if (event.data.type === 'scopeshield:live-check') {
+      if (event.data.sequence !== checkSequence || !Array.isArray(event.data.matches)) return;
+      matched = new Map();
+      for (const entry of event.data.matches.slice(0, 136)) {
+        const { id, point, size } = entry || {};
+        if (!checkKeys.has(id) || !Array.isArray(point) || point.length !== 2 ||
+            !point.every(n => Number.isFinite(n) && Math.abs(n) < 100000) ||
+            !Array.isArray(size) || size.length !== 2 || !size.every(n => Number.isFinite(n) && n > 0 && n <= 100000)) continue;
+        matched.set(id, { point, size });
+      }
+      liveChanged();
+      return;
+    }
     if (event.data.type === 'scopeshield:upstream-error') {
       upstreamError = true;
       health();
       update();
+      moved();
+      liveChanged();
       return;
     }
     if (event.data.type === 'scopeshield:anchor-ready') {
       const stroke = strokes.find(item => item.id === event.data.id);
-      if (stroke) stroke.tracked = true;
+      if (stroke) {
+        stroke.tracked = true;
+        stroke.witness = event.data.witness;
+        stroke.occluded = event.data.visible === false;
+        update();
+        moved();
+      } else if (typeof event.data.id === 'string' && text.anchorReady(event.data)) {
+        update();
+        moved();
+      }
     }
     if (event.data.type !== 'scopeshield:anchor-move' || !Array.isArray(event.data.changes)) return;
-    for (const entry of event.data.changes.slice(0, 48)) {
-      if (!entry || typeof entry !== 'object') continue;
+    for (const entry of event.data.changes.slice(0, 68)) {
+      if (typeof entry?.id !== 'string') continue;
       const stroke = strokes.find(item => item.id === entry.id);
-      if (!stroke) continue;
+      if (!stroke) {
+        text.anchorMove(entry);
+        continue;
+      }
       stroke.missing = entry.missing === true;
+      stroke.occluded = entry.visible === false;
       if (Number.isFinite(entry.x) && Number.isFinite(entry.y)) {
         stroke.x = entry.x * 100;
         stroke.y = entry.y * 100;
       }
     }
     update();
+    moved();
   });
 
-  function clear() {
-    for (const stroke of strokes) tell('remove-anchor', { id: stroke.id });
-    strokes = [];
-    basis = null;
-    active = null;
-    issue = '';
+  function clear(ids) {
+    strokes = strokes.filter(stroke => {
+      if (ids && !ids.includes(stroke.id)) return true;
+      tell('remove-anchor', { id: stroke.id });
+      if (active?.stroke === stroke) active = null;
+      return false;
+    });
     update();
     changed();
   }
 
   function setMode(next, user = false) {
-    if (!next && marker && user && strokes.some(stroke => !stroke.tracked)) {
-      issue = 'Browsing can move an untracked mark. Clear and redraw it, or use a saved snapshot.';
+    if (next === 'browse' && mode !== 'browse' && user) {
+      for (const stroke of strokes) if (!stroke.witness?.context) stroke.stale = true;
+      text.parkUntracked();
       changed();
     }
-    marker = next;
+    if (next !== 'text') text.finish();
+    if (next === 'marker' && mode !== 'marker') tell('clear-selection');
+    mode = next;
     update();
+    moved();
   }
 
-  function invalidate(message) {
-    if (strokes.length) issue = message;
+  function parkStrokes() {
+    active = null;
+    for (const stroke of strokes) {
+      if (stroke.witness?.context) stroke.missing = true;
+      else stroke.stale = true;
+    }
+  }
+
+  function invalidate() {
+    parkStrokes();
+    text.finish();
+    text.resetAnchors();
+    page = '';
+    watchGeneration++;
+    checkSignature = undefined;
+    matched = new Map();
+    checkKeys = new Map();
+    checkSequence++;
     generation++;
     changed();
     update();
+    liveChanged();
   }
 
   function load() {
+    if (focus) finishFocus(true);
     ready = false;
     upstreamError = false;
-    invalidate('The preview changed. Clear and redraw the marks, or use a saved snapshot.');
+    invalidate();
     health();
     if (url) frame.src = url;
   }
@@ -190,21 +345,39 @@ function createPreview({ changed, notify, health }) {
     if (!url || frame.hidden) return;
     const navigation = ready;
     ready = true;
-    if (navigation) invalidate('The page changed. Clear and redraw the marks, or use a saved snapshot.');
+    if (navigation) invalidate();
+    tell('watch-page', { generation: watchGeneration });
+    for (const stroke of strokes) {
+      if (stroke.witness?.context) tell('restore-anchor', { target: { ...stroke.witness, id: stroke.id } });
+    }
+    text.restoreAnchors();
     health();
     update();
+    moved();
+    liveChanged();
   });
   controls('marker-undo').onclick = () => {
     const removed = strokes.pop();
     if (removed) tell('remove-anchor', { id: removed.id });
-    if (!strokes.length) { issue = ''; basis = null; }
     update();
     changed();
   };
-  controls('marker-clear').onclick = clear;
-  controls('marker-cancel').onclick = () => { clear(); setMode(false); controls('browse').focus(); };
-  controls('marker').onclick = () => setMode(true);
-  controls('browse').onclick = () => setMode(false, true);
+  controls('marker-clear').onclick = () => clear();
+  controls('discard-hidden-marks').onclick = () => {
+    const visible = new Set(visibleStrokes());
+    const labels = new Set(text.visibleIds());
+    clear(strokes.filter(stroke => !visible.has(stroke)).map(stroke => stroke.id));
+    text.clear(text.draft().filter(label => !labels.has(label.id)).map(label => label.id));
+    controls('note').focus({ preventScroll: true });
+  };
+  controls('marker-cancel').onclick = () => { clear(); setMode('browse'); controls('browse').focus(); };
+  controls('marker').onclick = () => setMode('marker');
+  controls('browse').onclick = () => setMode('browse', true);
+  controls('text-mode').onclick = () => {
+    editingText();
+    setMode('text');
+    text.focus();
+  };
   controls('refresh').onclick = load;
   controls('viewport-size').onchange = event => {
     wrap.classList.toggle('mobile', event.target.value === 'mobile');
@@ -222,23 +395,40 @@ function createPreview({ changed, notify, health }) {
     } else {
       frame.removeAttribute('src');
       ready = false;
-      invalidate('The preview disconnected. Clear and redraw the marks, or use a saved snapshot.');
+      invalidate();
     }
   }
 
-  function drawing() {
-    return strokes.map(stroke => ({
+  function drawing(visible = visibleStrokes(), withWitness = false) {
+    return visible.map(stroke => ({
       size: stroke.size,
-      points: stroke.points.map(([x, y]) => [pct(x + (stroke.x || 0)), pct(y + (stroke.y || 0))])
+      points: stroke.points.map(([x, y]) => [pct(x + (stroke.x || 0)), pct(y + (stroke.y || 0))]),
+      ...(withWitness && stroke.witness ? { witness: { ...stroke.witness,
+        point: [pct(stroke.witness.point[0] + (stroke.x || 0)), pct(stroke.witness.point[1] + (stroke.y || 0))] } } : {})
     }));
   }
 
-  return { frame, viewport, setSource, clear, setMode, markIssue, drawing, generation: () => generation,
-    isReady: () => ready && !!url && !upstreamError, error: () => upstreamError, hasMarks: () => strokes.length > 0,
-    draft: () => strokes.map(({ size, points }) => ({ size, points })),
+  function liveStrokes() {
+    const visible = new Set(visibleStrokes());
+    return strokes.flatMap(stroke => {
+      if (stroke !== active?.stroke && stroke.witness?.context && !stroke.stale) {
+        return [{ size: stroke.size, points: stroke.points, witness: stroke.witness }];
+      }
+      return visible.has(stroke) ? drawing([stroke]) : [];
+    });
+  }
+
+  return { frame, viewport, setSource, setMode, drawing, generation: () => generation,
+    isReady: available, error: () => upstreamError,
+    textAnnotations: text.read, textDraft: text.draft, restoreText: text.restore,
+    captureIds: () => ({ strokes: visibleStrokes().map(stroke => stroke.id), labels: text.visibleIds() }),
+    clearCaptured({ strokes, labels }) { clear(strokes); text.clear(labels); },
+    liveStrokes,
+    checkLiveTargets, focusTarget, localPage: () => page,
+    draft: () => strokes.map(({ id, size, points, witness, viewport, stale }) => ({ id, size, points, witness, viewport, stale })),
     restore(saved) {
-      strokes = saved;
-      if (strokes.length) issue = 'These marks are from an earlier view. Clear and redraw them, or use a saved snapshot.';
+      strokes = saved.map(stroke => ({ ...stroke, id: stroke.id ?? crypto.randomUUID(),
+        stale: stroke.stale || !stroke.witness?.context || !stroke.viewport, missing: true }));
       update();
     }
   };

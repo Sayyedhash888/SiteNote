@@ -12,6 +12,10 @@ test('bundled bridge relays isolated HTTP previews with binary assets and reques
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'scope-relay-'));
   const bytes = Buffer.from([0, 255, 128, 33, 13, 10, 0]);
   const website = http.createServer(async (req, res) => {
+    if (req.url === '/module.js') {
+      res.writeHead(200, { 'content-type': 'text/javascript' });
+      return res.end('import value from "/dep.js"; import("/lazy.js");');
+    }
     if (req.url === '/asset') {
       res.writeHead(206, { 'content-type': 'image/png', 'content-range': 'bytes 0-6/7' });
       return res.end(bytes);
@@ -32,7 +36,7 @@ test('bundled bridge relays isolated HTTP previews with binary assets and reques
       'content-security-policy': "default-src 'self'; frame-ancestors 'none'",
       'set-cookie': 'preview=private', 'clear-site-data': '"storage"'
     });
-    res.end('<html><body><img src="/asset"></body></html>');
+    res.end('<html><body><img src="/asset"><script type="module">import "/module.js";</script></body></html>');
   }).listen(0, '127.0.0.1');
   await once(website, 'listening');
 
@@ -71,8 +75,8 @@ test('bundled bridge relays isolated HTTP previews with binary assets and reques
     assert.match(error.message, /401/);
 
     const script = "fetch('" + base + "/bridge.js').then(r=>r.text()).then(eval)";
-    async function connect(ownerKey) {
-      const processHandle = spawn(process.execPath, ['-e', script, '--', String(website.address().port), ownerKey, base], {
+    async function connect(ownerKey, websitePort = website.address().port) {
+      const processHandle = spawn(process.execPath, ['-e', script, '--', String(websitePort), ownerKey, base], {
         cwd: dir, stdio: ['ignore', 'pipe', 'inherit']
       });
       const exited = once(processHandle, 'exit');
@@ -86,19 +90,24 @@ test('bundled bridge relays isolated HTTP previews with binary assets and reques
     assert.equal(response.status, 200);
     const html = await response.text();
     assert.match(html, new RegExp('/preview/' + previewId + '/asset'));
-    assert.match(html, /preview-hook\.js"><\/script><\/body>/);
+    assert.match(html, new RegExp('import "/preview/' + previewId + '/module.js"'));
+    const moduleText = await (await fetch(preview + '/module.js')).text();
+    assert.match(moduleText, new RegExp('from "/preview/' + previewId + '/dep.js"'));
+    assert.match(moduleText, new RegExp('import\\("/preview/' + previewId + '/lazy.js"\\)'));
+    assert.match(html, /__sitenote\/preview-hook\.js"><\/script><\/body>/);
     assert.equal(response.headers.get('x-frame-options'), null);
     assert.equal(response.headers.get('set-cookie'), null);
     assert.equal(response.headers.get('clear-site-data'), null);
     assert.doesNotMatch(response.headers.get('content-security-policy'), /frame-ancestors 'none'/);
     assert.match(response.headers.get('content-security-policy'), /sandbox allow-scripts allow-forms/);
 
-    const [asset, post, redirected, hook, isolated] = await Promise.all([
+    const [asset, post, redirected, hook, legacyHook, isolated] = await Promise.all([
       fetch(preview + '/asset', { headers: { Range: 'bytes=0-6' } }),
       fetch(preview + '/echo?source=relay', {
         method: 'POST', body: bytes, headers: { 'Content-Type': 'application/octet-stream', Authorization: 'Bearer example', Cookie: 'notebook=private' }
       }),
       fetch(preview + '/jump', { redirect: 'manual' }),
+      fetch(preview + '/__sitenote/preview-hook.js'),
       fetch(preview + '/__scopeshield/preview-hook.js'),
       fetch(base + '/preview/' + otherOwner.previewId + '/')
     ]);
@@ -108,6 +117,7 @@ test('bundled bridge relays isolated HTTP previews with binary assets and reques
     assert.deepEqual(Buffer.from(await post.arrayBuffer()), bytes);
     assert.equal(redirected.headers.get('location'), '/preview/' + previewId + '/next?q=1');
     assert.match(await hook.text(), /scopeshield:anchor/);
+    assert.equal(legacyHook.status, 200);
     assert.equal(isolated.status, 503);
 
     await connect(other.owner);
@@ -126,6 +136,33 @@ test('bundled bridge relays isolated HTTP previews with binary assets and reques
     assert.equal((await fetch(otherPreview)).status, 200);
     await connect(owner);
     assert.equal((await fetch(preview + '/')).status, 200);
+
+    const revoke = await fetch(base + '/api/session/' + owner + '/client-access', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'end', guest })
+    });
+    assert.equal(revoke.status, 200);
+    assert.equal((await fetch(preview + '/')).status, 404);
+    assert.equal((await fetch(preview + '/__sitenote/preview-hook.js')).status, 404);
+    const updated = await (await fetch(base + '/api/session/' + owner)).json();
+    assert.equal(updated.previewId, previewId);
+    assert.notEqual(updated.url, '/preview/' + previewId + '/');
+    const ownerPreview = await fetch(base + updated.url);
+    assert.equal(ownerPreview.status, 200);
+    assert.ok((await ownerPreview.text()).includes(updated.url + 'asset'));
+    assert.deepEqual(Buffer.from(await (await fetch(base + updated.url + 'asset')).arrayBuffer()), bytes);
+
+    const ipv6Site = http.createServer((req, res) => res.end('IPv6 loopback')).listen(0, '::1');
+    await once(ipv6Site, 'listening');
+    try {
+      const ipv6Session = await session();
+      const ipv6View = await (await fetch(base + '/api/session/' + ipv6Session.owner)).json();
+      await connect(ipv6Session.owner, ipv6Site.address().port);
+      const ipv6Response = await fetch(base + '/preview/' + ipv6View.previewId + '/');
+      assert.equal(ipv6Response.status, 200);
+      assert.equal(await ipv6Response.text(), 'IPv6 loopback');
+    } finally {
+      await new Promise(resolve => ipv6Site.close(resolve));
+    }
   } finally {
     for (const { processHandle, exited } of bridges) {
       if (processHandle.exitCode === null && processHandle.signalCode === null) processHandle.kill();

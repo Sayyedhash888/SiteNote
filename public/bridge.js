@@ -1,9 +1,11 @@
 const { WebSocket } = require('ws');
+const { init, parse } = require('es-module-lexer');
 
 const [port, key, backend] = process.argv.slice(1);
 const maxResponse = 16 * 1024 * 1024;
 
 async function main() {
+  await init();
   if (!/^\d+$/.test(port) || Number(port) < 1 || Number(port) > 65535 || !key || !backend) {
     throw new Error('Copy a new bridge command from the review notebook.');
   }
@@ -16,58 +18,79 @@ async function main() {
   if (!session.ok) throw new Error('Could not open the review session (HTTP ' + session.status + ').');
   const { role, previewId } = await session.json();
   if (role !== 'owner' || !previewId) throw new Error('Use the developer link for a local review to connect a bridge.');
-  const prefix = '/preview/' + previewId;
   const endpoint = new URL('/relay/' + previewId, origin);
   endpoint.protocol = origin.protocol === 'https:' ? 'wss:' : 'ws:';
   const socket = new WebSocket(endpoint, { headers: { Authorization: 'Bearer ' + key }, handshakeTimeout: 10000, maxPayload: 8 * 1024 * 1024 });
   const requests = new Map();
 
-  function rebase(value) {
+  function rebase(value, prefix) {
     if (/^\/(?![\/\\])/.test(value)) return prefix + value;
-    if (/^http:\/\/(?:127\.0\.0\.1|localhost)(?::\d+)?\//i.test(value)) {
+    if (/^http:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?\//i.test(value)) {
       const target = new URL(value);
       if (target.port === local.port) return prefix + target.pathname + target.search + target.hash;
     }
     return value;
   }
-  function rewriteCss(css) {
+  function rewriteCss(css, prefix) {
     return css.replace(/(url\(\s*['"]?|@import\s+['"])(\/(?!\/)[^\s'")]+)/gi,
-      (_, start, value) => start + rebase(value));
+      (_, start, value) => start + rebase(value, prefix));
   }
-  function rewriteHtml(html) {
+  function rewriteModules(source, prefix) {
+    let imports;
+    try { imports = parse(source)[0]; } catch { return source; }
+    for (const item of imports.reverse()) {
+      if (!item.specifier || !/^\/(?![\/\\])/.test(item.specifier)) continue;
+      const start = item.start + (item.type === 'dynamic' ? 1 : 0);
+      const end = item.end - (item.type === 'dynamic' ? 1 : 0);
+      source = source.slice(0, start) + rebase(item.specifier, prefix) + source.slice(end);
+    }
+    return source;
+  }
+  function rewriteHtml(html, prefix) {
     const tags = /<!--[\s\S]*?-->|<(script|style)\b((?:"[^"]*"|'[^']*'|[^'">])*)>([\s\S]*?)<\/\1\s*>|<([a-z][\w:-]*)((?:"[^"]*"|'[^']*'|[^'">])*)>/gi;
     function rewriteAttrs(attributes) {
       return attributes.replace(/(\s(?:src|href|action|formaction|poster|data|srcset|style)\s*=\s*)("[^"]*"|'[^']*'|[^\s>]+)/gi,
         (all, name, quoted) => {
           const quote = /^[\x22\x27]/.test(quoted) ? quoted[0] : '';
           const value = quote ? quoted.slice(1, -1) : quoted;
-          if (/^\s*style\b/i.test(name)) return name + quote + rewriteCss(value) + quote;
+          if (/^\s*style\b/i.test(name)) return name + quote + rewriteCss(value, prefix) + quote;
           const next = /^\s*srcset\b/i.test(name)
-            ? value.replace(/(^|,\s*)(\/(?!\/)[^\s,]+)/g, (_, start, url) => start + rebase(url))
-            : rebase(value);
+            ? value.replace(/(^|,\s*)(\/(?!\/)[^\s,]+)/g, (_, start, url) => start + rebase(url, prefix))
+            : rebase(value, prefix);
           return name + quote + next + quote;
         });
     }
     html = html.replace(tags, (tag, raw, rawAttrs, content, name, attrs) => {
-      if (raw) return '<' + raw + rewriteAttrs(rawAttrs) + '>' + (raw.toLowerCase() === 'style' ? rewriteCss(content) : content) + '</' + raw + '>';
+      if (raw) return '<' + raw + rewriteAttrs(rawAttrs) + '>' + (raw.toLowerCase() === 'style' ? rewriteCss(content, prefix) : /\btype\s*=\s*["']module["']/i.test(rawAttrs) ? rewriteModules(content, prefix) : content) + '</' + raw + '>';
       return name ? '<' + name + rewriteAttrs(attrs) + '>' : tag;
     });
-    const helper = '<script src="' + prefix + '/__scopeshield/preview-hook.js"></script>';
+    const anchorNamespace = prefix.endsWith('/' + previewId) ? '' : '?anchor=' + previewId;
+    const helper = '<script src="' + prefix + '/__sitenote/preview-hook.js' + anchorNamespace + '"></script>';
     if (/<head(?:\s[^>]*)?>/i.test(html)) return html.replace(/<head(?:\s[^>]*)?>/i, '$&' + helper);
     const bodyEnd = html.toLowerCase().lastIndexOf('</body');
     return bodyEnd < 0 ? html + helper : html.slice(0, bodyEnd) + helper + html.slice(bodyEnd);
   }
 
   async function forward(message, signal) {
+    const prefix = '/preview/' + (/^[\w-]{24,32}$/.test(message.previewAccessId ?? '') ? message.previewAccessId : previewId);
     const url = new URL(message.path, local);
     if (url.origin !== local.origin || !/^\/(?![\/\\])/.test(message.path)) throw new Error('Invalid local preview path.');
-    const response = await fetch(url, {
+    const options = {
       method: message.method,
       headers: message.headers,
       body: message.body ? Buffer.from(message.body, 'base64') : undefined,
       redirect: 'manual',
       signal
-    });
+    };
+    let response;
+    try {
+      response = await fetch(url, options);
+    } catch (error) {
+      if (error.cause?.code !== 'ECONNREFUSED') throw error;
+      const ipv6 = new URL(url);
+      ipv6.hostname = '[::1]';
+      response = await fetch(ipv6, options);
+    }
     const headers = Object.fromEntries(response.headers);
     delete headers['x-frame-options'];
     for (const name of ['content-security-policy', 'content-security-policy-report-only']) {
@@ -76,7 +99,7 @@ async function main() {
           policy.split(';').filter(part => !/^\s*frame-ancestors(?:\s|$)/i.test(part)).join(';')).join(',');
       }
     }
-    if (headers.location) headers.location = rebase(new URL(headers.location, url).href);
+    if (headers.location) headers.location = rebase(new URL(headers.location, url).href, prefix);
     const chunks = [];
     let size = 0;
     if (response.body) {
@@ -88,10 +111,12 @@ async function main() {
     }
     let body = Buffer.concat(chunks);
     if (response.status !== 206 && /^text\/html\b/i.test(headers['content-type'] || '') && message.method !== 'HEAD') {
-      body = Buffer.from(rewriteHtml(body.toString('utf8')));
+      body = Buffer.from(rewriteHtml(body.toString('utf8'), prefix));
       headers['content-type'] = 'text/html; charset=utf-8';
     } else if (response.status !== 206 && /^text\/css\b/i.test(headers['content-type'] || '')) {
-      body = Buffer.from(rewriteCss(body.toString('utf8')));
+      body = Buffer.from(rewriteCss(body.toString('utf8'), prefix));
+    } else if (response.status !== 206 && /^(?:text|application)\/(?:x-)?javascript\b/i.test(headers['content-type'] || '')) {
+      body = Buffer.from(rewriteModules(body.toString('utf8'), prefix));
     }
     if (body.length > maxResponse) throw new Error('Preview response exceeds 16 MiB.');
     return { status: response.status, headers, body: body.toString('base64') };

@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 164 48" width="164" height="48" fill="none">
+  <g transform="translate(2, 2) scale(0.6875)">
+    <path d="M16 8H48C52.418 8 56 11.582 56 16V38L38 56H16C11.582 56 8 52.418 8 48V16C8 11.582 11.582 8 16 8Z" stroke="currentColor" stroke-width="4" stroke-linejoin="round"/>
+    <path d="M8 22H56" stroke="currentColor" stroke-width="3.75"/>
+    <circle cx="16.5" cy="15" r="2.2" fill="currentColor"/>
+    <circle cx="24" cy="15" r="2.2" fill="currentColor"/>
+    <path d="M38 56V42C38 39.791 39.791 38 42 38H56" stroke="currentColor" stroke-width="4" stroke-linejoin="round"/>
+    <path d="M17 33H35M17 42H28" stroke="currentColor" stroke-width="3.75" stroke-linecap="round"/>
+  </g>
+  <text x="56" y="32" fill="currentColor" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="24" font-weight="700" letter-spacing="-0.03em">SiteNote</text>
+</svg>

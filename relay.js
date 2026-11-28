@@ -6,7 +6,7 @@ const requestHeaders = ['accept', 'accept-language', 'content-type', 'range', 'i
 const responseHeaders = ['content-type', 'content-language', 'content-range', 'accept-ranges',
   'content-disposition', 'content-security-policy', 'content-security-policy-report-only', 'location'];
 
-function createRelay({ findPreview, viewChanged }) {
+function createRelay({ findPreview, findPreviewAccess, viewChanged }) {
   const sockets = new WebSocketServer({ noServer: true, maxPayload: Math.ceil(maxResponse * 4 / 3) + 65536 });
   const bridges = new Map();
 
@@ -57,7 +57,8 @@ function createRelay({ findPreview, viewChanged }) {
   }
 
   function admit(req, res, next) {
-    const bridge = bridges.get(req.params.id);
+    const session = findPreviewAccess(req.params.id);
+    const bridge = bridges.get(session?.previewId);
     res.set('Cache-Control', 'no-store');
     res.set('Referrer-Policy', 'no-referrer');
     res.set('X-Content-Type-Options', 'nosniff');
@@ -67,6 +68,7 @@ function createRelay({ findPreview, viewChanged }) {
       res.set('Access-Control-Allow-Methods', 'GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS');
       res.set('Access-Control-Allow-Headers', 'Content-Type, Range');
     }
+    if (!session) return res.sendStatus(404);
     if (!bridge || bridge.socket.readyState !== WebSocket.OPEN) return res.status(503).send('Preview bridge is offline.');
     if (req.get('Origin') === 'null' && req.method === 'OPTIONS' && req.get('Access-Control-Request-Method')) {
       return res.sendStatus(204);
@@ -82,6 +84,7 @@ function createRelay({ findPreview, viewChanged }) {
 
   function preview(req, res) {
     const bridge = req.previewBridge;
+    if (!findPreviewAccess(req.params.id)) return res.sendStatus(404);
     if (bridge.socket.readyState !== WebSocket.OPEN) return res.status(503).send('Preview bridge is offline.');
     const id = randomUUID();
     const prefix = '/preview/' + req.params.id;
@@ -102,6 +105,7 @@ function createRelay({ findPreview, viewChanged }) {
     res.once('close', cancel);
     bridge.pending.set(id, reply => {
       cleanup();
+      if (!findPreviewAccess(req.params.id)) return res.sendStatus(404);
       if (!reply) return res.status(502).send('Preview bridge disconnected.');
       try {
         if (!Number.isInteger(reply.status) || reply.status < 200 || reply.status > 599 ||
@@ -123,7 +127,7 @@ function createRelay({ findPreview, viewChanged }) {
             '<meta name="viewport" content="width=device-width,initial-scale=1">' +
             '<title>Local site unavailable</title><h1>Local site unavailable</h1><p>' + reason + '</p>' +
             '<p>Check that the local app is running, then reload the preview.</p><script src="' + prefix +
-            '/__scopeshield/preview-hook.js"></script></html>');
+            '/__sitenote/preview-hook.js"></script></html>');
           res.type('html');
         }
         res.status(reply.status);
@@ -139,7 +143,7 @@ function createRelay({ findPreview, viewChanged }) {
     });
     const headers = Object.fromEntries(requestHeaders.filter(name => req.headers[name]).map(name => [name, req.headers[name]]));
     bridge.socket.send(JSON.stringify({
-      type: 'request', id, method: req.method, path, headers, body: req.body?.toString('base64') || ''
+      type: 'request', id, previewAccessId: req.params.id, method: req.method, path, headers, body: req.body?.toString('base64') || ''
     }), error => { if (error) bridge.pending.get(id)?.(); });
   }
 

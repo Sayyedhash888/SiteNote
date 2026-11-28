@@ -72,7 +72,7 @@ const screenshots = (() => {
       });
       const track = stream.getVideoTracks()[0];
       if (!fromThisTab(track)) {
-        throw Error('Select this ScopeShield tab in the picker. You can also choose an image.');
+        throw Error('Select this SiteNote tab in the picker. You can also choose an image.');
       }
       if (!track.cropTo) throw Error('This browser cannot crop the selected tab. Choose an image instead.');
       try {

@@ -34,7 +34,8 @@ function openAction(type, note, opener) {
   const fromDraft = pending[action.pendingKey];
   const labels = {
     add: ['Attach a before snapshot', 'Save this note with an image of the page as it looks now.', 'Send note'],
-    fixed: ['Mark fixed', 'Capture the updated page so your client can check the change.', 'Send for approval'],
+    fixed: [note?.status === 'fixed' ? 'Attach after snapshot' : 'Mark fixed',
+      'Capture the updated page so your client can check the change.', 'Send for approval'],
     approved: ['Approve this fix', 'Check the after image before recording your approval.', 'Looks good'],
     open: ['Request more work', 'Tell the developer what still needs to change. Earlier snapshots stay in the item history.', 'Reopen note']
   };
@@ -54,13 +55,20 @@ function openAction(type, note, opener) {
   showActionError('');
   $('capture-tab').disabled = !isCapture || !screenshots.available() || !preview.isReady();
   $('capture-hint').textContent = $('capture-tab').disabled ?
-    'Choose an existing screenshot and crop it here.' : 'In the browser picker, select this ScopeShield tab. Only the preview area is captured.';
+    'Choose an existing screenshot and crop it here.' : 'In the browser picker, select this SiteNote tab. Only the preview area is captured.';
   $('confirm-crop').checked = false;
   resetFile();
   candidate = null;
   $('capture-result').hidden = true;
-  if (isCapture && fromDraft?.snapshot && (type === 'add' ? fromDraft.text === $('note').value.trim() : fromDraft.version === note.version)) {
-    showCandidate({ ...fromDraft.image, url: 'data:image/webp;base64,' + fromDraft.snapshot }, fromDraft.viewport, fromDraft.strokes || []);
+  const liveLabels = type === 'add' ? preview.textAnnotations(false, true) : [];
+  const ids = preview.captureIds();
+  const sameDraft = type === 'add'
+    ? fromDraft?.text === draftNoteText() && (fromDraft.markIds
+      ? (!(ids.strokes.length || ids.labels.length) || JSON.stringify(ids) === JSON.stringify(fromDraft.markIds))
+      : (!ids.strokes.length && (!liveLabels.length || JSON.stringify(liveLabels) === JSON.stringify(fromDraft.textAnnotations))))
+    : fromDraft?.version === note.version;
+  if (isCapture && fromDraft?.snapshot && sameDraft) {
+    showCandidate({ ...fromDraft.image, url: 'data:image/webp;base64,' + fromDraft.snapshot }, fromDraft);
     $('confirm-crop').checked = true;
     $('capture-hint').textContent = 'Your confirmed snapshot is ready to retry. Capture again or choose an image to replace it.';
   }
@@ -99,26 +107,27 @@ function watchActionVersion() {
   updateConfirm();
 }
 
-function showCandidate(image, viewport, strokes) {
-  candidate = { image, viewport, strokes };
-  $('capture-preview').replaceChildren(snapshotFigure('Cropped snapshot', { ...image, viewport }, strokes));
+function showCandidate(image, { viewport, strokes, textPosition, textAnnotations, markIds }) {
+  candidate = { image, viewport, strokes, textPosition, textAnnotations, markIds };
+  $('capture-preview').replaceChildren(snapshotFigure('Cropped snapshot', { ...image, viewport },
+    { strokes, textPosition, textAnnotations, text: draftNoteText() }));
   $('capture-result').hidden = false;
   $('confirm-crop').checked = false;
   showActionError('');
   updateConfirm();
 }
 function captureContext() {
-  const marked = action.type === 'add' && preview.hasMarks();
-  if (marked && preview.markIssue()) throw Error(preview.markIssue());
   const viewport = preview.viewport();
   if (!viewport.width || !viewport.height) throw Error('Make the preview visible before attaching an image.');
-  return { viewport, strokes: marked ? preview.drawing() : [] };
+  if (action.type !== 'add') return { viewport, strokes: [], textAnnotations: [] };
+  return { viewport, strokes: preview.drawing(undefined, true), textAnnotations: preview.textAnnotations(false, true),
+    markIds: preview.captureIds() };
 }
 function candidateFrom(image, context) {
-  if (context.strokes.length && !screenshots.matches(image.width, image.height, context.viewport)) {
-    throw Error('Crop to the same proportions as the marked preview. For an image from another view, clear the drawing and use the note text.');
+  if ((context.strokes.length || context.textAnnotations.length) && !screenshots.matches(image.width, image.height, context.viewport)) {
+    throw Error('Crop to the proportions of the annotated preview. For a different view, remove the marks or text placement and keep the note in words.');
   }
-  showCandidate(image, context.viewport, context.strokes);
+  showCandidate(image, context);
 }
 
 $('capture-tab').onclick = async () => {
@@ -142,11 +151,12 @@ $('capture-tab').onclick = async () => {
       throw Error('The preview resized during capture. Try again once the preview is visible.');
     }
     resetFile();
-    candidateFrom(image, { viewport: latest.viewport, strokes: context.strokes });
+    candidateFrom(image, context);
   } catch (error) { failure = error.message; }
   finally {
     capturing = false;
     document.body.classList.remove('capturing');
+    if (terminated) return;
     renderPreviewStatus();
     if (action === from && !noteDialog.open) noteDialog.showModal();
     if (failure) showActionError(failure);
@@ -222,7 +232,7 @@ $('apply-crop').onclick = async () => {
       width: width * (100 - left - right) / 100, height: height * (100 - top - bottom) / 100 };
     const result = await screenshots.encode(image, crop);
     if (action !== current || fileUrl !== selectedFile) return;
-    if (!context.strokes.length) {
+    if (!context.strokes.length && !context.textAnnotations.length) {
       context.viewport = { width: Math.min(10000, Math.round(crop.width)), height: Math.min(10000, Math.round(crop.height)) };
     }
     candidateFrom(result, context);
@@ -235,7 +245,7 @@ $('apply-crop').onclick = async () => {
 $('confirm-action').onclick = async () => {
   if (saving || !action || $('confirm-action').disabled) return;
   const { type, note, pendingKey } = action;
-  const details = type === 'add' ? { text: $('note').value.trim() } : { status: type, version: note.version };
+  const details = type === 'add' ? { text: draftNoteText() } : { status: type, version: note.version };
   if (type === 'open') {
     details.feedback = $('feedback').value.trim();
     if (!details.feedback) return fieldError('feedback', 'Describe what still needs work.', 'action-error');
@@ -243,11 +253,15 @@ $('confirm-action').onclick = async () => {
   if (captureAction(type)) {
     details.snapshot = candidate.image.url.split(',')[1];
     details.viewport = candidate.viewport;
-    if (type === 'add') details.strokes = candidate.strokes;
+    if (type === 'add') {
+      details.strokes = candidate.strokes;
+      if (candidate.textPosition) details.textPosition = candidate.textPosition;
+      if (candidate.textAnnotations?.length) details.textAnnotations = candidate.textAnnotations;
+    }
   }
-  const { operationId, image: _image, ...previous } = pending[pendingKey] || {};
+  const { operationId, image: _image, markIds: _markIds, ...previous } = pending[pendingKey] || {};
   const body = { ...details, operationId: operationId && JSON.stringify(details) === JSON.stringify(previous) ? operationId : newId() };
-  pending[pendingKey] = candidate ? { ...body, image: { width: candidate.image.width, height: candidate.image.height } } : body;
+  pending[pendingKey] = candidate ? { ...body, markIds: candidate.markIds, image: { width: candidate.image.width, height: candidate.image.height } } : body;
   persist();
   const confirm = $('confirm-action');
   const label = confirm.textContent;
@@ -258,19 +272,22 @@ $('confirm-action').onclick = async () => {
   showActionError('');
   try {
     await api(reviewApi + '/notes' + (note ? '/' + note.id : ''), body);
+    if (terminated) return;
     delete pending[pendingKey];
     if (type === 'add') {
-      $('note').value = '';
-      preview.clear();
-      preview.setMode(false);
+      setDraftText('');
+      if (candidate.markIds) preview.clearCaptured(candidate.markIds);
+      preview.setMode('browse');
       filter = 'all';
       $('search').value = '';
     }
     persist();
     noteDialog.close();
+    if (type === 'add' && action.opener === $('quick-attach')) $('focus-note').focus({ preventScroll: true });
     statusMessage(({ add: 'Note saved.', fixed: 'Fix saved and ready for review.', approved: 'Approval saved.', open: 'Note reopened.' })[type]);
     refreshState();
   } catch (error) {
+    if (terminated) return;
     if (error.status === 409 && error.note) {
       action.stale = true;
       refreshState();

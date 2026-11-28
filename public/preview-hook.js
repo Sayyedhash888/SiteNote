@@ -1,5 +1,6 @@
 (() => {
   const prefix = /^\/preview\/[\w-]+/.exec(location.pathname)?.[0];
+  const original = document.currentScript?.src && new URL(document.currentScript.src).searchParams.get('anchor');
   if (prefix) {
     // Sandboxed documents can use temporary preferences without accessing notebook storage.
     for (const name of ['localStorage', 'sessionStorage']) {
@@ -91,41 +92,248 @@
   }
   const anchors = new Map();
   let notebookOrigin;
+  let liveChecks, liveResult, lastCheck = 0;
+  let pageWatch, reportedPage, pendingFocus;
+
+  const rounded = value => Math.round(value * 100) / 100;
+
+  function currentPage() {
+    if (!prefix || !location.pathname.startsWith(prefix + '/')) return '';
+    const route = /^#!?\//.test(location.hash) ? location.hash.split('?')[0] : '';
+    return location.pathname.slice(prefix.length) + route;
+  }
+
+  function fingerprint(parts) {
+    let hash = 2166136261;
+    for (const char of JSON.stringify(parts)) hash = Math.imul(hash ^ char.charCodeAt(0), 16777619);
+    return (hash >>> 0).toString(16).padStart(8, '0');
+  }
+
+  function targetKey(target) {
+    const pathname = prefix && /^[\w-]{24,32}$/.test(original ?? '') && location.pathname.startsWith(prefix + '/')
+      ? '/preview/' + original + location.pathname.slice(prefix.length) : location.pathname;
+    const parts = [pathname];
+    for (let node = target; node; node = node.parentElement) {
+      parts.push(node.localName, node.id, node.getAttribute('role'));
+    }
+    return fingerprint(parts);
+  }
+
+  function targetContext(target) {
+    const parts = [];
+    // Widgets can replace their content without changing the URL or the DOM path.
+    for (let node = target; node && node !== document.body; node = node.parentElement) {
+      const labels = [node.id, node.getAttribute('aria-label'), node.getAttribute('data-sitenote-anchor'),
+        node.getAttribute('alt')];
+      for (const child of Array.from(node.childNodes).slice(0, 32)) {
+        if (child.nodeType === Node.TEXT_NODE || (child.nodeType === Node.ELEMENT_NODE &&
+            (child.matches('figcaption, legend, h1, h2, h3, h4, h5, h6, title') ||
+              (!child.firstElementChild && !child.matches('script, style, template, noscript'))))) {
+          labels.push(child.textContent?.trim());
+        }
+      }
+      const names = labels.filter(Boolean).map(label => label.replace(/\s+/g, ' ').slice(0, 160));
+      if (names.length) parts.push(names);
+    }
+    if (parts.length) return fingerprint(parts);
+  }
+
+  function isVisibleAt(target, x, y) {
+    const hit = document.elementFromPoint(x, y);
+    if (!hit || !target.contains(hit)) return false;
+    for (let node = target; node; node = node.parentElement) {
+      if (getComputedStyle(node).opacity === '0') return false;
+    }
+    return true;
+  }
+
+  function targetWitness(target, rect, px, py) {
+    if (!rect.width || !rect.height) return;
+    const path = [];
+    for (let node = target; node.parentElement; node = node.parentElement) {
+      path.unshift(Array.prototype.indexOf.call(node.parentElement.children, node));
+    }
+    if (path.length > 32) return;
+    return {
+      path, key: targetKey(target), context: targetContext(target), page: currentPage(),
+      point: [px / innerWidth * 100, py / innerHeight * 100].map(rounded),
+      offset: [(px - rect.left) / rect.width * 100, (py - rect.top) / rect.height * 100].map(rounded),
+      size: [rect.width, rect.height].map(rounded),
+      viewport: { width: innerWidth, height: innerHeight }
+    };
+  }
+
+  function findTarget({ path, key, page, context }) {
+    if (!context) return;
+    if (page && page !== currentPage()) return;
+    let target = document.documentElement;
+    for (const index of path) target = target?.children[index];
+    if (target && targetKey(target) === key && targetContext(target) === context) return target;
+  }
+
+  function resolveLiveTarget(witness) {
+    const target = findTarget(witness);
+    if (!target) return;
+    const { id, offset } = witness;
+    const rect = target.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+    const x = rect.left + rect.width * offset[0] / 100;
+    const y = rect.top + rect.height * offset[1] / 100;
+    if (!isVisibleAt(target, x, y)) {
+      const [left, right] = [Math.max(0, rect.left), Math.min(innerWidth, rect.right)];
+      const [top, bottom] = [Math.max(0, rect.top), Math.min(innerHeight, rect.bottom)];
+      if (right <= left || bottom <= top || ![.25, .5, .75].some(position =>
+        isVisibleAt(target, (left + right) / 2, top + (bottom - top) * position))) return;
+    }
+    return { id, point: [x / innerWidth * 100, y / innerHeight * 100].map(rounded),
+      size: [rect.width, rect.height].map(rounded) };
+  }
+
+  function validTarget(target) {
+    return typeof target?.id === 'string' && typeof target.key === 'string' &&
+      Array.isArray(target.path) && target.path.length <= 32 && target.path.every(index => Number.isSafeInteger(index) && index >= 0) &&
+      Array.isArray(target.offset) && target.offset.length === 2 &&
+      target.offset.every(value => Number.isFinite(value) && value >= 0 && value <= 100);
+  }
 
   window.addEventListener('message', event => {
     if (event.source !== parentWindow || !event.data) return;
     if (notebookOrigin && event.origin !== notebookOrigin) return;
+    if (event.data.type === 'scopeshield:clear-selection') {
+      window.getSelection()?.removeAllRanges();
+      return;
+    }
+    if (event.data.type === 'scopeshield:watch-page') {
+      notebookOrigin = event.origin;
+      pageWatch = event.data.generation;
+      reportedPage = undefined;
+      return;
+    }
+    if (event.data.type === 'scopeshield:focus-target' || event.data.type === 'scopeshield:focus-route') {
+      const { target } = event.data;
+      if (!validTarget(target)) return;
+      if (event.data.type === 'scopeshield:focus-route') {
+        const [pathname, fragment = ''] = target.page.split('#', 2);
+        if (pathname !== currentPage().split('#')[0]) return;
+        location.hash = fragment;
+      }
+      pendingFocus = { target, until: performance.now() + 4000 };
+      return;
+    }
+    if (event.data.type === 'scopeshield:restore-anchor') {
+      const { target } = event.data;
+      if (!validTarget(target)) return;
+      const [x, y] = target.point;
+      const [width, height] = target.size;
+      const point = { x: width * target.offset[0] / 100, y: height * target.offset[1] / 100 };
+      anchors.set(target.id, { witness: target, point,
+        left: x * target.viewport.width / 100 - point.x, top: y * target.viewport.height / 100 - point.y });
+      return;
+    }
+    if (event.data.type === 'scopeshield:check-live') {
+      const { sequence, targets } = event.data;
+      if (!Number.isSafeInteger(sequence) || !Array.isArray(targets)) return;
+      notebookOrigin = event.origin;
+      liveChecks = { sequence, targets: targets.slice(0, 136).filter(validTarget) };
+      liveResult = undefined;
+      lastCheck = 0;
+      return;
+    }
     if (event.data.type === 'scopeshield:remove-anchor') { anchors.delete(event.data.id); return; }
     if (event.data.type !== 'scopeshield:anchor') return;
     notebookOrigin = event.origin;
-    const { id, x, y } = event.data;
+    const { id, x, y, checkVisibility, bounds } = event.data;
     if (typeof id !== 'string' || !Number.isFinite(x) || !Number.isFinite(y)) return;
-    const target = document.elementFromPoint(x * window.innerWidth, y * window.innerHeight);
+    const px = x * window.innerWidth;
+    const py = y * window.innerHeight;
+    let target = document.elementFromPoint(px, py);
     if (!target) return;
-    const rect = target.getBoundingClientRect();
-    anchors.set(id, { target, left: rect.left, top: rect.top });
-    parentWindow.postMessage({ type: 'scopeshield:anchor-ready', id }, notebookOrigin);
+    let rect = target.getBoundingClientRect();
+    if (Number.isFinite(bounds?.width) && Number.isFinite(bounds?.height)) {
+      const minWidth = bounds.width * innerWidth * .0062, minHeight = bounds.height * innerHeight * .0062;
+      for (let parent = target; parent && parent !== document.body; parent = parent.parentElement) {
+        const candidate = parent.getBoundingClientRect();
+        if (candidate.width < minWidth || candidate.height < minHeight) continue;
+        target = parent;
+        rect = candidate;
+        break;
+      }
+    }
+    const point = checkVisibility === true ? { x: px - rect.left, y: py - rect.top } : null;
+    const witness = targetWitness(target, rect, px, py);
+    const anchor = { target, left: rect.left, top: rect.top, point, witness };
+    anchors.set(id, anchor);
+    parentWindow.postMessage({ type: 'scopeshield:anchor-ready', id, visible: isVisibleAt(target, px, py),
+      witness }, notebookOrigin);
   });
 
-  function updateAnchors() {
+  window.addEventListener('scroll', () => {
+    if (liveChecks?.targets.length) lastCheck = 0;
+  }, { capture: true, passive: true });
+
+  function updateAnchors(now) {
+    const check = now - lastCheck >= 65;
+    if (check) lastCheck = now;
+    const page = currentPage();
+    if (notebookOrigin && pageWatch !== undefined && page !== reportedPage) {
+      reportedPage = page;
+      parentWindow.postMessage({ type: 'scopeshield:preview-page', page, generation: pageWatch }, notebookOrigin);
+    }
+    if (check && pendingFocus) {
+      const { target: witness, until } = pendingFocus;
+      const target = findTarget(witness);
+      if (target?.getClientRects().length && pendingFocus.scrolled !== target) {
+        pendingFocus.scrolled = target;
+        target.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' });
+        const rect = target.getBoundingClientRect();
+        const x = rect.left + rect.width * witness.offset[0] / 100;
+        const y = rect.top + rect.height * witness.offset[1] / 100;
+        if (x < 0 || x >= innerWidth || y < 0 || y >= innerHeight) {
+          window.scrollBy({ left: x - innerWidth / 2, top: y - innerHeight / 2, behavior: 'instant' });
+        }
+      }
+      const found = target && !!resolveLiveTarget(witness);
+      if (found || now >= until) {
+        pendingFocus = undefined;
+        parentWindow.postMessage({ type: 'scopeshield:focus-result', id: witness.id, found: !!found }, notebookOrigin);
+      }
+    }
     if (notebookOrigin && anchors.size) {
       const changes = [];
       for (const [id, anchor] of anchors) {
-        if (!anchor.target.isConnected) {
-          changes.push({ id, missing: true });
-          anchors.delete(id);
+        const witness = anchor.witness;
+        if (!anchor.target?.isConnected || (witness?.page && witness.page !== page) ||
+            (check && witness?.context && targetContext(anchor.target) !== witness.context)) {
+          anchor.target = check && witness ? findTarget(witness) : undefined;
+        }
+        if (!anchor.target) {
+          if (!anchor.missing) changes.push({ id, missing: true });
+          anchor.missing = true;
+          if (!anchor.witness) anchors.delete(id);
           continue;
         }
         const rect = anchor.target.getBoundingClientRect();
         const x = (rect.left - anchor.left) / window.innerWidth;
         const y = (rect.top - anchor.top) / window.innerHeight;
-        if (x !== anchor.x || y !== anchor.y) {
+        const visible = (check || x !== anchor.x || y !== anchor.y) && anchor.point
+          ? isVisibleAt(anchor.target, rect.left + anchor.point.x, rect.top + anchor.point.y) : anchor.visible;
+        if (anchor.missing || x !== anchor.x || y !== anchor.y || visible !== anchor.visible) {
+          anchor.missing = false;
           anchor.x = x;
           anchor.y = y;
-          changes.push({ id, x, y });
+          anchor.visible = visible;
+          changes.push({ id, x, y, visible });
         }
       }
       if (changes.length) parentWindow.postMessage({ type: 'scopeshield:anchor-move', changes }, notebookOrigin);
+    }
+    if (check && liveChecks?.targets.length) {
+      const matches = liveChecks.targets.map(resolveLiveTarget).filter(Boolean);
+      const result = JSON.stringify(matches);
+      if (result !== liveResult) {
+        liveResult = result;
+        parentWindow.postMessage({ type: 'scopeshield:live-check', sequence: liveChecks.sequence, matches }, notebookOrigin);
+      }
     }
     requestAnimationFrame(updateAnchors);
   }

@@ -1,6 +1,6 @@
 # Build plan
 
-These milestones define the ScopeShield V1 delivery and verification criteria.
+These milestones define the SiteNote V1 delivery and verification criteria.
 
 ## 1. Foundation and session access
 
