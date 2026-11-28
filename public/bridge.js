@@ -1,0 +1,143 @@
+const { WebSocket } = require('ws');
+
+const [port, key, backend] = process.argv.slice(1);
+const maxResponse = 16 * 1024 * 1024;
+
+async function main() {
+  if (!/^\d+$/.test(port) || Number(port) < 1 || Number(port) > 65535 || !key || !backend) {
+    throw new Error('Copy a new bridge command from the review notebook.');
+  }
+  const local = new URL('http://127.0.0.1:' + port);
+  const origin = new URL(backend);
+  if (origin.protocol !== 'https:' && !(origin.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(origin.hostname))) {
+    throw new Error('Use HTTPS for a hosted notebook.');
+  }
+  const session = await fetch(new URL('/api/session/' + encodeURIComponent(key), origin), { signal: AbortSignal.timeout(10000) });
+  if (!session.ok) throw new Error('Could not open the review session (HTTP ' + session.status + ').');
+  const { role, previewId } = await session.json();
+  if (role !== 'owner' || !previewId) throw new Error('Use the developer link for a local review to connect a bridge.');
+  const prefix = '/preview/' + previewId;
+  const endpoint = new URL('/relay/' + previewId, origin);
+  endpoint.protocol = origin.protocol === 'https:' ? 'wss:' : 'ws:';
+  const socket = new WebSocket(endpoint, { headers: { Authorization: 'Bearer ' + key }, handshakeTimeout: 10000, maxPayload: 8 * 1024 * 1024 });
+  const requests = new Map();
+
+  function rebase(value) {
+    if (/^\/(?![\/\\])/.test(value)) return prefix + value;
+    if (/^http:\/\/(?:127\.0\.0\.1|localhost)(?::\d+)?\//i.test(value)) {
+      const target = new URL(value);
+      if (target.port === local.port) return prefix + target.pathname + target.search + target.hash;
+    }
+    return value;
+  }
+  function rewriteCss(css) {
+    return css.replace(/(url\(\s*['"]?|@import\s+['"])(\/(?!\/)[^\s'")]+)/gi,
+      (_, start, value) => start + rebase(value));
+  }
+  function rewriteHtml(html) {
+    const tags = /<!--[\s\S]*?-->|<(script|style)\b((?:"[^"]*"|'[^']*'|[^'">])*)>([\s\S]*?)<\/\1\s*>|<([a-z][\w:-]*)((?:"[^"]*"|'[^']*'|[^'">])*)>/gi;
+    function rewriteAttrs(attributes) {
+      return attributes.replace(/(\s(?:src|href|action|formaction|poster|data|srcset|style)\s*=\s*)("[^"]*"|'[^']*'|[^\s>]+)/gi,
+        (all, name, quoted) => {
+          const quote = /^[\x22\x27]/.test(quoted) ? quoted[0] : '';
+          const value = quote ? quoted.slice(1, -1) : quoted;
+          if (/^\s*style\b/i.test(name)) return name + quote + rewriteCss(value) + quote;
+          const next = /^\s*srcset\b/i.test(name)
+            ? value.replace(/(^|,\s*)(\/(?!\/)[^\s,]+)/g, (_, start, url) => start + rebase(url))
+            : rebase(value);
+          return name + quote + next + quote;
+        });
+    }
+    html = html.replace(tags, (tag, raw, rawAttrs, content, name, attrs) => {
+      if (raw) return '<' + raw + rewriteAttrs(rawAttrs) + '>' + (raw.toLowerCase() === 'style' ? rewriteCss(content) : content) + '</' + raw + '>';
+      return name ? '<' + name + rewriteAttrs(attrs) + '>' : tag;
+    });
+    const helper = '<script src="' + prefix + '/__scopeshield/preview-hook.js"></script>';
+    if (/<head(?:\s[^>]*)?>/i.test(html)) return html.replace(/<head(?:\s[^>]*)?>/i, '$&' + helper);
+    const bodyEnd = html.toLowerCase().lastIndexOf('</body');
+    return bodyEnd < 0 ? html + helper : html.slice(0, bodyEnd) + helper + html.slice(bodyEnd);
+  }
+
+  async function forward(message, signal) {
+    const url = new URL(message.path, local);
+    if (url.origin !== local.origin || !/^\/(?![\/\\])/.test(message.path)) throw new Error('Invalid local preview path.');
+    const response = await fetch(url, {
+      method: message.method,
+      headers: message.headers,
+      body: message.body ? Buffer.from(message.body, 'base64') : undefined,
+      redirect: 'manual',
+      signal
+    });
+    const headers = Object.fromEntries(response.headers);
+    delete headers['x-frame-options'];
+    for (const name of ['content-security-policy', 'content-security-policy-report-only']) {
+      if (headers[name]) {
+        headers[name] = headers[name].split(',').map(policy =>
+          policy.split(';').filter(part => !/^\s*frame-ancestors(?:\s|$)/i.test(part)).join(';')).join(',');
+      }
+    }
+    if (headers.location) headers.location = rebase(new URL(headers.location, url).href);
+    const chunks = [];
+    let size = 0;
+    if (response.body) {
+      for await (const chunk of response.body) {
+        size += chunk.length;
+        if (size > maxResponse) throw new Error('Preview response exceeds 16 MiB.');
+        chunks.push(chunk);
+      }
+    }
+    let body = Buffer.concat(chunks);
+    if (response.status !== 206 && /^text\/html\b/i.test(headers['content-type'] || '') && message.method !== 'HEAD') {
+      body = Buffer.from(rewriteHtml(body.toString('utf8')));
+      headers['content-type'] = 'text/html; charset=utf-8';
+    } else if (response.status !== 206 && /^text\/css\b/i.test(headers['content-type'] || '')) {
+      body = Buffer.from(rewriteCss(body.toString('utf8')));
+    }
+    if (body.length > maxResponse) throw new Error('Preview response exceeds 16 MiB.');
+    return { status: response.status, headers, body: body.toString('base64') };
+  }
+
+  socket.on('message', async raw => {
+    const message = JSON.parse(raw);
+    if (message.type === 'ready') {
+      console.log('Preview connected. Keep this terminal open during the review.');
+      return;
+    }
+    if (message.type === 'cancel') {
+      requests.get(message.id)?.abort();
+      return;
+    }
+    if (message.type !== 'request') return;
+    const controller = new AbortController();
+    requests.set(message.id, controller);
+    let reply;
+    try {
+      reply = await forward(message, controller.signal);
+    } catch (error) {
+      const text = error.cause?.code === 'ECONNREFUSED'
+        ? 'No local website responded on port ' + port + '.' : 'Local preview failed: ' + error.message;
+      reply = { status: 502, upstreamError: true, headers: { 'content-type': 'text/plain; charset=utf-8' }, body: Buffer.from(text).toString('base64') };
+    } finally {
+      requests.delete(message.id);
+    }
+    if (socket.readyState === WebSocket.OPEN && !controller.signal.aborted) {
+      socket.send(JSON.stringify({ id: message.id, ...reply }), error => { if (error) socket.terminate(); });
+    }
+  });
+  socket.on('error', error => { console.error('Bridge connection failed: ' + error.message); process.exitCode = 1; });
+  socket.on('close', (code, reason) => {
+    for (const request of requests.values()) request.abort();
+    if (code !== 1000) {
+      console.error('Bridge disconnected. Run the same command to reconnect.');
+      process.exitCode = 1;
+    } else if (reason.length) console.log(reason.toString());
+  });
+  const close = () => socket.close(1000);
+  for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, close);
+  if (process.send) {
+    process.once('disconnect', close);
+    socket.once('close', () => { if (process.connected) process.disconnect(); });
+  }
+}
+
+main().catch(error => { console.error('Bridge failed: ' + error.message); process.exitCode = 1; });

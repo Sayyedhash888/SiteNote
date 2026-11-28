@@ -1,0 +1,240 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>ScopeShield · Website review</title>
+  <link rel="icon" href="/__scopeshield_notebook/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/__scopeshield_notebook/style.css">
+  <script defer src="/__scopeshield_notebook/capture.js"></script>
+  <script defer src="/__scopeshield_notebook/preview.js"></script>
+  <script defer src="/__scopeshield_notebook/app.js"></script>
+  <script defer src="/__scopeshield_notebook/review-actions.js"></script>
+</head>
+<body>
+  <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <symbol id="i-brand" viewBox="0 0 24 24"><path d="M3 3h18v18H3zM7 16l4-8 3 5 3-5"/></symbol>
+    <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M4 12h15m-6-6 6 6-6 6"/></symbol>
+    <symbol id="i-external" viewBox="0 0 24 24"><path d="M13 5h6v6m0-6-8 8m-1-7H5v13h13v-5"/></symbol>
+    <symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/></symbol>
+    <symbol id="i-terminal" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m7 9 3 3-3 3m6 0h4"/></symbol>
+    <symbol id="i-cursor" viewBox="0 0 24 24"><path d="m6 4 13 9-6 1-3 6z"/></symbol>
+    <symbol id="i-pen" viewBox="0 0 24 24"><path d="m5 19 1-4L17 4l3 3L9 18zm9-12 3 3m-13 11h10"/></symbol>
+    <symbol id="i-notes" viewBox="0 0 24 24"><path d="M4 4h16v12H9l-5 4zm4 5h8m-8 3h5"/></symbol>
+    <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 1-2-5m2-3v5h-5"/></symbol>
+    <symbol id="i-link" viewBox="0 0 24 24"><path d="m9 15 6-6m-8 5-2 2a3.5 3.5 0 0 0 5 5l4-4m3-7 2-2a3.5 3.5 0 0 0-5-5l-4 4"/></symbol>
+    <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></symbol>
+    <symbol id="i-undo" viewBox="0 0 24 24"><path d="m9 6-5 5 5 5m-5-5h10a5 5 0 0 1 5 5v2"/></symbol>
+    <symbol id="i-photo" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="8" cy="10" r="1"/><path d="m4 16 5-4 4 4 3-4 4 4"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></symbol>
+  </svg>
+
+  <a class="skip-link" href="#main-content">Skip to content</a>
+  <header class="top">
+    <div class="header-inner">
+      <a class="brand" href="/" aria-label="ScopeShield home"><span class="brand-icon"><svg aria-hidden="true"><use href="#i-brand"/></svg></span>ScopeShield</a>
+      <div class="project" id="project" hidden><span id="project-title"></span><span class="role" id="role-label"></span></div>
+      <div class="header-actions">
+        <span class="connection" id="connection" role="status" hidden>Connecting</span>
+        <button id="share" class="button dark" type="button" hidden><svg aria-hidden="true"><use href="#i-link"/></svg>Invite client</button>
+      </div>
+    </div>
+  </header>
+
+  <main id="main-content" tabindex="-1">
+    <section id="home" class="home">
+      <div class="intro">
+        <h1>Website feedback,<br><em>in context.</em></h1>
+        <p>Share a working preview, collect notes on the page, and give clients a clear way to approve what changed.</p>
+        <div class="review-example">
+          <div class="example-browser" aria-hidden="true">
+            <div class="example-chrome"><i></i><i></i><i></i><span></span></div>
+            <div class="example-page"><div class="example-copy"><b></b><b></b><span></span><span></span><i></i></div><div class="example-image"><svg viewBox="0 0 180 110" preserveAspectRatio="none"><path d="M0 90 45 40l25 29 31-38 79 79M0 107l41-32 25 21M100 80l32-26 48 41"/><circle cx="132" cy="28" r="8"/></svg></div><svg class="example-mark" viewBox="0 0 160 58"><path d="M137 13C100-3 36 2 11 17-10 33 17 49 70 52c55 3 95-12 81-26-5-5-13-7-28-9"/></svg></div>
+          </div>
+          <div class="example-note">
+            <svg aria-hidden="true"><use href="#i-notes"/></svg>
+            <div><strong>Can we make this easier to read?</strong><span>Client feedback</span></div>
+            <span class="badge"><svg aria-hidden="true"><use href="#i-check"/></svg>Approved</span>
+          </div>
+        </div>
+      </div>
+      <section class="start" aria-labelledby="create-title">
+        <h2 id="create-title">Start a review</h2>
+        <p>Connect a preview to create a private client link.</p>
+        <form id="create" novalidate>
+          <label for="name">Project name</label>
+          <input id="name" name="name" autocomplete="off" maxlength="80" placeholder="e.g. Studio website" required>
+          <fieldset class="source-field">
+            <legend>Preview source</legend>
+            <div class="source-options">
+              <label><input type="radio" name="source" value="url" checked><span><svg aria-hidden="true"><use href="#i-globe"/></svg><strong>Live URL</strong><small>Hosted website</small></span></label>
+              <label><input type="radio" name="source" value="local"><span><svg aria-hidden="true"><use href="#i-terminal"/></svg><strong>Local project</strong><small>Running on your computer</small></span></label>
+            </div>
+          </fieldset>
+          <div id="url-fields">
+            <label for="url">Website URL</label>
+            <input id="url" type="url" inputmode="url" maxlength="2048" placeholder="https://your-preview.com" aria-describedby="url-hint" required>
+            <p class="hint" id="url-hint">The site must use HTTPS and allow embedding.</p>
+          </div>
+          <div id="local-fields" hidden>
+            <label for="port">Local port</label>
+            <input id="port" type="number" min="1" max="65535" step="1" placeholder="3210" aria-describedby="port-hint">
+            <p class="hint" id="port-hint">Keep your app running. You’ll get a Node.js command to connect it.</p>
+          </div>
+          <p class="error" id="create-error" role="alert"></p>
+          <button class="button dark create-button" id="create-button" type="submit">Create review<svg aria-hidden="true"><use href="#i-arrow"/></svg></button>
+        </form>
+      </section>
+    </section>
+
+    <section id="session-message" class="session-message" hidden aria-labelledby="session-title">
+      <h1 id="session-title">Opening your review…</h1>
+      <p id="session-detail"></p>
+      <button id="retry-session" class="button dark" type="button" hidden>Try again</button>
+      <a id="home-link" class="button" href="/" hidden>Start a review</a>
+    </section>
+
+    <div id="workspace" class="workspace" hidden>
+      <section class="preview-panel" aria-label="Website preview">
+        <div class="preview-toolbar">
+          <div class="preview-label"><span class="state-dot" id="preview-dot"></span><span id="preview-status" role="status">Waiting for preview</span></div>
+          <div class="preview-actions">
+            <label class="sr-only" for="viewport-size">Preview width</label>
+            <select id="viewport-size" title="Preview width"><option value="fit">Fit</option><option value="mobile">Mobile (390 px)</option></select>
+            <button class="button icon-button" id="refresh" type="button" aria-label="Reload preview" title="Reload preview"><svg aria-hidden="true"><use href="#i-refresh"/></svg></button>
+            <a class="button" id="open-preview" target="_blank" rel="noopener noreferrer" hidden><svg aria-hidden="true"><use href="#i-external"/></svg><span>Open site</span></a>
+          </div>
+        </div>
+        <div class="preview-stage">
+          <div class="preview-wrap" id="preview-wrap">
+            <div class="preview-empty" id="preview-empty">
+              <span class="empty-icon"><svg aria-hidden="true"><use href="#i-globe"/></svg></span>
+              <strong id="preview-empty-title">Waiting for a preview</strong>
+              <p id="preview-empty-text">Connect a project to start reviewing.</p>
+              <button id="open-setup" class="button" type="button" hidden>Show bridge setup</button>
+            </div>
+            <iframe id="preview" title="Website preview" referrerpolicy="no-referrer" allow="display-capture 'none'; camera 'none'; microphone 'none'; geolocation 'none'" hidden></iframe>
+            <canvas id="canvas" aria-hidden="true"></canvas>
+          </div>
+        </div>
+        <div class="preview-tools">
+          <div class="mode-switch" role="group" aria-label="Preview mode">
+            <button class="button" id="browse" type="button" aria-pressed="true"><svg aria-hidden="true"><use href="#i-cursor"/></svg>Browse</button>
+            <button class="button" id="marker" type="button" aria-pressed="false"><svg aria-hidden="true"><use href="#i-pen"/></svg>Marker</button>
+          </div>
+          <div class="marker-tools" id="marker-tools" role="group" aria-label="Drawing controls" hidden>
+            <label class="sr-only" for="marker-size">Stroke size</label>
+            <select id="marker-size"><option value="0.25">Fine</option><option value="0.5" selected>Medium</option><option value="0.9">Bold</option></select>
+            <button class="button icon-button" id="marker-undo" type="button" title="Undo last stroke" aria-label="Undo last stroke"><svg aria-hidden="true"><use href="#i-undo"/></svg></button>
+            <button class="button" id="marker-clear" type="button">Clear</button>
+            <button class="button" id="marker-cancel" type="button">Cancel</button>
+          </div>
+          <button class="button" id="focus-note" type="button"><svg aria-hidden="true"><use href="#i-notes"/></svg>Add note</button>
+        </div>
+      </section>
+
+      <aside class="review-panel" aria-label="Review notes">
+        <details id="bridge-box" class="panel-help" hidden>
+          <summary>Connect your local project</summary>
+          <p>Start the app on your computer, then run this command in a second terminal with Node.js 22 or newer. Keep it open during review.</p>
+          <label for="bridge-port">Local port</label>
+          <input id="bridge-port" type="number" min="1" max="65535" step="1">
+          <label for="command">Bridge command</label>
+          <textarea id="command" rows="3" readonly spellcheck="false"></textarea>
+          <button class="button" id="copy-command" type="button">Copy command</button>
+          <p class="hint" id="setup-hint" role="status"></p>
+        </details>
+        <details class="panel-help" id="preview-help">
+          <summary>Preview and capture help</summary>
+          <p id="help-copy"></p>
+        </details>
+        <section class="notes-panel" aria-labelledby="notes-title">
+          <div class="notes-head">
+            <h1 id="notes-title">Review notes <span id="count">0</span></h1>
+            <p id="review-context"></p>
+          </div>
+          <div class="filters" role="group" aria-label="Filter review notes">
+            <button type="button" data-filter="all" aria-pressed="true">All</button>
+            <button type="button" data-filter="open" aria-pressed="false">Open</button>
+            <button type="button" data-filter="fixed" aria-pressed="false">Fixed</button>
+            <button type="button" data-filter="approved" aria-pressed="false">Approved</button>
+          </div>
+          <label class="sr-only" for="search">Search notes</label>
+          <input id="search" type="search" placeholder="Search notes" hidden>
+          <div id="notes" class="notes" tabindex="0" aria-label="Notes and review actions"></div>
+        </section>
+        <form id="note-form" class="note-form" novalidate>
+          <div class="form-label"><label for="note">Add a note</label><span id="note-length" class="hint">0 / 500</span></div>
+          <textarea id="note" rows="2" maxlength="500" placeholder="Describe what needs to change and where…" aria-describedby="stroke-status" required></textarea>
+          <p id="stroke-status" class="hint" role="status">Draw in Marker mode or describe the change in words.</p>
+          <div id="note-error" class="error" role="alert"></div>
+          <div class="note-actions"><span id="draft-status" class="hint" role="status"></span><button class="button dark" id="review-note" type="submit"><svg aria-hidden="true"><use href="#i-photo"/></svg>Attach snapshot</button></div>
+        </form>
+      </aside>
+    </div>
+  </main>
+
+  <dialog id="share-dialog" aria-labelledby="share-title">
+    <form method="dialog" class="dialog-card">
+      <button class="button icon-button close-dialog" aria-label="Close invite" value="close"><svg aria-hidden="true"><use href="#i-close"/></svg></button>
+      <h2 id="share-title">Invite your client</h2>
+      <p>Anyone with this client link can add feedback and approve fixes. Bookmark this developer page for your own access.</p>
+      <label for="share-link">Client link</label>
+      <input id="share-link" readonly>
+      <p id="share-hint" class="hint" role="status"></p>
+      <div class="dialog-actions"><button class="button dark" id="copy-link" type="button"><svg aria-hidden="true"><use href="#i-link"/></svg>Copy client link</button></div>
+    </form>
+  </dialog>
+
+  <dialog id="action-dialog" aria-labelledby="action-title">
+    <div class="dialog-card">
+      <button class="button icon-button close-dialog" id="close-action" type="button" aria-label="Close review action"><svg aria-hidden="true"><use href="#i-close"/></svg></button>
+      <h2 id="action-title"></h2>
+      <p id="action-copy"></p>
+      <div id="capture-tools" hidden>
+        <div class="capture-options">
+          <button class="button" id="capture-tab" type="button"><svg aria-hidden="true"><use href="#i-photo"/></svg>Capture this tab</button>
+          <label class="button upload" for="snapshot-file">Choose image<input id="snapshot-file" type="file" accept="image/png,image/jpeg,image/webp"></label>
+        </div>
+        <p id="capture-hint" class="hint"></p>
+        <div id="crop-panel" hidden>
+          <div class="crop-image"><img id="crop-image" alt="Source image with crop outline"><div id="crop-outline"></div></div>
+          <fieldset class="crop-controls">
+            <legend>Crop to the website preview</legend>
+            <label>Trim left <input type="range" data-edge="left" min="0" max="90" value="0"></label>
+            <label>Trim right <input type="range" data-edge="right" min="0" max="90" value="0"></label>
+            <label>Trim top <input type="range" data-edge="top" min="0" max="90" value="0"></label>
+            <label>Trim bottom <input type="range" data-edge="bottom" min="0" max="90" value="0"></label>
+          </fieldset>
+          <button class="button" id="apply-crop" type="button">Preview cropped image</button>
+        </div>
+        <div id="capture-result" hidden>
+          <div id="capture-preview"></div>
+          <label class="confirm-image"><input id="confirm-crop" type="checkbox">This image shows only the intended website preview.</label>
+        </div>
+      </div>
+      <div id="decision-preview" class="comparison" hidden></div>
+      <div id="feedback-section" hidden>
+        <label for="feedback">What still needs work?</label>
+        <textarea id="feedback" rows="3" maxlength="500" placeholder="Explain what you'd like the developer to revisit."></textarea>
+      </div>
+      <p class="error" id="action-error" role="alert"></p>
+      <div class="dialog-actions"><button class="button" id="cancel-action" type="button">Cancel</button><button class="button dark" id="confirm-action" type="button"></button></div>
+    </div>
+  </dialog>
+  <dialog id="compare-dialog" aria-labelledby="compare-title">
+    <form class="dialog-card" method="dialog">
+      <button class="button icon-button close-dialog" aria-label="Close comparison" value="close"><svg aria-hidden="true"><use href="#i-close"/></svg></button>
+      <h2 id="compare-title">Snapshot comparison</h2>
+      <p id="compare-note"></p>
+      <div id="compare-body" class="comparison"></div>
+    </form>
+  </dialog>
+
+  <div id="toast" role="status" aria-live="polite"></div>
+</body>
+</html>
+
+
+

@@ -1,0 +1,60 @@
+# ScopeShield V1 specification
+
+## Product and scope
+
+ScopeShield is a hosted review notebook for a developer and a client reviewing a working website. The developer connects a public preview URL or a local development server. The client opens a shareable link, browses the site, draws on the visible preview, and adds a note. The developer sees feedback live, marks an item fixed, and the client reviews the before and after images and confirms it with **Looks good**.
+
+The notebook interface is monochrome black and white, with custom SVG icons, no emoji, and no orange or purple gradients. Support desktop and touch input, accessible controls, visible focus, and a text alternative for feedback.
+
+This document defines the target V1. Existing demo code predates this specification and must be assessed against it during implementation.
+
+## Architecture and traffic
+
+- The notebook serves the UI, stores review data, and hosts the relay. A developer's bridge opens one authenticated outbound WebSocket to `/relay/:sessionId`. Hosted connections use WSS. The backend forwards HTTP requests under `/preview/:sessionId/` to the matching bridge. Each request has an ID so several assets can be loaded in parallel.
+- The bridge requests the matching path on the selected `127.0.0.1` port and returns the response status, relevant headers, and body. Bodies use base64 in WebSocket messages to preserve bytes. The bridge removes upstream framing restrictions, rewrites common root-relative HTML and CSS references and redirects, and inserts the scroll helper into HTML. Preview traffic uses backend bandwidth. Public Live URL previews still load directly from their original host.
+- Relayed documents run in a sandbox with an opaque origin. The backend withholds notebook credentials and upstream cookies from relay traffic. The demo supports ordinary HTTP requests, forms, and binary assets. Upstream WebSocket upgrades, streaming responses, applications requiring cookies or browser origin storage, and arbitrary absolute URLs constructed by site code have compatibility limits.
+- The relay buffers up to 4 MiB per request and 16 MiB per response and permits 32 concurrent requests per bridge. Requests time out after 20 seconds. The server cancels work when its caller disconnects and uses WebSocket heartbeats to detect dead bridges.
+- Notebook updates use a separate WebSocket. The JSON session store persists notes and review keys. Relay connections are process-local. A multi-instance deployment needs shared relay routing and durable storage.
+
+## Starting a session
+
+1. The developer chooses **Live URL** or **Local project**. A Live URL must use public HTTPS and allow embedding.
+2. For a local project, keep the website running, enter its port, and run the command from the owner review. The bridge uses Node.js and the backend URL, with no additional tunnel software.
+3. The bridge authenticates with the owner key. Reviewers open their separate guest link, which grants access to that session's preview and notes. Keep both bearer links private according to their roles. Hosted access requires a publicly reachable HTTPS ScopeShield deployment.
+4. If the bridge stops, the review shows the preview as offline. Rerun the same command to reconnect without changing the review links or losing feedback.
+
+## Notebook and marking
+
+The workspace contains a preview, a Browse/Marker switch, and a thread of review items. Both participants see live session updates. The preview can be refreshed to load the developer's latest work.
+
+- In **Browse**, the iframe receives pointer and keyboard input for normal navigation and scrolling. In **Marker**, a transparent drawing layer above the iframe accepts mouse, pen, and touch input, while the underlying page does not receive pointer events. Offer undo, clear, cancel, and a short text note. A note can be submitted without drawing for accessibility.
+- Store each stroke point as a percentage of the visible preview viewport width and height, bounded from 0 to 100. Store viewport aspect ratio and dimensions as context, never raw pixel drawing coordinates. Render against the same aspect ratio where possible and label mismatches. Normalize at capture time so the saved drawing scales with its review image.
+- Cross-origin iframe restrictions prevent the notebook from reliably reading the target page URL, DOM, scroll position, or navigation state. For local bridge previews, the injected helper tracks a marked element while it remains in the page, including inside scrolling containers. For other previews or pages that block the helper, a mark refers to the visible preview at the moment it was made. Freeze the captured before image for review and annotate it with the normalized strokes. Show the live page separately for browsing. Guests can describe the page in the note when necessary.
+- A submitted item includes an ID, author role, note, percentage strokes, before WebP snapshot, creation timestamp, current state, and append-only transition history. The developer receives the saved item via WebSocket after the server commits it. A reconnect fetches the latest durable state and reconciles events by ID. Show offline, saving, saved, and error states. Retain unsent drafts locally when practical and never claim a failed submission is saved.
+
+## Before and after snapshots
+
+The browser cannot silently read or screenshot an arbitrary cross-origin iframe. V1 asks the reviewer to explicitly share the browser tab containing the notebook using the browser's screen-capture picker. Crop the captured tab to the visible preview bounds in the browser, verify that the correct surface was selected, and show a preview for confirmation before uploading. Compress the image to WebP in the browser, with bounded dimensions and size. Upload only the cropped, confirmed WebP and lightweight JSON. Never upload a full tab, other windows, or video stream. Stop capture tracks promptly. If the browser cannot verify the selected surface, crop reliably, or export WebP, report the limitation and offer manual screenshot upload with client-side crop and WebP conversion.
+
+Capture a before image when the guest submits the note and an after image when the developer marks it fixed. The developer confirms the after image shows the intended page. If a user declines capture or upload fails, keep the note or status change as a draft and explain how to retry. A fixed item is ready for approval only after its after image is saved. Never manufacture a snapshot or imply it represents the current preview after later changes. For the relevant browser limits, see [MDN screen capture](https://developer.mozilla.org/en-US/docs/Web/API/Screen_Capture_API/Using_Screen_Capture) and [MDN same-origin policy](https://developer.mozilla.org/en-US/docs/Web/Security/Same-origin_policy).
+
+## Item state machine
+
+| Current | Action | Actor | Next | Required effect |
+| --- | --- | --- | --- | --- |
+| Open | Mark fixed | Owner | Fixed | Commit an after WebP, timestamp, and transition atomically |
+| Fixed | Looks good | Guest | Approved | Record approval against the current after image and timestamp |
+| Fixed | Needs more work | Guest | Open | Record the feedback and retain prior snapshots and history |
+
+New submitted items start Open. Approved is terminal in V1. Further changes use a new note. Store every transition and snapshot version, including who acted and when. Enforce role, current state, and expected version on the server. Reject invalid or stale transitions with the latest state so concurrent requests and retries cannot silently overwrite a decision. Use idempotency IDs for submitted writes and broadcast only committed changes. A guest approval is a notebook record, not identity verification.
+
+## Edge cases and acceptance
+
+- A preview blocks iframe embedding, redirects to another origin, requires login, or breaks due to third-party cookies. Explain the possible limitation and allow opening the URL separately. Do not bypass its policy or proxy it.
+- If the bridge disconnects or the local port is unavailable, show an offline or upstream error and preserve the session history.
+- Viewports differ, the page scrolls or changes between capture and review, or a mark is off-screen. Show the immutable before snapshot with its marks, preserve its aspect ratio, and do not pretend its coordinates attach to a live DOM element.
+- Capture is denied, the wrong surface is chosen, the browser cannot crop or produce WebP, or upload fails. Keep work as a draft and offer retry or manual upload and conversion. Record no successful snapshot until it is committed.
+- A reviewer disconnects or simultaneous transitions occur. Resync on reconnect, retain committed data, enforce state versioning, and report rejected stale actions.
+- A session URL is malformed, points to HTTP, or is inaccessible. Validate the URL without server-side fetching. Explain that availability and frame compatibility are browser-dependent.
+- Two sessions with the same local port stay isolated. Their JSON, WebPs, guest links, and owner actions never cross sessions.
+- End-to-end acceptance covers both URL and local bridge paths, live mark delivery, snapshot upload and comparison, Open → Fixed → Approved, rejection and reopening, reconnect, permissions, and verification that local requests reach only their authenticated bridge and live URL requests go directly to the target.

@@ -1,0 +1,139 @@
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const { spawn } = require('node:child_process');
+const { once } = require('node:events');
+const http = require('node:http');
+const os = require('node:os');
+const path = require('node:path');
+const fs = require('node:fs');
+const { WebSocket } = require('ws');
+
+test('bundled bridge relays isolated HTTP previews with binary assets and request bodies', { timeout: 25000 }, async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'scope-relay-'));
+  const bytes = Buffer.from([0, 255, 128, 33, 13, 10, 0]);
+  const website = http.createServer(async (req, res) => {
+    if (req.url === '/asset') {
+      res.writeHead(206, { 'content-type': 'image/png', 'content-range': 'bytes 0-6/7' });
+      return res.end(bytes);
+    }
+    if (req.url === '/jump') {
+      res.writeHead(302, { location: '/next?q=1' });
+      return res.end();
+    }
+    if (req.url === '/echo?source=relay') {
+      assert.equal(req.headers['content-type'], 'application/octet-stream');
+      assert.equal(req.headers.authorization, undefined);
+      assert.equal(req.headers.cookie, undefined);
+      req.pipe(res);
+      return;
+    }
+    res.writeHead(200, {
+      'content-type': 'text/html', 'x-frame-options': 'DENY',
+      'content-security-policy': "default-src 'self'; frame-ancestors 'none'",
+      'set-cookie': 'preview=private', 'clear-site-data': '"storage"'
+    });
+    res.end('<html><body><img src="/asset"></body></html>');
+  }).listen(0, '127.0.0.1');
+  await once(website, 'listening');
+
+  const probe = http.createServer().listen(0, '127.0.0.1');
+  await once(probe, 'listening');
+  const port = probe.address().port;
+  await new Promise(resolve => probe.close(resolve));
+  const server = spawn(process.execPath, ['server.js'], {
+    env: { ...process.env, PORT: String(port), DATA_FILE: path.join(dir, 'data.json') },
+    stdio: ['ignore', 'pipe', 'inherit']
+  });
+  const stopped = once(server, 'exit');
+  const base = 'http://127.0.0.1:' + port;
+  const bridges = [];
+  try {
+    await Promise.race([once(server.stdout, 'data'), stopped.then(() => { throw new Error('Server exited'); })]);
+    async function session() {
+      const response = await fetch(base + '/api/sessions', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: 'Relay test' })
+      });
+      return response.json();
+    }
+    const { owner, guest } = await session();
+    const other = await session();
+    const ownerView = await (await fetch(base + '/api/session/' + owner)).json();
+    const otherOwner = await (await fetch(base + '/api/session/' + other.owner)).json();
+    const previewId = ownerView.previewId;
+    assert.notEqual(previewId, guest);
+    assert.equal((await fetch(base + '/api/session/' + previewId)).status, 404);
+    const preview = base + '/preview/' + previewId;
+    assert.equal((await fetch(preview + '/')).status, 503);
+    const rejected = new WebSocket('ws://127.0.0.1:' + port + '/relay/' + previewId, {
+      headers: { Authorization: 'Bearer ' + other.owner }
+    });
+    const [error] = await once(rejected, 'error');
+    assert.match(error.message, /401/);
+
+    const script = "fetch('" + base + "/bridge.js').then(r=>r.text()).then(eval)";
+    async function connect(ownerKey) {
+      const processHandle = spawn(process.execPath, ['-e', script, '--', String(website.address().port), ownerKey, base], {
+        cwd: dir, stdio: ['ignore', 'pipe', 'inherit']
+      });
+      const exited = once(processHandle, 'exit');
+      bridges.push({ processHandle, exited });
+      await Promise.race([once(processHandle.stdout, 'data'), exited.then(() => { throw new Error('Bridge exited'); })]);
+      return async () => { processHandle.kill(); await exited; };
+    }
+    const disconnect = await connect(owner);
+
+    const response = await fetch(preview + '/');
+    assert.equal(response.status, 200);
+    const html = await response.text();
+    assert.match(html, new RegExp('/preview/' + previewId + '/asset'));
+    assert.match(html, /preview-hook\.js"><\/script><\/body>/);
+    assert.equal(response.headers.get('x-frame-options'), null);
+    assert.equal(response.headers.get('set-cookie'), null);
+    assert.equal(response.headers.get('clear-site-data'), null);
+    assert.doesNotMatch(response.headers.get('content-security-policy'), /frame-ancestors 'none'/);
+    assert.match(response.headers.get('content-security-policy'), /sandbox allow-scripts allow-forms/);
+
+    const [asset, post, redirected, hook, isolated] = await Promise.all([
+      fetch(preview + '/asset', { headers: { Range: 'bytes=0-6' } }),
+      fetch(preview + '/echo?source=relay', {
+        method: 'POST', body: bytes, headers: { 'Content-Type': 'application/octet-stream', Authorization: 'Bearer example', Cookie: 'notebook=private' }
+      }),
+      fetch(preview + '/jump', { redirect: 'manual' }),
+      fetch(preview + '/__scopeshield/preview-hook.js'),
+      fetch(base + '/preview/' + otherOwner.previewId + '/')
+    ]);
+    assert.equal(asset.status, 206);
+    assert.equal(asset.headers.get('content-range'), 'bytes 0-6/7');
+    assert.deepEqual(Buffer.from(await asset.arrayBuffer()), bytes);
+    assert.deepEqual(Buffer.from(await post.arrayBuffer()), bytes);
+    assert.equal(redirected.headers.get('location'), '/preview/' + previewId + '/next?q=1');
+    assert.match(await hook.text(), /scopeshield:anchor/);
+    assert.equal(isolated.status, 503);
+
+    await connect(other.owner);
+    const otherPreview = base + '/preview/' + otherOwner.previewId + '/';
+    assert.match(await (await fetch(otherPreview)).text(), new RegExp('/preview/' + otherOwner.previewId + '/asset'));
+    const oversized = await fetch(preview + '/echo?source=relay', {
+      method: 'POST', body: Buffer.alloc(4 * 1024 * 1024 + 1), headers: { 'Content-Type': 'application/octet-stream' }
+    });
+    assert.equal(oversized.status, 413);
+    await disconnect();
+    for (let attempt = 0; attempt < 20; attempt++) {
+      if ((await fetch(preview + '/')).status === 503) break;
+      await new Promise(resolve => setTimeout(resolve, 50));
+    }
+    assert.equal((await fetch(preview + '/')).status, 503);
+    assert.equal((await fetch(otherPreview)).status, 200);
+    await connect(owner);
+    assert.equal((await fetch(preview + '/')).status, 200);
+  } finally {
+    for (const { processHandle, exited } of bridges) {
+      if (processHandle.exitCode === null && processHandle.signalCode === null) processHandle.kill();
+      await exited;
+    }
+    if (server.exitCode === null) server.kill();
+    await stopped;
+    await new Promise(resolve => website.close(resolve));
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

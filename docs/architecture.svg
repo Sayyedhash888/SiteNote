@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1100 310" role="img" aria-labelledby="title desc">
+  <title id="title">ScopeShield local preview relay</title>
+  <desc id="desc">The browser sends preview HTTP requests to ScopeShield. ScopeShield relays them over the developer bridge’s outbound WebSocket. The bridge requests the local app and returns the response along the same path.</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="m1 1 8 4-8 4" fill="none" stroke="#292929" stroke-width="1.5"/>
+    </marker>
+  </defs>
+  <rect width="1100" height="310" fill="#f7f7f7"/>
+  <g font-family="Arial, sans-serif" fill="#161616">
+    <text x="40" y="65" font-size="29" font-weight="bold">ScopeShield preview relay</text>
+    <g fill="white" stroke="#bfbfbf">
+      <rect x="40" y="123" width="200" height="102" rx="8"/>
+      <rect x="312" y="123" width="200" height="102" rx="8"/>
+      <rect x="585" y="123" width="200" height="102" rx="8"/>
+      <rect x="857" y="123" width="200" height="102" rx="8"/>
+    </g>
+    <g font-size="17" font-weight="bold">
+      <text x="58" y="162">Reviewer browser</text>
+      <text x="330" y="162">ScopeShield backend</text>
+      <text x="603" y="162">Developer bridge</text>
+      <text x="875" y="162">Local website</text>
+    </g>
+    <g font-size="12">
+      <text x="58" y="191">Isolated preview frame</text>
+      <text x="330" y="191">Session routing and notes</text>
+      <text x="603" y="191">Injects scroll helper</text>
+      <text x="875" y="191">127.0.0.1 on selected port</text>
+      <text x="257" y="150">HTTP</text><text x="528" y="150">WSS</text><text x="803" y="150">HTTP</text>
+    </g>
+    <g stroke="#292929" stroke-width="1.4" marker-start="url(#arrow)" marker-end="url(#arrow)">
+      <path d="M248 174h55"/><path d="M520 174h56"/><path d="M793 174h55"/>
+    </g>
+    <text x="40" y="268" font-size="13" fill="#555">The bridge opens the outbound connection. Preview requests and responses travel over the same socket.</text>
+  </g>
+</svg>
