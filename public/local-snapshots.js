@@ -1,3 +1,5 @@
+import { webpDataUrl } from './snapshot-encoding.js';
+
 let connection;
 
 function database() {
@@ -32,12 +34,18 @@ export function imageBlob(image) {
   return new Blob([Uint8Array.from(data, char => char.charCodeAt(0))], { type: 'image/webp' });
 }
 
-export async function saveSnapshot(image) {
+export async function prepareSnapshot(image) {
   const blob = imageBlob(image);
-  if (blob.type !== 'image/webp' || !blob.size || blob.size > 768 * 1024) throw Error('Invalid snapshot.');
-  const id = crypto.randomUUID();
-  await transaction('readwrite', store => store.add(blob, id));
-  return { id, width: image.width, height: image.height };
+  if (blob.type !== 'image/webp' || !blob.size || blob.size > 120 * 1024) throw Error('Invalid snapshot.');
+  const id = image.id ?? crypto.randomUUID();
+  const data = (await webpDataUrl(blob)).split(',')[1];
+  void cacheSnapshot(id, blob);
+  return { id, width: image.width, height: image.height, data };
+}
+
+export async function cacheSnapshot(id, blob) {
+  try { await transaction('readwrite', store => store.put(blob, id)); }
+  catch { /* Cross-device access still works if the browser blocks its cache. */ }
 }
 
 export async function loadSnapshot(id) {

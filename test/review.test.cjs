@@ -309,11 +309,17 @@ test('downloaded MCP launcher reads review metadata and sends versioned fixes to
 });
 
 test('developer packet ZIP contains feedback and snapshot metadata only', { timeout: 15000 }, async t => {
-  const { post, get } = await notebook(t);
+  const { base, post, get } = await notebook(t);
   const { owner, guest } = await json(await post('/api/sessions', { name: 'Packet review', url: 'https://example.com/' }));
   const { note } = await json(await post(`/api/session/${guest}/notes`, request({ text: 'Move the button',
     textPosition: [50, 50], strokes: [stroke], viewport, snapshot: before })));
-  await json(await post(`/api/session/${owner}/notes/${note.id}`, request({ status: 'fixed', version: 1, snapshot: after, viewport })));
+  await json(await post(`/api/session/${owner}/notes/${note.id}`, request({ status: 'fixed', version: 1, snapshot: { ...after, data: legacyWebp }, viewport })));
+  const { roomId } = await json(await get(`/api/session/${guest}`));
+  const image = await fetch(base + `/api/rooms/${roomId}/snapshots/${after.id}`, {
+    headers: { Authorization: 'Bearer ' + guest }
+  });
+  assert.equal(image.headers.get('Content-Type'), 'image/webp');
+  assert.equal(Buffer.from(await image.arrayBuffer()).toString('base64'), legacyWebp);
   assert.equal((await get(`/api/session/${guest}/packet`)).status, 403);
   const response = await get(`/api/session/${owner}/packet`);
   assert.equal(response.status, 200);

@@ -6,7 +6,7 @@ const { randomUUID } = require('node:crypto');
 const { unstable_dev } = require('wrangler');
 const { WebSocket } = require('ws');
 
-test('Worker keeps review writes, local snapshot metadata and hibernating sockets in their room', { timeout: 30000 }, async t => {
+test('Worker keeps review writes, snapshot WebPs and hibernating sockets in their room', { timeout: 30000 }, async t => {
   let base = process.env.SITENOTE_TEST_ORIGIN;
   if (!base) {
     const worker = await unstable_dev('src/worker.js', {
@@ -61,10 +61,15 @@ test('Worker keeps review writes, local snapshot metadata and hibernating socket
   assert.deepEqual(live.draft.textAnnotations, annotations);
   assert.deepEqual(live.draft.strokes, strokes);
 
-  const snapshot = { id: randomUUID(), width: 80, height: 40 };
-  const submission = operation({ ...draft, snapshot });
+  const webp = 'UklGRjIAAABXRUJQVlA4ICYAAADQAgCdASogACAAPm00lkekIyIhKAgAgA2JaQAAPaOgAP77nMAAAA==';
+  const snapshot = { id: randomUUID(), width: 32, height: 32 };
+  const imageViewport = { width: 400, height: 400 };
+  const submission = operation({ ...draft, viewport: imageViewport, snapshot: { ...snapshot, data: webp } });
+  const savedSnapshot = { ...snapshot, viewport: imageViewport, bytes: Buffer.from(webp, 'base64').length };
   await read(post(guest + '/notes', { ...submission, snapshot: 'UklGRgAAAABXRUJQ' }), 400);
   await read(post(guest + '/notes', { ...submission, snapshot: { ...snapshot, bytes: 'UklGRgAAAABXRUJQ' } }), 400);
+  await read(post(guest + '/notes', { ...submission, snapshot: { ...snapshot, width: 31, data: webp } }), 400);
+  await read(post(guest + '/notes', { ...submission, snapshot: { ...snapshot, data: 'YmFkIGltYWdl' } }), 400);
   // Leave the room idle with both sockets attached, then reuse them for the save.
   await delay(11000);
   const changed = once(developer, 'message');
@@ -72,24 +77,36 @@ test('Worker keeps review writes, local snapshot metadata and hibernating socket
   assert.deepEqual(submissions.map(result => result.replayed).sort(), [false, true]);
   assert.equal(JSON.parse((await changed)[0]).type, 'changed');
   const { note } = submissions[0];
-  assert.deepEqual(note.before, { ...snapshot, viewport });
-  assert.equal((await get(guest + '/snapshots/' + snapshot.id)).status, 404);
+  assert.deepEqual(note.before, savedSnapshot);
+  const { roomId } = await read(get(owner));
+  const snapshotUrl = id => base + '/api/rooms/' + roomId + '/snapshots/' + id;
+  const getSnapshot = (id, key) => fetch(snapshotUrl(id), { headers: key ? { Authorization: 'Bearer ' + key } : {} });
+  const expectWebp = async (id, key) => {
+    const response = await getSnapshot(id, key);
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get('Content-Type'), 'image/webp');
+    assert.equal(Buffer.from(await response.arrayBuffer()).toString('base64'), webp);
+  };
+  await expectWebp(snapshot.id, session.owner);
+  assert.equal((await getSnapshot(snapshot.id)).status, 404);
+  assert.equal((await getSnapshot(snapshot.id, outside.owner)).status, 404);
   assert.deepEqual((await read(get('/api/session/' + outside.owner))).notes, []);
   assert.deepEqual(wrongRoomEvents, []);
 
   const ownerNote = owner + '/notes/' + note.id;
   const guestNote = guest + '/notes/' + note.id;
-  const fix = operation({ status: 'fixed', version: 1, snapshot: { ...snapshot, id: randomUUID() }, viewport });
+  const fix = operation({ status: 'fixed', version: 1, snapshot: { ...snapshot, id: randomUUID(), data: webp }, viewport });
   await read(post(guestNote, fix), 403);
   await read(post(ownerNote, { ...fix, snapshot: undefined }), 400);
   const fixes = await Promise.all([post(ownerNote, fix), post(ownerNote, { ...fix, operationId: randomUUID() })]);
   assert.deepEqual(fixes.map(response => response.status).sort(), [200, 409]);
   const winner = (await fixes.find(response => response.ok).json()).note;
   assert.equal(winner.after.id, fix.snapshot.id);
+  await expectWebp(winner.after.id, session.guest);
   const reopen = operation({ status: 'open', version: 2, feedback: 'Still shifted' });
   assert.equal((await read(post(guestNote, reopen))).note.status, 'open');
   const second = await read(post(ownerNote, { ...fix, operationId: randomUUID(), version: 3,
-    snapshot: { ...snapshot, id: randomUUID() } }));
+    snapshot: { ...snapshot, id: randomUUID(), data: webp } }));
   assert.equal(second.note.version, 4);
   const approve = operation({ status: 'approved', version: 4, reviewerName: 'Casey' });
   await read(post(ownerNote, approve), 403);
@@ -102,8 +119,55 @@ test('Worker keeps review writes, local snapshot metadata and hibernating socket
   const packet = await get(owner + '/packet');
   assert.equal(packet.status, 200);
   assert.equal(Buffer.from(await packet.arrayBuffer()).subarray(0, 2).toString(), 'PK');
+  const mcp = base + '/mcp';
+  const endpoint = mcp + '?token=' + session.owner;
+  const headers = { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' };
+  let rpcId = 0;
+  const rpc = (url, method, params = {}, options = {}) => fetch(url, {
+    method: 'POST', headers: { ...headers, ...options.headers },
+    body: JSON.stringify({ jsonrpc: '2.0', ...(options.notification ? {} : { id: ++rpcId }), method, params })
+  });
+  const init = { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'SiteNote test', version: '1' } };
+  assert.equal((await rpc(mcp, 'initialize', init)).status, 401);
+  assert.equal((await rpc(mcp + '?token=' + session.guest, 'initialize', init)).status, 401);
+  assert.equal((await rpc(endpoint, 'initialize', init, { headers: { Authorization: 'Bearer invalid' } })).status, 401);
+  assert.equal((await rpc(endpoint, 'initialize', init, { headers: { Origin: 'https://external.invalid' } })).status, 403);
+  const initialized = await read(rpc(mcp, 'initialize', init, { headers: { Authorization: 'Bearer ' + session.owner } }));
+  assert.equal(initialized.result.protocolVersion, init.protocolVersion);
+  assert.ok(initialized.result.capabilities.tools);
+  assert.equal((await rpc(endpoint, 'notifications/initialized', {}, { notification: true })).status, 202);
+  const listed = await read(rpc(endpoint, 'tools/list'));
+  assert.deepEqual(listed.result.tools.map(tool => tool.name).sort(),
+    ['get_ai_inbox', 'get_note_context', 'get_notebook_overview', 'list_notes', 'mark_fix_ready']);
+  const call = async (name, args, url = endpoint) =>
+    (await read(rpc(url, 'tools/call', { name, arguments: args }))).result;
+  const context = (await call('get_note_context', { noteId: note.id })).structuredContent;
+  assert.deepEqual(context.strokes, strokes);
+  assert.deepEqual(context.before, savedSnapshot);
+  assert.equal((await call('get_note_context', { noteId: note.id }, mcp + '?token=' + outside.owner)).isError, true);
+
+  const handoffEvent = once(developer, 'message');
+  const handoff = await read(post(owner + '/notes', operation({ ...draft, sendToAi: true })));
+  await handoffEvent;
+  assert.equal((await call('get_ai_inbox', {})).structuredContent.id, handoff.note.id);
+  const fixArgs = { noteId: handoff.note.id, version: 1, fixSummary: 'Changed the spacing' };
+  const mcpChanged = once(developer, 'message');
+  const mcpFix = (await call('mark_fix_ready', fixArgs)).structuredContent;
+  assert.equal(mcpFix.status, 'fixed');
+  assert.equal(mcpFix.awaitingEvidence, true);
+  assert.equal(JSON.parse((await mcpChanged)[0]).type, 'changed');
+  assert.equal((await call('mark_fix_ready', fixArgs)).structuredContent.replayed, true);
+  const staleFix = await call('mark_fix_ready', { ...fixArgs, fixSummary: 'A different change' });
+  assert.equal(staleFix.isError, true);
+  assert.match(staleFix.content[0].text, /latest version 2/);
+
   const closed = once(visitor, 'close');
   await read(post(owner + '/client-access', { action: 'end', guest: session.guest }));
   assert.equal((await closed)[0], 4003);
   await read(get(guest), 404);
+  assert.equal((await getSnapshot(snapshot.id, session.guest)).status, 404);
+  await read(fetch(base + ownerNote, { method: 'DELETE', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ version: 5 }) }));
+  assert.equal((await getSnapshot(snapshot.id, session.owner)).status, 404);
+  assert.equal((await getSnapshot(winner.after.id, session.owner)).status, 404);
 });

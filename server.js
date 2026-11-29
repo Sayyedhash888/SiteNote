@@ -1,10 +1,13 @@
 const express = require('express');
 const { createRelay } = require('./relay');
 const { openStore, publicNote, ReviewError, readLiveDraft, packetVersion } = require('./review-store');
-const { noteContext, packetZip } = require('./review-export');
+const { StreamableHTTPServerTransport } = require('@modelcontextprotocol/sdk/server/streamableHttp.js');
+const { createReviewMcp } = require('./review-mcp');
+const { developerReview, mcpCredential } = require('./review-developer');
+const { packetZip } = require('./review-export');
 const { WebSocketServer, WebSocket } = require('ws');
 const { createHash, randomUUID } = require('node:crypto');
-const { creationInput, agentFixInput } = require('./review-input');
+const { creationInput } = require('./review-input');
 const { pipeline } = require('node:stream/promises');
 const path = require('node:path');
 const { notifyOpenCode } = require('./opencode-handoff');
@@ -105,8 +108,11 @@ function subscribe(client, session, role) {
 
 const widgetId = session => createHash('sha256').update('widget:' + session.owner).digest('hex').slice(0, 32);
 
+const roomId = session => createHash('sha256').update('room:' + session.owner).digest('hex').slice(0, 32);
+
 function view(session, role) {
   return {
+    roomId: roomId(session),
     name: session.name,
     url: session.local ? (relay.online(session.previewId) ? '/preview/' +
       ((role === 'guest' && session.guestPreviewId) || session.previewAccessId || session.previewId) + '/' : '') : session.url,
@@ -136,11 +142,7 @@ function developer(req, _res, next) {
   next();
 }
 
-function findNote(session, id) {
-  const note = session.notes.find(item => item.id === id);
-  if (!note) throw new ReviewError(404, 'This review item could not be found.');
-  return note;
-}
+const developerApi = owner => developerReview(store, owner, relay.online, broadcast);
 
 app.disable('x-powered-by');
 app.use((_req, res, next) => {
@@ -218,6 +220,24 @@ const bridgeBundle = require('esbuild').buildSync({
 }).outputFiles[0].text;
 app.get('/bridge.js', (_req, res) => res.type('js').send(bridgeBundle));
 
+app.all('/mcp', (req, res, next) => {
+  const origin = req.get('Origin');
+  if (origin !== undefined && !sameHost(origin, req)) return res.sendStatus(403);
+  const key = mcpCredential(req.get('Authorization'), req.query.token);
+  const session = store.find(key);
+  if (!session || session.owner !== key) return res.set('WWW-Authenticate', 'Bearer').sendStatus(401);
+  if (req.method !== 'POST') return res.set('Allow', 'POST').sendStatus(405);
+  req.review = session;
+  next();
+}, express.json({ limit: '16kb', inflate: false }), async (req, res) => {
+  const server = createReviewMcp(developerApi(req.review.owner));
+  const transport = new StreamableHTTPServerTransport({ enableJsonResponse: true });
+  try {
+    await server.connect(transport);
+    await transport.handleRequest(req, res, req.body);
+  } finally { await server.close(); }
+});
+
 app.use('/api', express.json({ limit: '1200kb' }), (req, _res, next) => {
   if ((req.method === 'POST' || req.method === 'DELETE') && (!req.body || Array.isArray(req.body) || typeof req.body !== 'object')) {
     throw new ReviewError(400, 'Send a valid JSON request.');
@@ -228,14 +248,15 @@ app.post('/api/sessions', (req, res) => {
   res.json(store.create(creationInput(req.body, req.get('Host'))));
 });
 const mcpScript = path.join(__dirname, 'mcp-server.js');
-const loopbackHosts = ['localhost', '127.0.0.1', '::1', '[::1]'];
 let mcpBundle;
-app.get('/api/session/:key', review, (req, res) => {
-  const details = view(req.review, req.role);
-  if (req.role === 'owner' && loopbackHosts.includes(req.hostname) &&
-      ['::1', '127.0.0.1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress)) details.mcpScriptPath = mcpScript;
-  res.json(details);
+app.get('/api/rooms/:roomId/snapshots/:snapshotId', (req, res) => {
+  const key = /^Bearer ([\w-]+)$/i.exec(req.get('Authorization') || '')?.[1];
+  const session = store.find(key);
+  const image = session && roomId(session) === req.params.roomId && store.snapshotBytes(session, req.params.snapshotId);
+  if (!image) throw new ReviewError(404, 'This snapshot could not be found.');
+  res.type('webp').send(Buffer.from(image));
 });
+app.get('/api/session/:key', review, (req, res) => res.json(view(req.review, req.role)));
 app.get('/api/session/:key/mcp-launcher', review, (req, res) => {
   if (req.role !== 'owner') throw new ReviewError(403, 'Use the developer review link to get the MCP launcher.');
   mcpBundle ??= require('esbuild').buildSync({ entryPoints: [mcpScript], bundle: true, platform: 'node',
@@ -288,16 +309,9 @@ app.post('/api/session/:key/client-access', review, (req, res) => {
   }
   res.json({ guest: next.guest, guestExpiresAt: next.guestExpiresAt });
 });
-app.get('/api/dev/review', developer, (req, res) => {
-  const session = req.review;
-  res.json({ projectName: session.name, notebookMode: session.mode ?? 'client', previewMode: session.local ? 'Local' : 'Live URL',
-    bridgeStatus: session.local ? (relay.online(session.previewId) ? 'connected' : 'offline') : 'not_applicable',
-    notes: session.notes.map(noteContext) });
-});
-app.get('/api/dev/notes/:id', developer, (req, res) => res.json(noteContext(findNote(req.review, req.params.id))));
-app.post('/api/dev/notes/:id/fix', developer, (req, res) => {
-  respond(res, store.transition(req.review, 'owner', req.params.id, agentFixInput(req.body), { agent: true }));
-});
+app.get('/api/dev/review', developer, (req, res) => res.json(developerApi(req.review.owner).review()));
+app.get('/api/dev/notes/:id', developer, (req, res) => res.json(developerApi(req.review.owner).note(req.params.id)));
+app.post('/api/dev/notes/:id/fix', developer, (req, res) => res.json(developerApi(req.review.owner).fix(req.params.id, req.body)));
 app.get('/api/session/:key/packet', review, async (req, res) => {
   if (req.role !== 'owner') throw new ReviewError(403, 'Use the developer review link to download a packet.');
   const session = req.review;

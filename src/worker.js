@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import bridge from './bundles/bridge.bundle.txt';
 import widget from './bundles/widget.bundle.txt';
+import { mcpCredential } from '../review-developer.js';
 import { ReviewError } from '../review-model.js';
 import { bearer, failure, json, livePath, operationId, previewRequestLimit, previewSizeError, privateHeaders, readJson, reply, requireSameHost, roomToken, widgetHeaders } from './worker-http.js';
 export { ReviewRoomDO } from './review-room.js';
@@ -16,6 +17,20 @@ async function fetchWorker(request, env) {
     url.pathname = path;
     return room(name).fetch(new Request(url, request));
   };
+
+  if (path === '/mcp') {
+    const origin = request.headers.get('Origin');
+    if (origin !== null && origin !== url.origin) return json({ error: 'Origin is not allowed.' }, 403);
+    const key = mcpCredential(request.headers.get('Authorization'), url.searchParams.get('token'));
+    if (!roomToken.test(key || '')) {
+      return json({ error: 'Use the developer review credential.' }, 401, { 'WWW-Authenticate': 'Bearer' });
+    }
+    const headers = new Headers(request.headers);
+    headers.set('Authorization', 'Bearer ' + key);
+    url.pathname = '/mcp';
+    url.search = '';
+    return room(key.slice(0, 32)).fetch(new Request(new Request(url, request), { headers }));
+  }
 
   if (path === '/api/sessions' && request.method === 'POST') {
     requireSameHost(request);
@@ -41,6 +56,12 @@ async function fetchWorker(request, env) {
     const key = bearer(request) || '';
     return roomToken.test(key) ? forward(key.slice(0, 32)) :
       json({ error: 'Use the current widget invitation on the configured staging site.' }, 403, headers);
+  }
+
+  const snapshot = /^\/api\/rooms\/([a-f0-9]{32})\/snapshots\/[\w-]+$/.exec(path);
+  if (snapshot) {
+    const key = bearer(request) || '';
+    return roomToken.test(key) && key.startsWith(snapshot[1]) ? forward(snapshot[1]) : notFound();
   }
 
   if (path.startsWith('/api/dev/')) {

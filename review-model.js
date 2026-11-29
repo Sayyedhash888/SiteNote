@@ -76,20 +76,74 @@ function readLiveDraft(value) {
   return draft.strokes.length || draft.textAnnotations.length || draft.text ? draft : null;
 }
 
-function readSnapshot(value, viewport, matchAspect) {
+function frameSize(bytes, type, offset, end) {
+  if (type === 'VP8 ' && end - offset >= 11 && !(bytes[offset] & 1) &&
+      bytes.subarray(offset + 3, offset + 6).equals(Buffer.from([157, 1, 42]))) {
+    return [bytes.readUInt16LE(offset + 6) & 0x3fff, bytes.readUInt16LE(offset + 8) & 0x3fff];
+  }
+  if (type === 'VP8L' && end - offset >= 6 && bytes[offset] === 47) {
+    const bits = bytes.readUInt32LE(offset + 1);
+    if (!(bits >>> 29)) return [(bits & 0x3fff) + 1, ((bits >>> 14) & 0x3fff) + 1];
+  }
+}
+
+function webpSize(bytes) {
+  if (bytes.length < 26 || bytes.toString('ascii', 0, 4) !== 'RIFF' ||
+      bytes.toString('ascii', 8, 12) !== 'WEBP' || bytes.readUInt32LE(4) !== bytes.length - 8) return;
+  let frame, canvas;
+  let flags = 0;
+  let profile = false;
+  let alpha = false;
+  for (let pos = 12; pos < bytes.length;) {
+    if (pos + 8 > bytes.length || frame) return;
+    const type = bytes.toString('ascii', pos, pos + 4);
+    const size = bytes.readUInt32LE(pos + 4);
+    const offset = pos + 8;
+    const end = offset + size;
+    pos = end + (size % 2);
+    if (pos > bytes.length || size === 0) return;
+    if (type === 'VP8X' && offset === 20 && size === 10 && (bytes[offset] & ~0x30) === 0 &&
+        bytes.readUIntLE(offset + 1, 3) === 0) {
+      flags = bytes[offset];
+      canvas = [bytes.readUIntLE(offset + 4, 3) + 1, bytes.readUIntLE(offset + 7, 3) + 1];
+    } else if (type === 'ICCP' && (flags & 0x20) && !profile && !alpha && size <= 32768) {
+      profile = true;
+    } else if (type === 'ALPH' && (flags & 0x10) && !alpha) {
+      alpha = true;
+    } else {
+      frame = frameSize(bytes, type, offset, end);
+      if (!frame || profile !== !!(flags & 0x20) ||
+          (type === 'VP8 ' && alpha !== !!(flags & 0x10)) ||
+          (type === 'VP8L' && alpha) ||
+          (canvas && frame.some((n, i) => n !== canvas[i]))) return;
+    }
+  }
+  if (frame?.every(n => n > 0 && n <= 1280)) return frame;
+}
+
+function readSnapshot(value, viewport, matchAspect, noteId, kind) {
   const { id, width, height } = value ?? {};
   if (!value || typeof value !== 'object' || Array.isArray(value) ||
-      Object.keys(value).some(key => !['id', 'width', 'height'].includes(key)) ||
+      Object.keys(value).some(key => !['id', 'width', 'height', 'data'].includes(key)) ||
       typeof id !== 'string' || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(id) ||
       ![width, height].every(n => Number.isInteger(n) && n > 0 && n <= maxSnapshotEdge)) {
-    throw new ReviewError(400, 'Send only the local snapshot ID and dimensions.');
+    throw new ReviewError(400, 'Provide a valid snapshot ID and dimensions.');
   }
   if (matchAspect && Math.abs(width * viewport.height - height * viewport.width) > Math.max(
     width * viewport.height * 0.03, viewport.width, viewport.height
   )) {
     throw new ReviewError(400, 'Crop to the same proportions as the annotated preview or remove the annotations.');
   }
-  return { id, width, height, viewport: viewport ?? { width, height } };
+  const meta = { id, width, height, viewport: viewport ?? { width, height } };
+  if (value.data === undefined) return { meta };
+  if (typeof value.data !== 'string' || value.data.length > 160 * 1024 ||
+      !/^[A-Za-z0-9+/]+={0,2}$/.test(value.data)) throw new ReviewError(400, 'Attach a WebP up to 120 KiB.');
+  const bytes = Buffer.from(value.data, 'base64');
+  const dimensions = bytes.length <= 120 * 1024 && bytes.toString('base64') === value.data && webpSize(bytes);
+  if (!dimensions || dimensions[0] !== width || dimensions[1] !== height) {
+    throw new ReviewError(400, 'Attach a valid still WebP up to 1280 pixels per side with matching dimensions.');
+  }
+  return { meta: { ...meta, bytes: bytes.length }, image: { id, noteId, kind, width, height, bytes } };
 }
 
 function packetVersion(session) {
@@ -133,8 +187,12 @@ function publicNote(note) {
   return { ...fields, history: history.map(({ operation, ...event }) => event) };
 }
 
+const snapshotSchema = 'CREATE TABLE IF NOT EXISTS snapshots (id TEXT PRIMARY KEY, note_id TEXT NOT NULL, ' +
+  "kind TEXT NOT NULL CHECK (kind IN ('before', 'after')), mime TEXT NOT NULL, width INTEGER NOT NULL, height INTEGER NOT NULL, data BLOB NOT NULL);";
+const snapshotInsert = 'INSERT INTO snapshots (id, note_id, kind, mime, width, height, data) VALUES (?, ?, ?, ?, ?, ?, ?)';
+
 const schema =
-      'CREATE TABLE IF NOT EXISTS sessions (owner TEXT PRIMARY KEY, payload TEXT NOT NULL);' +
+  'CREATE TABLE IF NOT EXISTS sessions (owner TEXT PRIMARY KEY, payload TEXT NOT NULL);' +
   'CREATE TABLE IF NOT EXISTS migration (done INTEGER PRIMARY KEY);';
 
 function createStore(storage, credential = id) {
@@ -159,7 +217,7 @@ function createStore(storage, credential = id) {
     index(session);
   }
 
-  function commit(session) {
+  function commit(session, image, deletedNoteId) {
     const previous = sessions[session.owner];
     const data = JSON.stringify(session);
     const changeSize = Buffer.byteLength(data) - (previous ? Buffer.byteLength(JSON.stringify(previous)) : 0);
@@ -170,7 +228,12 @@ function createStore(storage, credential = id) {
       if (metadataSize + changeSize > maxStoreMetadata) {
         throw new ReviewError(507, 'The notebook has reached its storage limit.');
       }
-      storage.write(session.owner, data);
+      if (image) {
+        const used = session.notes.reduce((sum, note) => sum + (note.before?.bytes || 0) +
+          note.history.reduce((total, event) => total + (event.snapshot?.bytes || 0), 0), 0);
+        if (used > 64 * 1024 * 1024) throw new ReviewError(507, 'This review has reached its snapshot storage limit.');
+      }
+      storage.write(session.owner, data, image, deletedNoteId);
     } catch (error) {
       if (error instanceof ReviewError) throw error;
       console.error('Review store write failed', error.code || error.name);
@@ -269,13 +332,14 @@ function createStore(storage, credential = id) {
     const existing = session.notes.find(note => note.operation?.id === op.id && note.operation.role === role);
     if (existing && replay(existing.operation, op, existing)) return { note: existing, replayed: true };
     if (session.notes.length >= maxNotes) throw new ReviewError(409, 'This review has reached its limit of 200 notes.');
+    const noteId = id();
     const before = data.snapshot === undefined ? undefined :
-      readSnapshot(data.snapshot, viewport, strokes.length > 0 || !!textPosition || !!textAnnotations?.length);
-    const note = { id: id(), text, strokes, textPosition, textAnnotations, anchor, viewport, before, status: 'open', author: role, version: 1,
+      readSnapshot(data.snapshot, viewport, strokes.length > 0 || !!textPosition || !!textAnnotations?.length, noteId, 'before');
+    const note = { id: noteId, text, strokes, textPosition, textAnnotations, anchor, viewport, before: before?.meta, status: 'open', author: role, version: 1,
       created: new Date().toISOString(), history: [], operation: op };
     if (sendToAi) Object.assign(note, { aiRequestedAt: note.created, aiRequestId: op.id });
     const next = { ...session, notes: [...session.notes, note] };
-    commit(next);
+    commit(next, before?.image);
     return { note, session: next };
   }
 
@@ -319,9 +383,9 @@ function createStore(storage, credential = id) {
     }
     const needsImage = status === 'fixed' && (!agent || data.snapshot !== undefined);
     const after = needsImage ? readSnapshot(data.snapshot,
-      agent && data.viewport === undefined ? undefined : readViewport(data.viewport), false) : undefined;
+      agent && data.viewport === undefined ? undefined : readViewport(data.viewport), false, noteId, 'after') : undefined;
     const event = { by: role, from: current.status, to: status, at: new Date().toISOString(), operation: op };
-    if (after) event.snapshot = after;
+    if (after) event.snapshot = after.meta;
     if (agent) event.summary = summary;
     if (addingEvidence) event.evidence = true;
     if (status === 'approved') {
@@ -332,10 +396,10 @@ function createStore(storage, credential = id) {
       event.feedback = feedback;
       event.snapshotId = current.after?.id;
     }
-    const note = { ...current, status, version: version + 1, after: status === 'fixed' ? after : current.after,
+    const note = { ...current, status, version: version + 1, after: status === 'fixed' ? after?.meta : current.after,
       history: [...current.history, event] };
     const next = { ...session, notes: session.notes.map(item => item === current ? note : item) };
-    commit(next);
+    commit(next, after?.image);
     return { note, session: next };
   }
 
@@ -372,8 +436,14 @@ function createStore(storage, credential = id) {
     if (!note) return;
     if (note.version !== version) throw new ReviewError(409, 'This note changed. Review the latest version before deleting it.');
     const next = { ...session, notes: session.notes.filter(item => item !== note) };
-    commit(next);
+    commit(next, undefined, noteId);
     return next;
+  }
+
+  function snapshotBytes(session, snapshotId) {
+    const note = session.notes.find(item =>
+      item.before?.id === snapshotId || item.after?.id === snapshotId || item.history.some(event => event.snapshot?.id === snapshotId));
+    return note && storage.readImage(snapshotId, note.id);
   }
 
   function expired(session) { return session.guestExpiresAt && Date.now() >= session.guestExpiresAt; }
@@ -384,7 +454,7 @@ function createStore(storage, credential = id) {
     const session = byPreviewAccess.get(id);
     return session && (id !== session.guestPreviewId || !expired(session)) ? session : undefined;
   },
-    create, add, transition, requestAi, acceptAi, deleteNote, recordPacket, setClientAccess };
+    create, add, transition, requestAi, acceptAi, deleteNote, snapshotBytes, recordPacket, setClientAccess };
 }
 
-module.exports = { createStore, schema, ReviewError, publicNote, readLiveDraft, packetVersion };
+module.exports = { createStore, schema, snapshotSchema, snapshotInsert, ReviewError, publicNote, readLiveDraft, packetVersion };

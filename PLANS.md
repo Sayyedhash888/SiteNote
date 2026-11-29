@@ -16,15 +16,15 @@ Build the monochrome responsive workspace with custom SVGs, Browse and Marker mo
 
 ## 4. Snapshot and resolution loop
 
-Implement browser-consented capture, preview-only cropping, WebP compression, manual file fallback, and IndexedDB comparison and download in the thread. Implement Open → Fixed → Approved and Fixed → Open with durable history, optimistic concurrency, role authorization, and idempotency. Write and run state transition tests for allowed, invalid, concurrent, and retried actions.
+Implement browser-consented capture, preview-only cropping, WebP compression, manual file fallback, and cross-device comparison and download in the thread. Implement Open → Fixed → Approved and Fixed → Open with durable history, optimistic concurrency, role authorization, and idempotency. Write and run state transition tests for allowed, invalid, concurrent, and retried actions.
 
 ## 5. End-to-end readiness
 
-Exercise both connection paths with a real embeddable site and the self-hosted relay from another device or network. Test framing failures, capture denial, offline and reconnect, missing bridge prerequisites, bad URLs, and storage failures. Verify preview HTTP routing, review metadata sync and browser-local WebP downloads, permission boundaries, keyboard and touch use, and a full mark → fix → Looks good review. Document deployment and any remaining limitations before presenting V1 as ready.
+Exercise both connection paths with a real embeddable site and the self-hosted relay from another device or network. Test framing failures, capture denial, offline and reconnect, missing bridge prerequisites, bad URLs, and storage failures. Verify preview HTTP routing, review metadata sync and shared WebP downloads, permission boundaries, keyboard and touch use, and a full mark → fix → Looks good review. Document deployment and any remaining limitations before presenting V1 as ready.
 
 ## Capture, staging widget, and storage
 
-- Save the bounded WebP in the browser. Commit only the snapshot ID and dimensions with the note or fix. Keep manual cropping and show markup when an image is unavailable.
+- Commit bounded WebPs with the note or fix and cache them in IndexedDB. Keep manual cropping and show markup when an image is unavailable.
 - Keep the MCP fix summary path. Attach evidence from the notebook browser before approval.
 - Support the HTTPS staging widget, optional client invite expiry, and self-reported approval names.
 

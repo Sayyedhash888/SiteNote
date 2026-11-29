@@ -1,5 +1,5 @@
 const noteDialog = $('action-dialog');
-let action, candidate, fileUrl, saving = false;
+let action, candidate, fileUrl, beforeCapture, saving = false;
 const captureAction = type => type === 'add' || type === 'fixed';
 
 function showActionError(message) { $('action-error').textContent = message; }
@@ -37,9 +37,9 @@ async function openAction(type, note, opener, { automatic = false, text } = {}) 
       'Sending saves your note and attempts to capture only the visible website preview.' :
       'Send your note as is, or attach a cropped image of the page.', 'Send note'],
     fixed: [note?.status === 'fixed' ? 'Attach after snapshot' : 'Mark fixed',
-      'Capture the updated page. The image stays in this browser.',
+      'Capture the updated page so reviewers can see the fix.',
       state.mode === 'solo' ? 'Save fix evidence' : 'Send for approval'],
-    approved: ['Approve this fix', 'Review the updated site before recording your approval. The after image is shown when it is available in this browser.', 'Looks good'],
+    approved: ['Approve this fix', 'Review the updated site before recording your approval. Compare the before and after images when they are available.', 'Looks good'],
     open: ['Request more work', 'Describe what still needs to change. Earlier snapshots stay in the item history.', 'Reopen note']
   };
   const [title, copy, button] = labels[type];
@@ -93,13 +93,21 @@ async function openAction(type, note, opener, { automatic = false, text } = {}) 
       $('confirm-crop').checked = true;
       $('capture-hint').textContent = 'Your confirmed snapshot is ready to retry. Capture again or choose an image to replace it.';
     }
+    if (!blob && fromDraft.snapshotDataRequired && !fromDraft.snapshot.data) {
+      current.retryDraft = undefined;
+      $('capture-hint').textContent = 'Select the image again to retry the snapshot.';
+    }
     updateConfirm();
   }
   if (automatic) return submitAction();
 }
 
 function updateConfirm() {
-  $('confirm-action').disabled = saving || !action || action.stale || action.restoring ||
+  const confirm = $('confirm-action');
+  if (!saving && action?.type === 'add') {
+    confirm.textContent = action.allowMissingSnapshot && !candidate ? 'Send without snapshot' : 'Send note';
+  }
+  confirm.disabled = saving || !action || action.stale || action.restoring ||
     (captureAction(action.type) && (candidate ? !$('confirm-crop').checked :
       action.type === 'fixed' && !state.local && !action.retryDraft));
 }
@@ -130,13 +138,42 @@ function showCandidate(image, { viewport, strokes, textPosition, textAnnotations
   showActionError('');
   updateConfirm();
 }
-function captureContext() {
-  const viewport = preview.viewport();
+function captureContext(type = action.type, viewport = preview.viewport()) {
   if (!viewport.width || !viewport.height) throw Error('Make the preview visible before attaching an image.');
-  if (action.type !== 'add') return { viewport, strokes: [], textAnnotations: [] };
+  if (type !== 'add') return { viewport, strokes: [], textAnnotations: [] };
   return { viewport, strokes: preview.drawing(undefined, true), textAnnotations: preview.textAnnotations(false, true),
     markIds: preview.captureIds() };
 }
+function primeBeforeSnapshot() {
+  beforeCapture = undefined;
+  const viewport = preview.viewport();
+  if (state.local && preview.isReady() && viewport.width && viewport.height) {
+    beforeCapture = { generation: preview.generation(), context: captureContext('add', viewport), image: preview.takeSnapshot() };
+  }
+}
+
+async function automaticEvidence(type, context) {
+  if (type === 'add' && beforeCapture?.generation === preview.generation() &&
+      JSON.stringify([context.strokes, context.textAnnotations]) ===
+        JSON.stringify([beforeCapture.context.strokes, beforeCapture.context.textAnnotations])) {
+    const captured = beforeCapture;
+    beforeCapture = undefined;
+    const image = await captured.image;
+    if (image && captured.generation === preview.generation() &&
+        screenshots.matches(image.width, image.height, captured.context.viewport)) {
+      return { image, context: captured.context };
+    }
+  }
+  // A viewport change or a still-loading iframe can invalidate the first attempt.
+  for (let attempt = 0; attempt < 2; attempt++) {
+    context = captureContext(type);
+    const image = await preview.takeSnapshot();
+    if (image && screenshots.matches(image.width, image.height, context.viewport)) return { image, context };
+    if (!attempt) await new Promise(resolve => setTimeout(resolve, 250));
+  }
+  return { context };
+}
+
 function candidateFrom(image, context) {
   if ((context.strokes.length || context.textAnnotations.length) && !screenshots.matches(image.width, image.height, context.viewport)) {
     throw Error('Crop to the proportions of the annotated preview. For a different view, remove the marks or text placement and keep the note in words.');
@@ -247,25 +284,29 @@ async function submitAction() {
   $('close-action').disabled = $('cancel-action').disabled = true;
   showActionError('');
   try {
-    const { operationId, markIds: _markIds, ...previous } = pending[pendingKey] || {};
+    const { operationId, markIds: _markIds, snapshotDataRequired: _required, ...previous } = pending[pendingKey] || {};
     let context = candidate;
     let image = candidate?.image;
     if (captureAction(type)) {
       context ??= action.retryDraft ?? captureContext();
-      if (!image && !action.retryDraft && state.local && (type === 'fixed' || !operationId)) {
-        const captured = await preview.takeSnapshot();
-        if (captured && screenshots.matches(captured.width, captured.height, context.viewport)) image = captured;
+      if (!image && !action.retryDraft && !action.allowMissingSnapshot && state.local) {
+        ({ image, context } = await automaticEvidence(type, context));
       }
       if (terminated) return;
-      if (image?.id) details.snapshot = { id: image.id, width: image.width, height: image.height };
-      else if (image) {
-        try { details.snapshot = await (await localSnapshots).saveSnapshot(image); }
-        catch {
-          if (type !== 'add' || candidate) throw Error('This browser could not save the WebP locally. Check available storage and try again.');
-        }
-        if (candidate?.image === image && details.snapshot) Object.assign(image, details.snapshot);
+      if (image) {
+        const snapshot = await (await localSnapshots).prepareSnapshot(image);
+        details.snapshot = snapshot;
+        if (candidate?.image === image) image.id = snapshot.id;
       } else if (action.retryDraft) details.snapshot = action.retryDraft.snapshot;
       if (type === 'fixed' && !details.snapshot) throw Error('The preview could not be captured. Choose a cropped after image.');
+      if (type === 'add' && !details.snapshot && !action.allowMissingSnapshot) {
+        action.allowMissingSnapshot = true;
+        action.automatic = false;
+        if (!noteDialog.open) noteDialog.showModal();
+        showActionError(state.local ? 'The preview could not be captured. Choose an image or send the note without one.' :
+          'This site opens in a separate origin. Choose an image or send the note without one.');
+        return;
+      }
       details.viewport = context.viewport;
       if (type === 'add') {
         details.strokes = context.strokes;
@@ -273,13 +314,18 @@ async function submitAction() {
         if (context.textAnnotations?.length) details.textAnnotations = context.textAnnotations;
       }
     }
-    const body = { ...details, operationId: operationId && JSON.stringify(details) === JSON.stringify(previous) ? operationId : newId() };
-    pending[pendingKey] = { ...body, markIds: context?.markIds };
+    const signature = value => {
+      const { data, ...snapshot } = value.snapshot || {};
+      return JSON.stringify({ ...value, snapshot: value.snapshot ? snapshot : undefined });
+    };
+    const body = { ...details, operationId: operationId && signature(details) === signature(previous) ? operationId : newId() };
+    pending[pendingKey] = { ...body, markIds: context?.markIds, snapshotDataRequired: !!body.snapshot?.data };
     persist();
     const result = await api(reviewApi + '/notes' + (note ? '/' + note.id : ''), body);
     if (terminated) return;
     delete pending[pendingKey];
     if (type === 'add') {
+      beforeCapture = undefined;
       setDraftText('');
       if (context.markIds) preview.clearCaptured(context.markIds);
       preview.setMode('browse');
@@ -307,8 +353,10 @@ async function submitAction() {
     saving = false;
     if (automatic) {
       opener.disabled = false;
-      action = null;
-      candidate = null;
+      if (action?.automatic) {
+        action = null;
+        candidate = null;
+      }
     }
     confirm.textContent = label;
     $('close-action').disabled = $('cancel-action').disabled = false;

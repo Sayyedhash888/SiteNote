@@ -4,7 +4,11 @@ function createPreview({ changed, moved, resized, notify, health, editingText, l
   const wrap = document.getElementById('preview-wrap');
   const context = canvas.getContext('2d');
   const controls = name => document.getElementById(name);
-  let strokes = [], active, mode = 'browse', local = false, url = '', generation = 0;
+  const annotations = [];
+  const strokes = () => annotations.filter(annotation => annotation.type === 'stroke');
+  const normalized = ([x, y]) => ({ x: x / 100, y: y / 100 });
+  const coordinates = ({ x, y }) => [x * 100, y * 100];
+  let active, mode = 'browse', local = false, url = '', generation = 0;
   let scale = 1;
   let ready = false;
   let upstreamError = false;
@@ -13,7 +17,7 @@ function createPreview({ changed, moved, resized, notify, health, editingText, l
   let shownNote, cleared, undoTimer;
   let canvasNotes = [], hiddenNotes = new Set(), offscreenNotes = false;
   const pct = value => Math.round(Math.max(0, Math.min(100, value)) * 100) / 100;
-  const text = createTextAnnotations({ locate, viewport, pct, notify, moved, tell, changed: () => { update(); changed(); } });
+  const text = createTextAnnotations({ annotations, locate, viewport, pct, notify, moved, tell, changed: () => { update(); changed(); } });
 
   function viewport() {
     const { width, height } = canvas.getBoundingClientRect();
@@ -41,10 +45,10 @@ function createPreview({ changed, moved, resized, notify, health, editingText, l
         if (event.source !== frame.contentWindow || event.origin !== 'null' ||
             event.data?.type !== 'scopeshield:snapshot-result' || event.data.id !== id) return;
         const image = event.data.image;
-        finish(image && typeof image.url === 'string' && image.url.length <= 1048599 &&
+        finish(image && typeof image.url === 'string' && image.url.length <= 163863 &&
           /^data:image\/webp;base64,[A-Za-z0-9+/]+={0,2}$/.test(image.url) &&
           Number.isInteger(image.width) && Number.isInteger(image.height) &&
-          image.width > 0 && image.height > 0 && Math.max(image.width, image.height) <= 1600 ? image : null);
+          image.width > 0 && image.height > 0 && Math.max(image.width, image.height) <= 1280 ? image : null);
       }
       window.addEventListener('message', receive);
       tell('snapshot', { id });
@@ -52,18 +56,8 @@ function createPreview({ changed, moved, resized, notify, health, editingText, l
   }
   function canDraw() { return available() && !!context; }
 
-  function sameSize(a, b) { return a && b && a.width === b.width && a.height === b.height; }
-
-  function fits(stroke, area = viewport()) {
-    const x = stroke.x || 0;
-    const y = stroke.y || 0;
-    return !stroke.stale && !stroke.missing && !stroke.occluded && sameSize(stroke.viewport, area) &&
-      stroke.points.every(([px, py]) => px + x >= 0 && px + x <= 100 && py + y >= 0 && py + y <= 100);
-  }
-
   function visibleStrokes() {
-    const area = viewport();
-    return available() ? strokes.filter(stroke => fits(stroke, area)) : [];
+    return available() ? strokes().filter(stroke => !stroke.stale && !stroke.missing && !stroke.occluded) : [];
   }
 
   function checkLiveTargets(targets) {
@@ -117,18 +111,18 @@ function createPreview({ changed, moved, resized, notify, health, editingText, l
     frame.inert = mode !== 'browse';
     canvas.classList.toggle('marker-input', markerInput);
     canvas.classList.toggle('drawing', drawing);
-    canvas.classList.toggle('visible', markerInput || strokes.length > 0);
+    canvas.classList.toggle('visible', markerInput || strokes().length > 0);
     controls('marker').setAttribute('aria-pressed', String(marker));
     controls('browse').setAttribute('aria-pressed', String(mode === 'browse'));
     controls('text-mode').setAttribute('aria-pressed', String(textMode));
     controls('text-mode').disabled = !available();
-    text.update(textMode, available(), mode === 'browse');
+    text.update(textMode, available());
     const hasText = text.read().length > 0;
     controls('quick-attach').hidden = !hasText;
     controls('focus-note').hidden = hasText;
     controls('marker-tools').hidden = !marker;
-    controls('marker').disabled = !available() && !strokes.length;
-    controls('marker-undo').disabled = !strokes.length;
+    controls('marker').disabled = !available() && !strokes().length;
+    controls('marker-undo').disabled = !strokes().length;
     const notice = controls('marker-notice');
     let blocked = '';
     if (marker && !drawing) {
@@ -137,13 +131,13 @@ function createPreview({ changed, moved, resized, notify, health, editingText, l
     }
     const visible = visibleStrokes().length;
     const draftLabels = text.draft().length;
-    const hasMarks = strokes.length || draftLabels || canvasNotes.length;
+    const hasMarks = strokes().length || draftLabels || canvasNotes.length;
     if (hasMarks) cleared = undefined;
     const clearButton = controls('clear-canvas');
     clearButton.disabled = !hasMarks && !cleared;
     clearButton.textContent = cleared ? 'Undo clear' : 'Clear canvas';
     clearButton.title = cleared ? 'Restore the marks you just cleared' : 'Clear draft marks and hide shown note markup';
-    const otherMarks = strokes.length > visible || draftLabels > text.read().length;
+    const otherMarks = strokes().length > visible || draftLabels > text.read().length;
     const message = blocked || (available() ? (otherMarks ? 'Some draft marks are hidden in this view.' :
       offscreenNotes ? 'Some open notes are outside this view. Use Notes to find them.' : '') : '');
     notice.hidden = !message;
@@ -162,18 +156,18 @@ function createPreview({ changed, moved, resized, notify, health, editingText, l
     context.lineCap = 'round';
     context.lineJoin = 'round';
     for (const stroke of visibleStrokes()) {
-      const x = point => (point[0] + (stroke.x || 0)) * canvas.width / 100;
-      const y = point => (point[1] + (stroke.y || 0)) * canvas.height / 100;
+      const x = point => (point.x + (stroke.x || 0) / 100) * canvas.width;
+      const y = point => (point.y + (stroke.y || 0) / 100) * canvas.height;
       context.beginPath();
       const first = stroke.points[0];
       context.moveTo(x(first), y(first));
       for (const point of stroke.points.slice(1)) context.lineTo(x(point), y(point));
       if (stroke.points.length === 1) context.lineTo(x(first) + .01, y(first));
-      const line = Math.max(.8, (stroke.size / 100) * Math.min(canvas.width, canvas.height));
+      const line = Math.max(.8, (stroke.width / 100) * Math.min(canvas.width, canvas.height));
       context.strokeStyle = '#fff';
       context.lineWidth = line + 2 * scale;
       context.stroke();
-      context.strokeStyle = '#121212';
+      context.strokeStyle = stroke.color;
       context.lineWidth = line;
       context.stroke();
     }
@@ -201,51 +195,64 @@ function createPreview({ changed, moved, resized, notify, health, editingText, l
 
   function anchorLoop(stroke) {
     if (!local || stroke.points.length < 8) return;
-    const xs = stroke.points.map(point => point[0]), ys = stroke.points.map(point => point[1]);
+    const points = stroke.points.map(coordinates);
+    const xs = points.map(point => point[0]), ys = points.map(point => point[1]);
     const left = Math.min(...xs), top = Math.min(...ys);
     const width = Math.max(...xs) - left, height = Math.max(...ys) - top;
-    const first = stroke.points[0], last = stroke.points.at(-1);
+    const first = points[0], last = points.at(-1);
     if (width < 2 || height < 2 || Math.hypot(last[0] - first[0], last[1] - first[1]) > Math.hypot(width, height) * .4) return;
     const dx = stroke.x || 0, dy = stroke.y || 0;
     tell('remove-anchor', { id: stroke.id });
     stroke.id = crypto.randomUUID();
-    stroke.points = stroke.points.map(([x, y]) => [pct(x + dx), pct(y + dy)]);
+    stroke.points = points.map(([x, y]) => normalized([pct(x + dx), pct(y + dy)]));
     Object.assign(stroke, { x: 0, y: 0, tracked: false, missing: false, occluded: false, witness: undefined });
     anchorStroke(stroke, pct(left + width / 2 + dx), pct(top + height / 2 + dy), { width, height });
+    return true;
   }
 
   canvas.addEventListener('pointerdown', event => {
     if (mode !== 'marker') return;
     event.preventDefault();
-    if (!canDraw() || !event.isPrimary || event.button !== 0) return;
-    if (strokes.length >= 48 || strokes.reduce((sum, stroke) => sum + stroke.points.length, 0) >= 3000) {
+    if (active || !canDraw() || !event.isPrimary || event.button !== 0) return;
+    if (strokes().length >= 48 || strokes().reduce((sum, stroke) => sum + stroke.points.length, 0) >= 3000) {
       return notify('The draft is full. Undo a mark, discard hidden marks in Notes, or send the marks in this view.');
     }
     const [x, y] = locate(event);
     canvas.setPointerCapture(event.pointerId);
-    const stroke = { id: crypto.randomUUID(), viewport: viewport(), size: Number(controls('marker-size').value), points: [[x, y]] };
-    active = { pointer: event.pointerId, stroke, count: strokes.reduce((sum, item) => sum + item.points.length, 1) };
-    strokes.push(stroke);
-    anchorStroke(stroke, x, y);
+    const stroke = { type: 'stroke', id: crypto.randomUUID(), viewport: viewport(),
+      width: Number(controls('marker-size').value), color: '#121212', points: [normalized([x, y])] };
+    active = { pointer: event.pointerId, stroke, count: strokes().reduce((sum, item) => sum + item.points.length, 1) };
+    annotations.push(stroke);
     update();
     changed();
   });
-  canvas.addEventListener('pointermove', event => {
-    if (event.pointerId !== active?.pointer || active.count >= 3000 || mode !== 'marker' || !canDraw()) return;
-    const point = locate(event);
+  function appendPoint(event) {
+    const point = normalized(locate(event));
     const last = active.stroke.points.at(-1);
-    if (Math.hypot(point[0] - last[0], point[1] - last[1]) < .19) return;
+    if (active.count >= 3000 || Math.hypot(point.x - last.x, point.y - last.y) < .0019) return;
     active.stroke.points.push(point);
     active.count++;
+  }
+  canvas.addEventListener('pointermove', event => {
+    if (event.pointerId !== active?.pointer || mode !== 'marker' || !canDraw()) return;
+    const samples = event.getCoalescedEvents?.();
+    for (const point of samples?.length ? samples : [event]) appendPoint(point);
     draw();
     moved();
   });
-  for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) canvas.addEventListener(type, event => {
-    if (event.pointerId !== active?.pointer) return;
-    if (type === 'pointerup' && mode === 'marker' && canDraw()) anchorLoop(active.stroke);
+  function finishStroke() {
+    if (!active) return;
+    const { stroke, pointer } = active;
     active = null;
+    if (canvas.hasPointerCapture(pointer)) canvas.releasePointerCapture(pointer);
+    if (!anchorLoop(stroke)) anchorStroke(stroke, ...coordinates(stroke.points[0]));
     update();
     changed();
+  }
+  for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) canvas.addEventListener(type, event => {
+    if (event.pointerId !== active?.pointer) return;
+    if (type === 'pointerup') appendPoint(event);
+    finishStroke();
   });
   window.addEventListener('message', event => {
     if (!local || !url || event.source !== frame.contentWindow || event.origin !== 'null' || !event.data) return;
@@ -288,7 +295,7 @@ function createPreview({ changed, moved, resized, notify, health, editingText, l
       return;
     }
     if (event.data.type === 'scopeshield:anchor-ready') {
-      const stroke = strokes.find(item => item.id === event.data.id);
+      const stroke = strokes().find(item => item.id === event.data.id);
       if (stroke) {
         stroke.tracked = true;
         stroke.witness = event.data.witness;
@@ -303,7 +310,7 @@ function createPreview({ changed, moved, resized, notify, health, editingText, l
     if (event.data.type !== 'scopeshield:anchor-move' || !Array.isArray(event.data.changes)) return;
     for (const entry of event.data.changes.slice(0, 68)) {
       if (typeof entry?.id !== 'string') continue;
-      const stroke = strokes.find(item => item.id === entry.id);
+      const stroke = strokes().find(item => item.id === entry.id);
       if (!stroke) {
         text.anchorMove(entry);
         continue;
@@ -320,22 +327,18 @@ function createPreview({ changed, moved, resized, notify, health, editingText, l
   });
 
   function clear(ids) {
-    strokes = strokes.filter(stroke => {
-      if (ids && !ids.includes(stroke.id)) return true;
+    for (const stroke of strokes()) {
+      if (ids && !ids.includes(stroke.id)) continue;
       tell('remove-anchor', { id: stroke.id });
       if (active?.stroke === stroke) active = null;
-      return false;
-    });
+      annotations.splice(annotations.indexOf(stroke), 1);
+    }
     update();
     changed();
   }
 
-  function setMode(next, user = false) {
-    if (next === 'browse' && mode !== 'browse' && user) {
-      for (const stroke of strokes) if (!stroke.witness?.context) stroke.stale = true;
-      text.parkUntracked();
-      changed();
-    }
+  function setMode(next) {
+    finishStroke();
     if (next !== 'text') text.finish();
     if (next === 'marker' && mode !== 'marker') tell('clear-selection');
     mode = next;
@@ -345,7 +348,7 @@ function createPreview({ changed, moved, resized, notify, health, editingText, l
 
   function parkStrokes() {
     active = null;
-    for (const stroke of strokes) {
+    for (const stroke of strokes()) {
       if (stroke.witness?.context) stroke.missing = true;
       else stroke.stale = true;
     }
@@ -389,8 +392,8 @@ function createPreview({ changed, moved, resized, notify, health, editingText, l
     liveChanged();
   });
   controls('marker-undo').onclick = () => {
-    const removed = strokes.pop();
-    if (removed) tell('remove-anchor', { id: removed.id });
+    const removed = strokes().at(-1);
+    if (removed) clear([removed.id]);
     update();
     changed();
   };
@@ -399,9 +402,9 @@ function createPreview({ changed, moved, resized, notify, health, editingText, l
     if (cleared) {
       const previous = cleared;
       cleared = undefined;
-      const sameView = previous.generation === generation && mode !== 'browse';
-      strokes = previous.strokes.map(stroke => ({ ...stroke, missing: !!stroke.witness?.context,
-        stale: stroke.stale || (!stroke.witness?.context && !sameView) }));
+      const sameView = previous.generation === generation;
+      annotations.push(...previous.strokes.map(stroke => ({ ...stroke, missing: !!stroke.witness?.context,
+        stale: stroke.stale || (!stroke.witness?.context && !sameView) })));
       shownNote = previous.shownNote;
       hiddenNotes = previous.hiddenNotes;
       text.restore(previous.labels, sameView);
@@ -411,7 +414,7 @@ function createPreview({ changed, moved, resized, notify, health, editingText, l
       liveChanged();
       return;
     }
-    const previous = { strokes, labels: text.draft(), shownNote, generation, hiddenNotes };
+    const previous = { strokes: strokes(), labels: text.draft(), shownNote, generation, hiddenNotes };
     hiddenNotes = new Set([...hiddenNotes, ...canvasNotes]);
     canvasNotes = [];
     shownNote = undefined;
@@ -425,13 +428,13 @@ function createPreview({ changed, moved, resized, notify, health, editingText, l
   controls('discard-hidden-marks').onclick = () => {
     const visible = new Set(visibleStrokes());
     const labels = new Set(text.visibleIds());
-    clear(strokes.filter(stroke => !visible.has(stroke)).map(stroke => stroke.id));
+    clear(strokes().filter(stroke => !visible.has(stroke)).map(stroke => stroke.id));
     text.clear(text.draft().filter(label => !labels.has(label.id)).map(label => label.id));
     controls('note').focus({ preventScroll: true });
   };
-  controls('marker-cancel').onclick = () => { clear(); setMode('browse'); controls('browse').focus(); };
+  controls('marker-cancel').onclick = () => { setMode('browse'); controls('browse').focus(); };
   controls('marker').onclick = () => setMode('marker');
-  controls('browse').onclick = () => setMode('browse', true);
+  controls('browse').onclick = () => setMode('browse');
   controls('text-mode').onclick = () => {
     editingText();
     setMode('text');
@@ -460,15 +463,15 @@ function createPreview({ changed, moved, resized, notify, health, editingText, l
 
   function drawing(visible = visibleStrokes(), withWitness = false) {
     return visible.map(stroke => ({
-      size: stroke.size,
-      points: stroke.points.map(([x, y]) => [pct(x + (stroke.x || 0)), pct(y + (stroke.y || 0))]),
+      size: stroke.width,
+      points: stroke.points.map(({ x, y }) => [pct(x * 100 + (stroke.x || 0)), pct(y * 100 + (stroke.y || 0))]),
       ...(withWitness && stroke.witness ? { witness: { ...stroke.witness,
         point: [pct(stroke.witness.point[0] + (stroke.x || 0)), pct(stroke.witness.point[1] + (stroke.y || 0))] } } : {})
     }));
   }
 
   function restoreAnchors() {
-    for (const stroke of strokes) {
+    for (const stroke of strokes()) {
       if (stroke.witness?.context && !stroke.stale) tell('restore-anchor', { target: { ...stroke.witness, id: stroke.id } });
     }
     text.restoreAnchors();
@@ -476,9 +479,9 @@ function createPreview({ changed, moved, resized, notify, health, editingText, l
 
   function liveStrokes() {
     const visible = new Set(visibleStrokes());
-    return strokes.flatMap(stroke => {
+    return strokes().flatMap(stroke => {
       if (stroke !== active?.stroke && stroke.witness?.context && !stroke.stale) {
-        return [{ size: stroke.size, points: stroke.points, witness: stroke.witness }];
+        return [{ size: stroke.width, points: stroke.points.map(coordinates), witness: stroke.witness }];
       }
       return visible.has(stroke) ? drawing([stroke]) : [];
     });
@@ -496,15 +499,29 @@ function createPreview({ changed, moved, resized, notify, health, editingText, l
       offscreenNotes = offscreen;
       update();
     },
-    textAnnotations: text.read, textDraft: text.draft, restoreText: text.restore,
+    textAnnotations: text.read,
     captureIds: () => ({ strokes: visibleStrokes().map(stroke => stroke.id), labels: text.visibleIds() }),
     clearCaptured({ strokes, labels }) { clear(strokes); text.clear(labels); },
     liveStrokes,
     checkLiveTargets, focusTarget, localPage: () => page,
-    draft: () => strokes.map(({ id, size, points, witness, viewport, stale }) => ({ id, size, points, witness, viewport, stale })),
-    restore(saved) {
-      strokes = saved.map(stroke => ({ ...stroke, id: stroke.id ?? crypto.randomUUID(),
-        stale: stroke.stale || !stroke.witness?.context || !stroke.viewport, missing: true }));
+    hasDraft: () => annotations.some(mark => mark.type === 'stroke' || mark.text.trim()),
+    draftAnnotations: () => annotations.flatMap(({ type, id, color, width, points, viewport, text, x, y, witness, stale }) => {
+      const common = { type, id, color, witness, stale };
+      if (type === 'stroke') return [{ ...common, width, points, viewport }];
+      return text.trim() ? [{ ...common, x, y, text: text.trim() }] : [];
+    }),
+    restoreDraft(saved) {
+      const marks = saved.annotations ?? [
+        ...(saved.strokes || []).map(({ size, points, ...mark }) =>
+          ({ ...mark, type: 'stroke', width: size, points: points.map(normalized) })),
+        ...(saved.textAnnotations || []).map(({ position, ...mark }) =>
+          ({ ...mark, type: 'text', ...normalized(position) }))
+      ];
+      annotations.push(...marks.filter(mark => mark.type === 'stroke').map(stroke => ({
+        ...stroke, color: '#121212', id: stroke.id ?? crypto.randomUUID(), missing: !!stroke.witness?.context
+      })));
+      text.restore(marks.filter(mark => mark.type === 'text').map(({ x, y, ...label }) =>
+        ({ ...label, position: coordinates({ x, y }) })));
       update();
     }
   };

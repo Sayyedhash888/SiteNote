@@ -131,14 +131,16 @@ legend { padding: 0; margin-bottom: 7px; }
 .preview-wrap.annotating iframe { pointer-events: none; }
 .preview-wrap canvas { visibility: hidden; pointer-events: none; }
 .preview-wrap canvas.visible { visibility: visible; }
-.preview-wrap canvas.marker-input { cursor: not-allowed; pointer-events: auto; touch-action: none; }
+.preview-wrap canvas.marker-input { cursor: not-allowed; pointer-events: auto; }
 .preview-wrap canvas.drawing { cursor: crosshair; }
+.preview-wrap.annotating :is(canvas, .text-layer) { touch-action: none; user-select: none; }
+.canvas-note-editor { user-select: text; }
 .marker-notice { position: absolute; z-index: 1; inset: auto 12px 12px; width: fit-content; margin-inline: auto; padding: 8px 11px; border-radius: 6px; background: var(--ink); color: var(--paper); font-size: .82rem; pointer-events: none; }
 .preview-empty { position: absolute; inset: 0; display: flex; flex-direction: column; justify-content: center; align-items: center; padding: 14px; text-align: center; gap: 12px; background: var(--desk); }
 .preview-empty p { max-width: 39ch; color: var(--muted); font-size: .88rem; }
 .empty-icon { width: 44px; height: 44px; border: 1px solid var(--control); border-radius: 8px; display: grid; place-items: center; background: var(--paper); }
 .mode-switch { display: inline-flex; gap: 2px; padding: 3px; background: var(--desk); border: 1px solid var(--rule); border-radius: 7px; }
-.mode-switch button { border-color: transparent; background: transparent; min-height: 36px; padding: 6px 8px; }
+.mode-switch button { touch-action: manipulation; border-color: transparent; background: transparent; min-height: 36px; padding: 6px 8px; }
 .mode-switch button[aria-pressed="true"] { background: var(--ink); border-color: var(--ink); color: var(--paper); }
 .mode-switch button[aria-pressed="true"]:not(:disabled):hover { background: #3b3b3b; }
 
@@ -185,6 +187,9 @@ dialog { width: min(690px, calc(100% - 24px)); max-height: min(92dvh, 900px); pa
 dialog::backdrop { background: #0009; }
 #share-dialog { width: min(515px, calc(100% - 24px)); }
 #compare-dialog { width: min(1160px, calc(100% - 24px)); }
+#compare-dialog.compact, #compare-dialog:has(#compare-body > .snapshot-notice:only-child) {
+  width: min(480px, calc(100% - 24px));
+}
 .dialog-card { position: relative; padding: clamp(16px, 4vw, 28px); }
 .dialog-card h2 { font-size: 1.3rem; letter-spacing: -.035em; line-height: 1.2; padding-right: 50px; }
 .dialog-card > p { font-size: .88rem; color: var(--muted); margin: 9px 0 15px; padding-right: 15px; }
@@ -209,8 +214,9 @@ dialog::backdrop { background: #0009; }
 .comparison > p { grid-column: 1 / -1; }
 .snapshot { display: flex; flex-direction: column; align-items: stretch; text-align: left; min-width: 0; }
 .snapshot figcaption { font-size: .8rem; margin: 5px 0; font-weight: 650; color: var(--muted); }
-.snapshot-image { position: relative; overflow: hidden; background: var(--desk); border: 1px solid var(--rule); border-radius: 5px; }
+.snapshot-image { margin-inline: auto; position: relative; overflow: hidden; background: var(--desk); border: 1px solid var(--rule); border-radius: 5px; }
 .snapshot-image img { display: block; width: 100%; height: auto; }
+.snapshot .button { align-self: center; margin-top: 6px; }
 .snapshot-image svg { position: absolute; inset: 0; width: 100%; height: 100%; }
 .text-layer { position: absolute; inset: 0; pointer-events: none; }
 #place-text { position: absolute; inset: 0; width: 100%; border: 0; background: transparent; pointer-events: auto; cursor: crosshair; }
@@ -248,7 +254,6 @@ dialog::backdrop { background: #0009; }
 .live-draft-jump .live-draft-sketch { max-width: 100%; }
 #live-draft-notes p { margin-top: 6px; white-space: pre-wrap; overflow-wrap: anywhere; }
 #capture-preview { max-width: 100%; margin: 9px auto 0; }
-#capture-preview img { max-height: 44dvh; width: auto; max-width: 100%; margin: auto; }
 #capture-preview .snapshot-image { margin: auto; max-width: 100%; align-self: center; }
 #toast { position: fixed; z-index: 5; right: 14px; bottom: 14px; max-width: min(390px, calc(100% - 28px)); padding: 10px 14px; border-radius: 6px; background: var(--ink); color: var(--paper); font-size: .85rem; }
 #toast:empty { display: none; }
@@ -288,5 +293,5 @@ body.preview-fullscreen .preview-stage { flex: 1; height: auto; }
 }
 
 
-.snapshot .legacy-drawing { width: 100%; height: auto; background: var(--desk); border: 1px solid var(--rule); border-radius: 5px; }
+.snapshot-sketch { margin-top: 7px; }
 

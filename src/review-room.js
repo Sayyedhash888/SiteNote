@@ -2,11 +2,14 @@ import { DurableObject } from 'cloudflare:workers';
 import { createHash, randomBytes } from 'node:crypto';
 import { Readable } from 'node:stream';
 import launcher from './bundles/mcp-launcher.bundle.txt';
-import { createStore, packetVersion, publicNote, readLiveDraft, ReviewError, schema } from '../review-model.js';
-import { noteContext, packetZip } from '../review-export.js';
-import { creationInput, agentFixInput } from '../review-input.js';
+import { createStore, packetVersion, publicNote, readLiveDraft, ReviewError, schema, snapshotSchema, snapshotInsert } from '../review-model.js';
+import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js';
+import { developerReview } from '../review-developer.js';
+import { createReviewMcp } from '../review-mcp.js';
+import { packetZip } from '../review-export.js';
+import { creationInput } from '../review-input.js';
 import { PreviewRelay } from './preview-relay.js';
-import { bearer, failure, json, livePath, readJson, reply, requireSameHost, widgetHeaders } from './worker-http.js';
+import { bearer, failure, json, livePath, privateHeaders, readBytes, readJson, reply, requireSameHost, widgetHeaders } from './worker-http.js';
 
 const changed = '{"type":"changed"}';
 const invalidLink = () => new ReviewError(404, 'This review link is invalid or is no longer available.');
@@ -21,12 +24,17 @@ export class ReviewRoomDO extends DurableObject {
     this.kv = ctx.storage.kv;
     ctx.blockConcurrencyWhile(async () => {
       const sql = ctx.storage.sql;
-      sql.exec(schema);
+      sql.exec(schema + snapshotSchema);
       this.store = createStore({
         sessions: () => sql.exec('SELECT owner, payload FROM sessions').toArray(),
-        write: (owner, payload) => sql.exec(
-          'INSERT INTO sessions (owner, payload) VALUES (?, ?) ON CONFLICT(owner) DO UPDATE SET payload = excluded.payload',
-          owner, payload)
+        readImage: (id, noteId) => sql.exec('SELECT data FROM snapshots WHERE id = ? AND note_id = ?', id, noteId).toArray()[0]?.data,
+        write: (owner, payload, image, deletedNoteId) => ctx.storage.transactionSync(() => {
+          if (image) sql.exec(snapshotInsert, image.id, image.noteId, image.kind, 'image/webp',
+            image.width, image.height, new Uint8Array(image.bytes).buffer);
+          if (deletedNoteId) sql.exec('DELETE FROM snapshots WHERE note_id = ?', deletedNoteId);
+          sql.exec('INSERT INTO sessions (owner, payload) VALUES (?, ?) ON CONFLICT(owner) DO UPDATE SET payload = excluded.payload',
+            owner, payload);
+        })
       }, () => this.roomId + randomBytes(18).toString('base64url'));
       this.roomId = this.store.current()?.owner.slice(0, 32);
     });
@@ -166,6 +174,7 @@ export class ReviewRoomDO extends DurableObject {
 
   view(session, role) {
     return {
+      roomId: this.roomId,
       name: session.name,
       url: session.local ? (this.relay.bridge ? '/preview/' +
         ((role === 'guest' && session.guestPreviewId) || session.previewAccessId || session.previewId) + '/' : '') : session.url,
@@ -200,9 +209,17 @@ export class ReviewRoomDO extends DurableObject {
         this.roomId ??= parts[1];
         return json(this.store.create(input));
       }
+      if (path === '/mcp') return await this.mcp(request);
       if (path === livePath || parts[0] === 'relay') return this.upgrade(request, path);
       if (parts[0] === 'preview') return this.relay.fetch(request, parts[1]);
       if (parts[0] !== 'api') throw invalidLink();
+
+      if (parts[1] === 'rooms' && parts[3] === 'snapshots' && parts.length === 5 && ['GET', 'HEAD'].includes(method)) {
+        const session = this.store.find(bearer(request));
+        const image = session && parts[2] === this.roomId && this.store.snapshotBytes(session, parts[4]);
+        if (!image) throw new ReviewError(404, 'This snapshot could not be found.');
+        return reply(method === 'HEAD' ? null : image, 200, { 'Content-Type': 'image/webp' });
+      }
 
       if (parts[1] === 'widget' && method === 'POST') {
         const key = bearer(request);
@@ -268,22 +285,38 @@ export class ReviewRoomDO extends DurableObject {
     } catch (error) { return failure(error, cors); }
   }
 
+  developerApi(owner) {
+    return developerReview(this.store, owner, () => !!this.relay.bridge, () => this.broadcast());
+  }
+
   developer(session, [resource, id, action, extra], method, body) {
-    if (method === 'GET' && resource === 'review' && !id) {
-      return json({ projectName: session.name, notebookMode: session.mode, previewMode: session.local ? 'Local' : 'Live URL',
-        bridgeStatus: session.local ? (this.relay.bridge ? 'connected' : 'offline') : 'not_applicable',
-        notes: session.notes.map(noteContext) });
-    }
+    const api = this.developerApi(session.owner);
+    if (method === 'GET' && resource === 'review' && !id) return json(api.review());
     if (resource === 'notes' && !extra) {
-      if (method === 'POST' && action === 'fix') {
-        return this.respond(this.store.transition(session, 'owner', id, agentFixInput(body), { agent: true }));
-      }
-      if (method === 'GET' && !action) {
-        const note = session.notes.find(item => item.id === id);
-        if (note) return json(noteContext(note));
-      }
+      if (method === 'POST' && action === 'fix') return json(api.fix(id, body));
+      if (method === 'GET' && !action) return json(api.note(id));
     }
     throw new ReviewError(404, 'This review item could not be found.');
+  }
+
+  async mcp(request) {
+    const key = bearer(request);
+    const session = this.store.find(key);
+    if (!session || session.owner !== key) {
+      return json({ error: 'Use the developer review credential.' }, 401, { 'WWW-Authenticate': 'Bearer' });
+    }
+    if (request.method !== 'POST') return reply(null, 405, { Allow: 'POST' });
+
+    const body = await readBytes(request, 16 * 1024, 'The MCP request is too large.');
+    const server = createReviewMcp(this.developerApi(key));
+    const transport = new WebStandardStreamableHTTPServerTransport({ enableJsonResponse: true });
+    try {
+      await server.connect(transport);
+      const response = await transport.handleRequest(new Request(request, { body }));
+      const headers = new Headers(response.headers);
+      for (const [name, value] of Object.entries(privateHeaders)) headers.set(name, value);
+      return new Response(response.body, { status: response.status, headers });
+    } finally { await server.close(); }
   }
 
   packet(session, request, url) {

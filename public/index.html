@@ -174,17 +174,18 @@
             </details>
             <details class="panel-help" id="mcp-setup" hidden>
               <summary>Connect a coding agent</summary>
-              <p>Use any MCP client that can launch a local stdio server with Node.js 22 or newer. Keep the developer URL private.</p>
-              <a id="download-mcp-launcher" class="button" download>Download standalone MCP launcher</a>
-              <label for="mcp-path">Launcher path on the agent’s computer</label>
-              <input id="mcp-path" type="text" spellcheck="false" autocomplete="off">
-              <p class="hint">Use the installed SiteNote script or enter the full path to the downloaded launcher.</p>
+              <p>Copy this config into your MCP client. Keep it private because it grants developer access.</p>
               <label for="mcp-format">Config format</label>
               <select id="mcp-format"><option value="json">Generic JSON</option><option value="toml">Codex TOML</option></select>
               <label for="mcp-config">MCP config</label>
               <textarea id="mcp-config" rows="5" readonly spellcheck="false"></textarea>
               <button class="button" id="copy-mcp-config" type="button">Copy MCP config</button>
               <p class="hint" id="mcp-config-status" role="status"></p>
+              <details>
+                <summary>Local stdio fallback</summary>
+                <p>Use Node.js 22 or newer to run the downloaded launcher. Set SITENOTE_REVIEW_URL to your developer review URL in the client environment.</p>
+                <a id="download-mcp-launcher" class="button" download>Download standalone MCP launcher</a>
+              </details>
             </details>
             <section class="notes-panel" aria-labelledby="notes-title">
               <div class="notes-head">
@@ -206,7 +207,7 @@
               <div class="form-label"><label for="note">Add a note</label><span id="note-length" class="hint">0 / 500</span></div>
               <textarea id="note" rows="2" maxlength="500" placeholder="Describe what needs to change and where…" aria-describedby="stroke-status" required></textarea>
               <p id="stroke-status" class="hint" role="status">Draw in Marker mode or describe the change in words.</p>
-              <p id="send-snapshot-hint" class="hint" hidden>Sending attempts to save a still image of the visible preview in this browser.</p>
+              <p id="send-snapshot-hint" class="hint" hidden>SiteNote captures the visible preview and shares it when you send the note.</p>
               <button class="button" id="discard-hidden-marks" type="button" hidden>Discard hidden marks</button>
               <div id="note-error" class="error" role="alert"></div>
               <div class="note-actions"><span id="draft-status" class="hint" role="status"></span><button class="button" id="attach-note-image" type="button">Attach image</button><button class="button dark" id="review-note" type="submit" aria-describedby="send-snapshot-hint"><svg aria-hidden="true"><use href="#i-notes"/></svg>Send note</button></div>

@@ -2,7 +2,7 @@
 
 ## Product and scope
 
-SiteNote is a hosted review notebook for a developer and a client reviewing a working website. The developer connects a public preview URL or a local development server. The client opens a shareable link, browses the site, draws on the visible preview, and adds a note. The developer sees feedback live, marks an item fixed, and the client checks the updated site, views browser-local images when available, and confirms it with **Looks good**.
+SiteNote is a hosted review notebook for a developer and a client reviewing a working website. The developer connects a public preview URL or a local development server. The client opens a shareable link, browses the site, draws on the visible preview, and adds a note. The developer sees feedback live, marks an item fixed, and the client checks the updated site, views the shared before and after images when available, and confirms it with **Looks good**.
 
 The notebook interface is monochrome black and white, with custom SVG icons, no emoji, and no orange or purple gradients. Support desktop and touch input, accessible controls, visible focus, and a text alternative for feedback.
 
@@ -14,7 +14,8 @@ This document defines the target V1. Existing demo code predates this specificat
 - The bridge requests the matching path on the selected `127.0.0.1` port and returns the response status, relevant headers, and body. Bodies use base64 in WebSocket messages to preserve bytes. The bridge removes upstream framing restrictions, rewrites common root-relative HTML and CSS references and redirects, and inserts the scroll helper into HTML. Preview traffic uses backend bandwidth. Public Live URL previews still load directly from their original host.
 - Relayed documents run in a sandbox with an opaque origin. The backend withholds notebook credentials and upstream cookies from relay traffic. The demo supports ordinary HTTP requests, forms, and binary assets. Upstream WebSocket upgrades, streaming responses, applications requiring cookies or browser origin storage, and arbitrary absolute URLs constructed by site code have compatibility limits.
 - The relay buffers up to 4 MiB per request and 16 MiB per response and permits 32 concurrent requests per bridge. Requests time out after 20 seconds. The server cancels work when its caller disconnects and uses WebSocket heartbeats to detect dead bridges.
-- Notebook updates use a separate WebSocket. In the Workers runtime, a SQLite-backed Durable Object owns each room’s review metadata and both WebSocket endpoints. In the Node runtime, SQLite persists all review metadata and relay connections are process-local. Image bytes are saved by the browser in IndexedDB.
+- Notebook updates use a separate WebSocket. In the Workers runtime, a SQLite-backed Durable Object owns each room’s review metadata and both WebSocket endpoints. In the Node runtime, SQLite persists all review metadata and relay connections are process-local. Bounded WebPs are stored in SQLite and cached by the browser in IndexedDB.
+- The developer’s coding agent can connect to `/mcp` over Streamable HTTP. The endpoint requires an owner credential for each request and uses that room’s review tools. The developer panel generates the remote config and provides a local stdio fallback.
 
 ## Starting a session
 
@@ -28,28 +29,30 @@ Choose **Client Review** for client feedback and approval, or **Flight Deck** fo
 
 ## Notebook and marking
 
-The workspace contains a preview, a Browse/Marker switch, and a thread of review items. Both participants see live session updates. The preview can be refreshed to load the developer's latest work.
+The workspace contains a preview, Browse, Marker, and Text tools, and a thread of review items. Both participants see live session updates. The preview can be refreshed to load the developer's latest work.
 
 - In **Browse**, the iframe receives pointer and keyboard input for normal navigation and scrolling. In **Marker**, a transparent drawing layer above the iframe accepts mouse, pen, and touch input, while the underlying page does not receive pointer events. Offer undo, clear, cancel, and a short text note. A note can be submitted without drawing for accessibility.
-- Store each stroke point as a percentage of the visible preview viewport width and height, bounded from 0 to 100. Store viewport aspect ratio and dimensions as context, never raw pixel drawing coordinates. Render against the same aspect ratio where possible and label mismatches. Normalize at capture time so the saved drawing scales with its review image.
+- Keep strokes and text in one normalized draft and render them again on tool changes and canvas resize. Store each submitted stroke point as a percentage of the visible preview viewport width and height, bounded from 0 to 100. Store viewport aspect ratio and dimensions as context, never raw pixel drawing coordinates. Render against the same aspect ratio where possible and label mismatches. Normalize at capture time so the saved drawing scales with its review image.
 - The local bridge helper associates markup with a page path, element, and nearby content. Markup returns when the same content is visible, including when visitors return to a slide or tab that reuses the same elements. The live draft card and saved note can jump to the page and scroll to the target when the relevant content is open. Reviewers may need to select the matching slide or tab if it has no URL of its own. Page paths omit query strings. For public URL previews, previews that block the helper, older anchors without content identity, or elements that can no longer be located, reviewers use the sketch or annotated before image as their reference. The before image stays fixed as the live page changes.
 - A submitted item includes an ID, author role, note, percentage strokes, optional before snapshot metadata, creation timestamp, current state, and append-only transition history. The developer receives the saved item via WebSocket after the server commits it. A reconnect fetches the latest durable state and reconciles events by ID. Show offline, saving, saved, and error states. Retain unsent drafts locally when practical and never claim a failed submission is saved.
 - Navigating or resizing must allow new markup while keeping earlier marks separate. Markup visible in the captured view is saved with its snapshot metadata and rendered as an overlay. Anchored marks may reappear in their original view, and untracked marks must stay off unrelated pages.
 
 ## Before and after snapshots
 
-Selecting **Send note** from a local preview or staging widget attempts to capture the page DOM at the current viewport. The WebP is cropped, bounded, and saved in the current browser’s IndexedDB before the note sends its ID and dimensions. Notes can be saved when an image is unavailable. The public iframe uses manual image selection, cropping, and confirmation. No screen or tab sharing is used.
+In a local review, **Add note** starts capturing the visible preview. **Send note** can retry capture or start it when needed. The staging widget captures when sending. The browser crops and compresses the WebP to at most 1280 pixels per side and 120 KiB. If capture fails in the notebook, offer a cropped image or an explicit **Send without snapshot** action. The public iframe uses manual image selection, cropping, and confirmation. No screen or tab sharing is used.
 
-The staging widget records the page path and element location. Its script tag uses a public identifier. Submitting requires a separate guest credential and the configured staging origin. A widget image is accessible under that origin.
+The staging widget records the page path and element location. Its script tag uses a public identifier. Submitting requires a separate guest credential and the configured staging origin.
 
-For after evidence, the developer captures the visible local preview or selects and crops a file in the notebook. Dev MCP can record a fix summary and defer evidence. The shared record carries the snapshot ID and dimensions. When the local WebP exists, show the image and **Download WebP**. On other devices, profiles, or origins, show the available markup and allow the reviewer to verify the updated site directly.
+Before and after images are committed with their note or transition. The notebook retrieves a WebP through `/api/rooms/:roomId/snapshots/:snapshotId` using the current owner or guest bearer credential. The browser caches the file in IndexedDB and offers **Download WebP**. When older metadata has no stored file, the UI shows the available markup.
+
+For after evidence, the developer captures the visible local preview or selects and crops a file in the notebook. Dev MCP can record a fix summary and defer evidence.
 
 ## Item state machine
 
 | Current | Action | Actor | Next | Required effect |
 | --- | --- | --- | --- | --- |
-| Open | Mark fixed | Owner | Fixed | Commit the transition and after snapshot metadata atomically. Dev MCP may record a summary and defer evidence. |
-| Fixed, awaiting evidence | Attach after snapshot | Owner | Fixed | Commit its snapshot metadata at the current version and enable approval. |
+| Open | Mark fixed | Owner | Fixed | Commit the transition and after WebP atomically. Dev MCP may record a summary and defer evidence. |
+| Fixed, awaiting evidence | Attach after snapshot | Owner | Fixed | Commit the WebP at the current version and enable approval. |
 | Fixed | Looks good | Guest | Approved | Record approval against the current after image and timestamp |
 | Fixed | Needs more work | Guest | Open | Record the feedback and retain prior snapshot references and history |
 
@@ -59,9 +62,9 @@ New submitted items start Open. Approved is terminal in V1. Further changes use 
 
 - A preview blocks iframe embedding, redirects to another origin, requires login, or breaks due to third-party cookies. Explain the possible limitation and allow opening the URL separately. Do not bypass its policy or proxy it.
 - If the bridge disconnects or the local port is unavailable, show an offline or upstream error and preserve the session history.
-- Viewports differ, the page scrolls or changes between capture and review, or a mark is off-screen. Show the immutable before snapshot with its marks at the original aspect ratio when the browser has the file. Otherwise show the saved markup.
-- When DOM capture cannot produce WebP, the note can be saved with markup and no before image. Keep work as a draft if saving fails, and offer manual crop and conversion. Save the local file before committing its metadata.
+- Viewports differ, the page scrolls or changes between capture and review, or a mark is off-screen. Show the immutable before snapshot with its marks at the original aspect ratio when the image is available. Otherwise show the saved markup in a compact sketch, or a single notice for a text-only note.
+- When DOM capture cannot produce WebP, the note can be saved with markup and no before image. Keep work as a draft if saving fails, and offer manual crop and conversion. Commit the compressed file with its metadata.
 - A reviewer disconnects or simultaneous transitions occur. Resync on reconnect, retain committed data, enforce state versioning, and report rejected stale actions.
 - A session URL is malformed, points to HTTP, or is inaccessible. Validate the URL without server-side fetching. Explain that availability and frame compatibility are browser-dependent.
 - Two sessions with the same local port stay isolated. Their review data, credentials, and owner actions stay in their own sessions.
-- End-to-end acceptance covers both URL and local bridge paths, live mark delivery, browser-local snapshot storage and comparison, Open → Fixed → Approved, rejection and reopening, reconnect, permissions, and verification that local requests reach only their authenticated bridge and live URL requests go directly to the target.
+- End-to-end acceptance covers both URL and local bridge paths, live mark delivery, cross-device snapshot storage and comparison, Open → Fixed → Approved, rejection and reopening, reconnect, permissions, and verification that local requests reach only their authenticated bridge and live URL requests go directly to the target.

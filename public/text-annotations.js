@@ -4,15 +4,15 @@ function positionNoteLabel(element, [x, y]) {
   element.style.translate = `-${x}% -${y}%`;
 }
 
-function createTextAnnotations({ locate, viewport, pct, changed, moved, notify, tell }) {
+function createTextAnnotations({ annotations, locate, viewport, pct, changed, moved, notify, tell }) {
   const layer = document.getElementById('text-layer');
   const template = document.getElementById('text-shape-template');
   const place = document.getElementById('place-text');
   const hint = document.getElementById('text-placement-hint');
   const removeButton = document.getElementById('delete-text');
-  const labels = [];
+  const labels = () => annotations.filter(annotation => annotation.type === 'text');
   let selected, editing;
-  let interactive = false, browsing = false;
+  let interactive = false;
 
   function travel(label) {
     const { width, height } = viewport();
@@ -21,25 +21,24 @@ function createTextAnnotations({ locate, viewport, pct, changed, moved, notify, 
   }
 
   function position(label) {
-    if (!label.shift) return label.position;
+    const x = label.x * 100, y = label.y * 100;
+    if (!label.shift) return [x, y];
     const area = travel(label);
-    return [label.position[0] + label.shift[0] * area.width / area.x,
-      label.position[1] + label.shift[1] * area.height / area.y];
+    return [x + label.shift[0] * area.width / area.x, y + label.shift[1] * area.height / area.y];
   }
 
   function fits(point) { return point.every(n => n >= -.01 && n <= 100.01); }
-  function shown(label, point) { return !label.stale && (!browsing || label.tracked) && !label.occluded && fits(point); }
+  function shown(label, point) { return !label.stale && !label.occluded && fits(point); }
 
-  function update(enabled, visible, browse) {
+  function update(enabled, visible) {
     interactive = enabled;
-    browsing = browse;
-    layer.hidden = !enabled && !(visible && labels.length);
+    layer.hidden = !enabled && !(visible && labels().length);
     layer.inert = !enabled;
     layer.classList.toggle('interactive', enabled);
     place.hidden = !enabled;
-    hint.hidden = !enabled || labels.length > 0;
+    hint.hidden = !enabled || labels().length > 0;
     removeButton.hidden = !enabled || !selected;
-    for (const label of labels) {
+    for (const label of labels()) {
       const point = position(label);
       const onScreen = shown(label, point);
       positionNoteLabel(label.shape, point);
@@ -64,20 +63,20 @@ function createTextAnnotations({ locate, viewport, pct, changed, moved, notify, 
   function track(label) {
     untrack(label);
     label.anchorId = crypto.randomUUID();
-    const [x, y] = label.position;
-    tell('anchor', { id: label.anchorId, x: x / 100, y: y / 100, checkVisibility: true });
+    tell('anchor', { id: label.anchorId, x: label.x, y: label.y, checkVisibility: true });
   }
 
   function move(label, x, y) {
-    label.position = [pct(x), pct(y)];
-    positionNoteLabel(label.shape, label.position);
+    label.x = pct(x) / 100;
+    label.y = pct(y) / 100;
+    positionNoteLabel(label.shape, [label.x * 100, label.y * 100]);
   }
 
   function remove(label) {
     if (label === editing) editing = null;
     if (label === selected) selected = null;
     untrack(label);
-    labels.splice(labels.indexOf(label), 1);
+    annotations.splice(annotations.indexOf(label), 1);
     label.shape.remove();
     changed();
   }
@@ -86,7 +85,7 @@ function createTextAnnotations({ locate, viewport, pct, changed, moved, notify, 
     if (!editing) return;
     const label = editing;
     editing = null;
-    if (!label.editor.value.trim()) remove(label);
+    if (!label.text.trim()) remove(label);
     else changed();
   }
 
@@ -102,21 +101,23 @@ function createTextAnnotations({ locate, viewport, pct, changed, moved, notify, 
     const shape = template.content.firstElementChild.cloneNode(true);
     const value = shape.querySelector('.canvas-note-value');
     const editor = shape.querySelector('textarea');
-    const label = { id: crypto.randomUUID(), shape, value, editor };
+    const label = { type: 'text', id: crypto.randomUUID(), shape, value, editor, color: '#121212', text };
+    shape.style.color = label.color;
     let drag, lastTap;
     editor.value = text;
     function syncText() {
       const current = editor.value;
+      label.text = current;
       value.textContent = current.endsWith('\n') ? current + '\u200b' : current || 'Type here';
     }
     syncText();
     move(label, x, y);
     layer.append(shape);
-    labels.push(label);
+    annotations.push(label);
     editor.oninput = () => { syncText(); changed(); };
     editor.onblur = () => { if (editing === label) finish(); };
     editor.onkeydown = event => {
-      if (event.isComposing || !(event.key === 'Escape' || (event.key === 'Enter' && (event.ctrlKey || event.metaKey)))) return;
+      if (event.isComposing || !(event.key === 'Escape' || (event.key === 'Enter' && !event.shiftKey))) return;
       event.preventDefault();
       finish();
       (shape.isConnected ? value : place).focus({ preventScroll: true });
@@ -185,13 +186,30 @@ function createTextAnnotations({ locate, viewport, pct, changed, moved, notify, 
     return label;
   }
 
-  place.onpointerdown = event => { if (editing) event.preventDefault(); };
-  place.onclick = event => {
+  function placeLabel(point) {
     finish();
-    if (labels.length >= 20) return notify('This draft has 20 text labels. Delete one or send the note.');
-    const label = add('', event.detail ? locate(event) : [50, Math.min(90, 35 + labels.length * 5)]);
+    if (labels().length >= 20) return notify('This draft has 20 text labels. Delete one or send the note.');
+    const label = add('', point);
     track(label);
     edit(label);
+  }
+
+  let tap;
+  place.onpointerdown = event => {
+    if (!event.isPrimary || event.button !== 0) return;
+    event.preventDefault();
+    place.setPointerCapture(event.pointerId);
+    tap = { id: event.pointerId, x: event.clientX, y: event.clientY };
+  };
+  place.onpointerup = event => {
+    if (event.pointerId !== tap?.id) return;
+    const distance = Math.hypot(event.clientX - tap.x, event.clientY - tap.y);
+    tap = undefined;
+    if (distance < 12) placeLabel(locate(event));
+  };
+  place.onpointercancel = place.onlostpointercapture = () => { tap = undefined; };
+  place.onclick = event => {
+    if (!event.detail) placeLabel([50, Math.min(90, 35 + labels().length * 5)]);
   };
   removeButton.onclick = () => {
     if (selected) remove(selected);
@@ -202,11 +220,11 @@ function createTextAnnotations({ locate, viewport, pct, changed, moved, notify, 
     update, finish,
     focus: () => place.focus({ preventScroll: true }),
     read(live = false, withWitness = false) {
-      return labels.flatMap(label => {
+      return labels().flatMap(label => {
         const point = position(label);
-        const text = label.editor.value.trim();
+        const text = label.text.trim();
         if (label.stale) return [];
-        if (live && text && label.witness?.context) return [{ text, position: label.position, witness: label.witness }];
+        if (live && text && label.witness?.context) return [{ text, position: [label.x * 100, label.y * 100], witness: label.witness }];
         if (!text || !shown(label, point)) return [];
         const witness = label.witness;
         return [{ text, position: point.map(pct), ...(withWitness && witness ? {
@@ -214,11 +232,11 @@ function createTextAnnotations({ locate, viewport, pct, changed, moved, notify, 
         } : {}) }];
       });
     },
-    draft: () => labels.map(({ id, editor, position, witness, stale }) =>
-      ({ id, text: editor.value.trim(), position, witness, stale })).filter(label => label.text),
-    visibleIds: () => labels.filter(label => label.editor.value.trim() && shown(label, position(label))).map(label => label.id),
+    draft: () => labels().map(({ id, text, x, y, witness, stale }) =>
+      ({ id, text: text.trim(), position: [x * 100, y * 100], witness, stale })).filter(label => label.text),
+    visibleIds: () => labels().filter(label => label.text.trim() && shown(label, position(label))).map(label => label.id),
     anchorReady(entry) {
-      const label = labels.find(item => item.anchorId === entry.id);
+      const label = labels().find(item => item.anchorId === entry.id);
       if (label) {
         label.tracked = true;
         label.witness = entry.witness;
@@ -227,7 +245,7 @@ function createTextAnnotations({ locate, viewport, pct, changed, moved, notify, 
       return !!label;
     },
     anchorMove(entry) {
-      const label = labels.find(item => item.anchorId === entry.id);
+      const label = labels().find(item => item.anchorId === entry.id);
       if (!label) return;
       if (entry.missing === true) {
         if (label.witness) label.occluded = true;
@@ -239,29 +257,26 @@ function createTextAnnotations({ locate, viewport, pct, changed, moved, notify, 
       }
     },
     resetAnchors() {
-      for (const label of labels) {
+      for (const label of labels()) {
         if (label.witness?.context) label.occluded = true;
         else { untrack(label); label.stale = true; }
       }
     },
-    parkUntracked() {
-      for (const label of labels) if (!label.witness?.context) label.stale = true;
-    },
     hideAnchors() {
-      for (const label of labels) {
+      for (const label of labels()) {
         if (label.witness?.context) label.occluded = true;
         else label.stale = true;
       }
     },
     restoreAnchors() {
-      for (const label of labels) {
+      for (const label of labels()) {
         if (label.witness?.context && !label.stale) tell('restore-anchor', { target: { ...label.witness, id: label.anchorId } });
       }
     },
     clear(ids) {
-      for (const label of [...labels]) if (!ids || ids.includes(label.id)) remove(label);
+      for (const label of [...labels()]) if (!ids || ids.includes(label.id)) remove(label);
     },
-    restore(saved, sameView = false) {
+    restore(saved, sameView = true) {
       for (const { id, text, position, witness, stale } of saved.slice(0, 20)) {
         const label = add(text, position);
         Object.assign(label, { id: id ?? label.id, witness, stale: stale || (!witness?.context && !sameView),

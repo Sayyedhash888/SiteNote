@@ -1,8 +1,6 @@
-const { McpServer } = require('@modelcontextprotocol/sdk/server/mcp.js');
+const { createReviewMcp } = require('./review-mcp');
 const { StdioServerTransport } = require('@modelcontextprotocol/sdk/server/stdio.js');
-const { createHash } = require('node:crypto');
 const { parseArgs } = require('node:util');
-const { z } = require('zod');
 
 function configuration() {
   const { values } = parseArgs({ options: { 'review-url': { type: 'string' },
@@ -20,13 +18,8 @@ function configuration() {
   return { origin: url.origin, token };
 }
 
-function textResult(data) {
-  return { structuredContent: data, content: [{ type: 'text', text: JSON.stringify(data, null, 2) }] };
-}
-
 async function main() {
   const { origin, token } = configuration();
-  const server = new McpServer({ name: 'sitenote-dev', version: '1.0.0' });
   async function api(path, body) {
     const headers = { Authorization: 'Bearer ' + token };
     if (body) headers['Content-Type'] = 'application/json';
@@ -44,50 +37,13 @@ async function main() {
       const latest = failure.note ? ` (latest version ${failure.note.version}, status ${failure.note.status})` : '';
       throw new Error((failure.error || `SiteNote returned HTTP ${response.status}.`) + latest);
     }
-    return response;
+    return response.json();
   }
 
-  const read = (description, inputSchema) => ({ description, inputSchema, annotations: { readOnlyHint: true } });
-  const noteId = z.string().min(1).max(80);
-  const status = z.enum(['all', 'open', 'fixed', 'approved']);
-  server.registerTool('get_notebook_overview', read('Get the project, preview mode, bridge status, and counts by note status.', {}), async () => {
-    const { notes, ...overview } = await (await api('/review')).json();
-    const counts = { open: 0, fixed: 0, approved: 0 };
-    for (const note of notes) counts[note.status]++;
-    return textResult({ ...overview, counts });
-  });
-  server.registerTool('list_notes', read('List saved feedback, optionally filtered by status.', { status: status.default('all') }), async ({ status }) => {
-    const review = await (await api('/review')).json();
-    const notes = review.notes.filter(note => status === 'all' || status === note.status).map(note => ({
-      id: note.id, status: note.status, text: note.text, labels: note.labels.map(label => label.text),
-      createdAt: note.createdAt, version: note.version, aiRequestedAt: note.aiRequestedAt,
-      hasBeforeSnapshot: !!note.before, hasAfterSnapshot: !!note.after
-    }));
-    return textResult({ notes });
-  });
-  async function contextFor(id) {
-    return textResult(await (await api('/notes/' + encodeURIComponent(id))).json());
-  }
-  server.registerTool('get_note_context', read('Read a saved note, history, viewport and captured anchors, plus local snapshot metadata.', { noteId }),
-    ({ noteId }) => contextFor(noteId));
-  server.registerTool('get_ai_inbox', read('Retrieve the latest note explicitly sent to AI from SiteNote, including local snapshot metadata.', {}), async () => {
-    const { notes } = await (await api('/review')).json();
-    const latest = notes.filter(note => note.aiRequestedAt).sort((a, b) => b.aiRequestedAt.localeCompare(a.aiRequestedAt))[0];
-    return latest ? contextFor(latest.id) : textResult({ note: null });
-  });
-  server.registerPrompt('review_ai_inbox', { description: 'Review the note and evidence sent from SiteNote.' }, () => ({
-    messages: [{ role: 'user', content: { type: 'text', text: 'Call get_ai_inbox on the SiteNote MCP server. Review the queued note and its evidence and report what you see.' } }]
-  }));
-  server.registerTool('mark_fix_ready', {
-    description: 'Mark a note fixed with a summary. Attach an after snapshot from the notebook browser before approval.',
-    inputSchema: { noteId, version: z.number().int().nonnegative(), fixSummary: z.string().trim().min(1).max(500) },
-    annotations: { destructiveHint: false, idempotentHint: true }
-  }, async ({ noteId, version, fixSummary }) => {
-    const operationId = createHash('sha256').update(JSON.stringify([noteId, version, fixSummary])).digest('hex');
-    const response = await api('/notes/' + encodeURIComponent(noteId) + '/fix', { version, fixSummary, operationId });
-    const { note, replayed } = await response.json();
-    return textResult({ id: note.id, status: note.status, version: note.version, replayed,
-      hasAfterSnapshot: !!note.after, awaitingEvidence: note.status === 'fixed' && !note.after });
+  const server = createReviewMcp({
+    review: () => api('/review'),
+    note: id => api('/notes/' + encodeURIComponent(id)),
+    fix: (id, body) => api('/notes/' + encodeURIComponent(id) + '/fix', body)
   });
   await server.connect(new StdioServerTransport());
 }

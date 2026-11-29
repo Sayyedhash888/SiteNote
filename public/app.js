@@ -117,32 +117,52 @@ function strokeOverlay(strokes, width, height) {
   return overlay;
 }
 function snapshotFigure(label, snapshot, { strokes = [], text, textPosition, textAnnotations, viewport } = {}) {
-  const labels = textAnnotations || (textPosition ? [{ text, position: textPosition }] : []);
+  const labels = textAnnotations?.length ? textAnnotations : textPosition ? [{ text, position: textPosition }] : [];
+  const hasMarkup = strokes.some(stroke => stroke.points?.length) || labels.length > 0;
+  if (!snapshot && !hasMarkup) return node('p', 'hint snapshot-notice', 'No snapshot was saved for this view.');
+
   const figure = node('figure', 'snapshot');
   figure.append(node('figcaption', '', snapshot ? `${label} · ${snapshot.viewport.width} × ${snapshot.viewport.height}` : label));
-  const notice = node('p', 'hint', snapshot ? 'Snapshot is unavailable in this browser.' : 'No snapshot was saved for this view.');
+  const notice = node('p', 'hint snapshot-notice', snapshot ? 'Snapshot is unavailable.' : 'No snapshot was saved for this view.');
   figure.append(notice);
   const container = node('div', 'snapshot-image');
   const { width, height } = snapshot || viewport || { width: 900, height: 550 };
-  if (strokes.length || labels.length) {
+  container.style.width = `min(100%, ${width}px, calc(${snapshot?.blob || snapshot?.url ? 44 : 55}dvh * ${width / height}))`;
+  if (hasMarkup) {
     container.style.aspectRatio = width + ' / ' + height;
     const sketch = strokeOverlay(strokes, width, height);
-    sketch.classList.add('legacy-drawing');
     container.append(sketch);
     for (const { text: value, position } of labels) {
       const annotation = node('span', 'snapshot-text', value);
       positionNoteLabel(annotation, position);
       container.append(annotation);
     }
+  }
+  function showSketch() {
+    if (!hasMarkup) return;
+    container.classList.add('snapshot-sketch');
+    container.style.width = `min(100%, 340px, calc(180px * ${width / height}))`;
     figure.append(container);
   }
+  if (!snapshot) showSketch();
   if (snapshot) {
     notice.hidden = true;
     localSnapshots.then(async storage => {
-      const blob = snapshot.blob || snapshot.url ? storage.imageBlob(snapshot) : await storage.loadSnapshot(snapshot.id);
-      if (!blob) { notice.hidden = false; return; }
+      const cachedId = snapshot.bytes && state?.roomId ? state.roomId + '/' + snapshot.id : snapshot.id;
+      let blob = snapshot.blob || snapshot.url ? storage.imageBlob(snapshot) : await storage.loadSnapshot(cachedId);
+      if (!blob && state?.roomId) {
+        const response = await fetch(root + '/api/rooms/' + encodeURIComponent(state.roomId) +
+          '/snapshots/' + encodeURIComponent(snapshot.id), {
+          headers: { Authorization: 'Bearer ' + key }, signal: AbortSignal.timeout(10000)
+        });
+        if (response.ok && response.headers.get('Content-Type') === 'image/webp') {
+          blob = await response.blob();
+          void storage.cacheSnapshot(cachedId, blob);
+        }
+      }
+      if (!blob) throw Error('Snapshot unavailable.');
       const image = node('img');
-      image.alt = label + (strokes.length || labels.length ? ', with reviewer annotations' : '');
+      image.alt = label + (hasMarkup ? ', with reviewer annotations' : '');
       image.width = width;
       image.height = height;
       const url = URL.createObjectURL(blob);
@@ -151,7 +171,6 @@ function snapshotFigure(label, snapshot, { strokes = [], text, textPosition, tex
         await image.decode();
         if (!figure.isConnected) return;
         container.prepend(image);
-        container.querySelector('.legacy-drawing')?.classList.remove('legacy-drawing');
         if (!container.isConnected) figure.append(container);
         if (snapshot.id) {
           const download = node('button', 'button', 'Download WebP');
@@ -161,7 +180,12 @@ function snapshotFigure(label, snapshot, { strokes = [], text, textPosition, tex
           figure.append(download);
         }
       } finally { URL.revokeObjectURL(url); }
-    }).catch(() => { notice.hidden = false; });
+    }).catch(() => {
+      if (!figure.isConnected) return;
+      notice.hidden = false;
+      if (!hasMarkup) return figure.replaceWith(notice);
+      showSketch();
+    });
   }
   return figure;
 }
@@ -238,16 +262,17 @@ function renderNotes() {
       return control;
     }
     function compare(title, after) {
+      const dialog = $('compare-dialog');
+      dialog.classList.toggle('compact', !note.before && !after);
       $('compare-title').textContent = title;
       $('compare-note').textContent = note.text;
       comparison($('compare-body'), note, after);
-      $('compare-dialog').showModal();
+      dialog.showModal();
     }
-    if (note.before || note.strokes.length || note.textAnnotations?.length || note.after) {
-      card.append(button(note.after ? 'Compare snapshots' : note.before ? 'View snapshot' : 'View markup', 'view', () => {
-        compare(note.after ? 'Snapshot comparison' : note.before ? 'Before snapshot' : 'Saved markup', note.after);
-      }));
-    }
+    const hasMarkup = note.strokes.length || labels.length || note.textPosition;
+    card.append(button(note.after ? 'Compare snapshots' : note.before ? 'View snapshot' : hasMarkup ? 'View markup' : 'View note', 'view', () => {
+      compare(note.after ? 'Snapshot comparison' : note.before ? 'Before snapshot' : hasMarkup ? 'Saved markup' : 'Review note', note.after);
+    }));
     if (state.local && markupTarget(note)) {
       card.append(button('Show on site', 'jump', () => jumpToMarkup('note:' + note.id, note)));
     }
@@ -310,12 +335,15 @@ function persist() {
   if (!draftReady) return;
   queueLiveDraft();
   const text = $('note').value;
-  const strokes = preview.draft();
-  const textAnnotations = preview.textDraft();
+  const annotations = preview.draftAnnotations();
   const hiddenNotes = preview.hiddenNotes();
-  const hasDraft = text || strokes.length || textAnnotations.length || Object.keys(pending).length;
+  const hasDraft = text || annotations.length || Object.keys(pending).length;
   try {
-    if (hasDraft || hiddenNotes.length) sessionStorage.setItem(draftKey, JSON.stringify({ text, strokes, textAnnotations, hiddenNotes, pending: Object.entries(pending) }));
+    if (hasDraft || hiddenNotes.length) sessionStorage.setItem(draftKey, JSON.stringify({ text, annotations, hiddenNotes, pending: Object.entries(pending).map(([name, draft]) => {
+      if (!draft.snapshot?.data) return [name, draft];
+      const { data, ...snapshot } = draft.snapshot;
+      return [name, { ...draft, snapshot }];
+    }) }));
     else sessionStorage.removeItem(draftKey);
     changeText($('draft-status'), hasDraft ? 'Draft kept in this tab' : '');
   } catch {
@@ -340,8 +368,7 @@ function restoreDraft() {
         }
         return [key, draft];
       }));
-      preview.restore(saved.strokes || []);
-      preview.restoreText(saved.textAnnotations || []);
+      preview.restoreDraft(saved);
       preview.restoreHiddenNotes(saved.hiddenNotes || []);
     }
   } catch {}
@@ -379,8 +406,9 @@ $('review-panel').addEventListener('keydown', event => {
   if (event.key === 'Escape') { event.preventDefault(); closeNotes(); }
 });
 $('focus-note').onclick = () => {
+  primeBeforeSnapshot();
   setNotesOpen(true);
-  $('note').focus();
+  $('note').focus({ preventScroll: true });
 };
 function startNote(opener, manual = false) {
   if (!draftNoteText()) {
@@ -402,7 +430,7 @@ $('send-note-to-ai').onclick = event => {
   if (visible.strokes.length || visible.labels.length) {
     return openAction('add', null, event.currentTarget, { automatic: true, text: 'Review the marked area.' });
   }
-  if (preview.draft().length || preview.textDraft().length) {
+  if (preview.hasDraft()) {
     return statusMessage('Bring your draft marks into view before sending them.');
   }
   const latest = state.notes.at(-1);
@@ -497,13 +525,15 @@ async function queueAiNote(note, button) {
   finally { button.disabled = false; }
 }
 async function deleteNote(note, button) {
-  if (!confirm('Delete this note, its activity history, and its snapshot copies in this browser?')) return;
+  if (!confirm('Delete this note, its activity history, and its snapshots?')) return;
   button.disabled = true;
   try {
     await api(reviewApi + '/notes/' + encodeURIComponent(note.id), { version: note.version }, 'DELETE');
     const images = [note.before, ...note.history.map(event => event.snapshot)].filter(Boolean);
     const storage = await localSnapshots.catch(() => undefined);
-    if (storage) await Promise.allSettled(images.map(image => storage.deleteSnapshot(image.id)));
+    if (storage) await Promise.allSettled(images.flatMap(image => [
+      storage.deleteSnapshot(image.id), storage.deleteSnapshot(state.roomId + '/' + image.id)
+    ]));
     if (preview.shownNote() === 'note:' + note.id) preview.showNote(undefined);
     statusMessage('Note deleted.');
     await refreshState();
@@ -597,16 +627,14 @@ $('copy-command').onclick = () => copy($('command'), 'Command copied. Run it in 
 $('copy-mcp-config').onclick = () => copy($('mcp-config'), 'Config copied. Keep it private.', $('mcp-config-status'));
 
 function updateMcpConfig() {
-  const launcher = $('mcp-path').value.trim();
-  const valid = /^(?:[a-z]:[\\/]|\\\\|\/)/i.test(launcher);
-  $('copy-mcp-config').disabled = !valid;
-  if (!valid) { $('mcp-config').value = ''; return; }
-  const config = { command: 'node', args: [launcher], env: { SITENOTE_REVIEW_URL: location.origin + location.pathname } };
-  $('mcp-config').value = $('mcp-format').value === 'json' ? JSON.stringify({ mcpServers: { sitenote: config } }, null, 2) :
-    '[mcp_servers.sitenote]\ncommand = "node"\nargs = ' + JSON.stringify(config.args) +
-    '\nenv = { SITENOTE_REVIEW_URL = ' + JSON.stringify(config.env.SITENOTE_REVIEW_URL) + ' }';
+  const endpoint = new URL('/mcp', location.origin);
+  endpoint.searchParams.set('token', key);
+  const url = endpoint.href;
+  $('mcp-config').value = $('mcp-format').value === 'json' ?
+    JSON.stringify({ mcpServers: { sitenote: { url } } }, null, 2) :
+    '[mcp_servers.sitenote]\nurl = ' + JSON.stringify(url);
 }
-$('mcp-path').oninput = $('mcp-format').onchange = updateMcpConfig;
+$('mcp-format').onchange = updateMcpConfig;
 
 const packetPath = root + reviewApi + '/packet';
 let packetBlob, packetRequest, offeredPacket, pendingPacket;
@@ -707,7 +735,6 @@ function render(next) {
     for (const id of ['download-packet', 'mcp-setup']) $(id).hidden = !developer;
     if (developer) {
       $('download-mcp-launcher').href = root + reviewApi + '/mcp-launcher';
-      $('mcp-path').value = state.mcpScriptPath || '';
       updateMcpConfig();
       try { $('auto-packet').checked = localStorage.getItem(packetPreference()) !== 'false'; } catch {}
       startPendingPacket();

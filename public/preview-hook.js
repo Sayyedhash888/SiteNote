@@ -212,12 +212,12 @@
     if (event.source !== parentWindow || !event.data) return;
     if (notebookOrigin && event.origin !== notebookOrigin) return;
     if (event.data.type === 'scopeshield:snapshot') {
-      if (!notebookOrigin || event.origin !== location.origin || typeof event.data.id !== 'string') return;
+      if (event.origin !== location.origin || typeof event.data.id !== 'string') return;
       const { id } = event.data;
       import(location.origin + prefix + '/__sitenote/dom-snapshot.js')
         .then(module => module.viewportSnapshot())
         .catch(() => null)
-        .then(image => parentWindow.postMessage({ type: 'scopeshield:snapshot-result', id, image }, notebookOrigin));
+        .then(image => parentWindow.postMessage({ type: 'scopeshield:snapshot-result', id, image }, event.origin));
       return;
     }
     if (event.data.type === 'scopeshield:clear-selection') {

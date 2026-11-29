@@ -1,4 +1,4 @@
-import { downloadSnapshot, loadSnapshot, saveSnapshot } from './local-snapshots';
+import { downloadSnapshot, loadSnapshot, prepareSnapshot } from './local-snapshots';
 import { viewportSnapshot } from './dom-snapshot';
 
 const script = document.currentScript;
@@ -114,7 +114,7 @@ function mount() {
     try {
       if (pending?.signature !== signature) {
         let snapshot;
-        try { snapshot = await saveSnapshot(await viewportSnapshot(host)); } catch { /* Markup is useful on its own. */ }
+        try { snapshot = await prepareSnapshot(await viewportSnapshot(host)); } catch { /* Markup is useful on its own. */ }
         pending = { signature, body: { ...details, snapshot, operationId: crypto.randomUUID() } };
       }
       const response = await fetch(new URL('/api/widget/' + review + '/notes', script.src), {
