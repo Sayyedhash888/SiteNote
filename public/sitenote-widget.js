@@ -1,0 +1,127 @@
+import { viewportSnapshot } from './dom-snapshot';
+
+const script = document.currentScript;
+const review = script?.dataset.review;
+const invite = new URLSearchParams(location.hash.slice(1));
+const incoming = invite.get('sitenote');
+let key = incoming;
+if (/^[a-f0-9]{32}$/.test(review ?? '')) {
+  try {
+    if (incoming && /^[\w-]{24}$/.test(incoming)) sessionStorage.setItem('sitenote.widget.' + review, incoming);
+    else if (!incoming) key = sessionStorage.getItem('sitenote.widget.' + review);
+  } catch {}
+}
+if (review && key && /^[\w-]{24}$/.test(key) && /^[a-f0-9]{32}$/.test(review)) {
+  if (incoming) {
+    const clean = new URL(location.href);
+    clean.hash = invite.get('route') || '';
+    history.replaceState(history.state, '', clean);
+  }
+  if (document.body) mount();
+  else document.addEventListener('DOMContentLoaded', mount, { once: true });
+}
+
+function mount() {
+  const host = document.createElement('div');
+  const shadow = host.attachShadow({ mode: 'open' });
+  shadow.innerHTML = '<style>:host{position:fixed;z-index:2147483647;right:16px;bottom:16px;color:#111;font:15px system-ui}button,textarea{font:inherit}button{cursor:pointer;min-height:44px;border:1px solid #777;border-radius:6px;padding:6px 12px;background:white;color:#111}button:focus-visible,textarea:focus-visible{outline:2px solid #111;outline-offset:2px}button[type=submit],#toggle{background:#111;color:white}form{width:min(310px,calc(100vw - 64px));padding:14px;border:1px solid #777;border-radius:8px;background:white;box-shadow:0 4px 18px #0003;margin-bottom:8px}textarea{display:block;box-sizing:border-box;width:100%;margin:8px 0;padding:8px}p{margin:8px 0;max-width:310px}#status:not(:empty){background:white;padding:6px}#mark{position:fixed;pointer-events:none;border:3px solid white;outline:2px solid #111;box-sizing:border-box}</style>' +
+    '<div id="mark" hidden></div><p id="status" role="status"></p><form hidden><label>Feedback<textarea required maxlength="500" rows="3"></textarea></label><p>Sending attempts to include a still image of this view.</p>' +
+    '<button id="pick" type="button">Mark element</button> <button type="submit">Send note</button></form><button id="toggle" aria-expanded="false">SiteNote feedback</button>';
+  document.body.append(host);
+  const form = shadow.querySelector('form');
+  const textarea = shadow.querySelector('textarea');
+  const status = shadow.querySelector('#status');
+  const toggle = shadow.querySelector('#toggle');
+  const mark = shadow.querySelector('#mark');
+  const send = shadow.querySelector('[type=submit]');
+  let target, picking = false, pending;
+  const pct = (value, length) => Math.min(100, Math.max(0, Math.round(value / length * 10000) / 100));
+  function bounds() {
+    const rect = target?.isConnected && target.getBoundingClientRect();
+    if (!rect || rect.right <= 0 || rect.bottom <= 0 || rect.top >= innerHeight || rect.left >= innerWidth) return;
+    return [Math.max(0, rect.left), Math.max(0, rect.top), Math.min(innerWidth, rect.right), Math.min(innerHeight, rect.bottom)];
+  }
+  function redraw() {
+    const box = bounds();
+    mark.hidden = !box;
+    if (box) {
+      const [left, top, right, bottom] = box;
+      Object.assign(mark.style, { left: left + 'px', top: top + 'px', width: right - left + 'px', height: bottom - top + 'px' });
+    }
+  }
+  toggle.onclick = () => {
+    form.hidden = !form.hidden;
+    toggle.setAttribute('aria-expanded', String(!form.hidden));
+    if (!form.hidden) textarea.focus();
+    else { target = null; picking = false; mark.hidden = true; }
+  };
+  shadow.querySelector('#pick').onclick = () => {
+    picking = true;
+    status.textContent = 'Click the element to mark it. Press Escape to cancel.';
+  };
+  window.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && picking) {
+      picking = false;
+      status.textContent = '';
+      shadow.querySelector('#pick').focus();
+    }
+  }, true);
+  window.addEventListener('click', event => {
+    if (!picking || event.composedPath().includes(host) || !(event.target instanceof Element)) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    target = event.target;
+    picking = false;
+    status.textContent = 'Element marked.';
+    redraw();
+    textarea.focus({ preventScroll: true });
+  }, true);
+  window.addEventListener('scroll', redraw, { capture: true, passive: true });
+  window.addEventListener('resize', redraw);
+  form.onsubmit = async event => {
+    event.preventDefault();
+    const text = textarea.value.trim();
+    if (!text || send.disabled) return;
+    if (target && !bounds()) { status.textContent = 'Bring the marked element into view or mark it again.'; return; }
+    const viewport = { width: innerWidth, height: innerHeight };
+    const path = [];
+    for (let node = target; node?.parentElement; node = node.parentElement) {
+      path.unshift(Array.prototype.indexOf.call(node.parentElement.children, node));
+    }
+    const box = bounds();
+    const points = box ? [[box[0], box[1]], [box[2], box[1]], [box[2], box[3]], [box[0], box[3]], [box[0], box[1]]]
+      .map(([x, y]) => [pct(x, viewport.width), pct(y, viewport.height)]) : undefined;
+    const anchor = points && path.length <= 32 ? { path, page: location.pathname, tag: target.localName, elementId: target.id.slice(0, 120) } : undefined;
+    const details = { text, viewport, strokes: points ? [{ size: 0.5, points }] : [], anchor };
+    const signature = JSON.stringify(details);
+    send.disabled = true;
+    status.textContent = 'Saving note…';
+    try {
+      if (pending?.signature !== signature) {
+        let image;
+        try { image = await viewportSnapshot(host); } catch { /* Markup is useful on its own. */ }
+        pending = { signature, body: { ...details, snapshot: image?.url.split(',')[1], operationId: crypto.randomUUID() } };
+      }
+      const response = await fetch(new URL('/api/widget/' + review + '/notes', script.src), {
+        method: 'POST', credentials: 'omit', signal: AbortSignal.timeout(10000),
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + key },
+        body: JSON.stringify(pending.body)
+      });
+      if (!response.ok) {
+        if (response.status === 403) {
+          try { sessionStorage.removeItem('sitenote.widget.' + review); } catch {}
+          throw Error('This link expired or does not match this site.');
+        }
+        throw Error('Could not save. Try again.');
+      }
+      status.textContent = pending.body.snapshot ? 'Note saved.' : 'Note saved without a snapshot.';
+      textarea.value = '';
+      target = null;
+      pending = null;
+      redraw();
+      toggle.click();
+      toggle.focus();
+    } catch (error) { status.textContent = error.message; }
+    finally { send.disabled = false; }
+  };
+}

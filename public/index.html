@@ -19,6 +19,7 @@
     <symbol id="i-external" viewBox="0 0 24 24"><path d="M13 5h6v6m0-6-8 8m-1-7H5v13h13v-5"/></symbol>
     <symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/></symbol>
     <symbol id="i-terminal" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m7 9 3 3-3 3m6 0h4"/></symbol>
+    <symbol id="i-flight" viewBox="0 0 24 24"><path d="m3 10 18-6-6 17-4-8-8-3zm8 3 10-9"/></symbol>
     <symbol id="i-cursor" viewBox="0 0 24 24"><path d="m6 4 13 9-6 1-3 6z"/></symbol>
     <symbol id="i-pen" viewBox="0 0 24 24"><path d="m5 19 1-4L17 4l3 3L9 18zm9-12 3 3m-13 11h10"/></symbol>
     <symbol id="i-text" viewBox="0 0 24 24"><path d="M5 7V4h14v3M12 4v16m-4 0h8"/></symbol>
@@ -52,7 +53,7 @@
     <section id="home" class="home">
       <div class="intro">
         <h1>Website feedback,<br><em>in context.</em></h1>
-        <p>Share a working preview, collect notes on the page, and give clients a clear way to approve what changed.</p>
+        <p>Mark up a working website, then share feedback with your developer or hand it to your coding agent.</p>
         <div class="review-example">
           <div class="example-browser" aria-hidden="true">
             <div class="example-chrome"><i></i><i></i><i></i><span></span></div>
@@ -66,9 +67,15 @@
         </div>
       </div>
       <section class="start" aria-labelledby="create-title">
-        <h2 id="create-title">Start a review</h2>
-        <p>Connect a preview to create a private client link.</p>
+        <h2 id="create-title">Start a notebook</h2>
         <form id="create" novalidate>
+          <fieldset class="source-field">
+            <legend>Notebook mode</legend>
+            <div class="source-options">
+              <label><input type="radio" name="mode" value="client" checked><span><svg aria-hidden="true"><use href="#i-notes"/></svg><strong>Client Review</strong><small>Client feedback for the developer and their AI</small></span></label>
+              <label><input type="radio" name="mode" value="solo"><span><svg aria-hidden="true"><use href="#i-flight"/></svg><strong>Flight Deck</strong><small>Solo notes for your coding agent</small></span></label>
+            </div>
+          </fieldset>
           <label for="name">Project name</label>
           <input id="name" name="name" autocomplete="off" maxlength="80" placeholder="e.g. Studio website" required>
           <fieldset class="source-field">
@@ -89,7 +96,7 @@
             <p class="hint" id="port-hint">Keep your app running. You’ll get a Node.js command to connect it.</p>
           </div>
           <p class="error" id="create-error" role="alert"></p>
-          <button class="button dark create-button" id="create-button" type="submit">Create review<svg aria-hidden="true"><use href="#i-arrow"/></svg></button>
+          <button class="button dark create-button" id="create-button" type="submit">Create client review<svg aria-hidden="true"><use href="#i-arrow"/></svg></button>
         </form>
       </section>
     </section>
@@ -199,9 +206,10 @@
               <div class="form-label"><label for="note">Add a note</label><span id="note-length" class="hint">0 / 500</span></div>
               <textarea id="note" rows="2" maxlength="500" placeholder="Describe what needs to change and where…" aria-describedby="stroke-status" required></textarea>
               <p id="stroke-status" class="hint" role="status">Draw in Marker mode or describe the change in words.</p>
+              <p id="send-snapshot-hint" class="hint" hidden>Sending attempts to save a still image of the visible preview with your note.</p>
               <button class="button" id="discard-hidden-marks" type="button" hidden>Discard hidden marks</button>
               <div id="note-error" class="error" role="alert"></div>
-              <div class="note-actions"><span id="draft-status" class="hint" role="status"></span><button class="button dark" id="review-note" type="submit"><svg aria-hidden="true"><use href="#i-photo"/></svg>Attach snapshot</button></div>
+              <div class="note-actions"><span id="draft-status" class="hint" role="status"></span><button class="button" id="attach-note-image" type="button">Attach image</button><button class="button dark" id="review-note" type="submit" aria-describedby="send-snapshot-hint"><svg aria-hidden="true"><use href="#i-notes"/></svg>Send note</button></div>
             </form>
           </aside>
         </div>
@@ -216,13 +224,14 @@
             <label class="sr-only" for="marker-size">Stroke size</label>
             <select id="marker-size"><option value="0.25">Fine</option><option value="0.5" selected>Medium</option><option value="0.9">Bold</option></select>
             <button class="button icon-button" id="marker-undo" type="button" title="Undo last stroke" aria-label="Undo last stroke"><svg aria-hidden="true"><use href="#i-undo"/></svg></button>
-            <button class="button" id="marker-clear" type="button">Clear</button>
             <button class="button" id="marker-cancel" type="button">Cancel</button>
           </div>
+          <button class="button" id="clear-canvas" type="button" title="Clear all draft drawings and canvas text" disabled>Clear canvas</button>
           <div class="preview-note-actions">
             <span class="hint" id="live-sharing" role="status" hidden></span>
+            <button class="button dark" id="send-note-to-ai" type="button" aria-describedby="send-snapshot-hint" hidden><svg aria-hidden="true"><use href="#i-arrow"/></svg>Send to AI</button>
             <button class="button" id="focus-note" type="button"><svg aria-hidden="true"><use href="#i-notes"/></svg>Add note</button>
-            <button class="button dark" id="quick-attach" type="button" hidden><svg aria-hidden="true"><use href="#i-photo"/></svg>Attach snapshot</button>
+            <button class="button dark" id="quick-attach" type="button" aria-describedby="send-snapshot-hint" hidden><svg aria-hidden="true"><use href="#i-notes"/></svg>Send note</button>
             <button class="button icon-button" id="exit-fullscreen" type="button" aria-label="Exit fullscreen" title="Exit fullscreen (press F three times)" hidden><svg aria-hidden="true"><use href="#i-exit-fullscreen"/></svg></button>
           </div>
         </div>
@@ -237,6 +246,24 @@
       <p id="client-access-description">Anyone with this client link can add feedback and approve fixes.</p>
       <div id="client-link-fields"><label for="share-link">Client link</label>
       <input id="share-link" readonly></div>
+      <div id="invite-expiry-field" hidden>
+        <label for="invite-expiry">New link expires</label>
+        <select id="invite-expiry">
+          <option value="">Never</option>
+          <option value="1">In 1 day</option>
+          <option value="7">In 7 days</option>
+          <option value="30">In 30 days</option>
+        </select>
+      </div>
+      <details id="widget-setup" hidden>
+        <summary>Review on your staging site</summary>
+        <p>Install this tag on the staging site, then share the widget link privately.</p>
+        <label for="widget-tag">Script tag</label>
+        <textarea id="widget-tag" rows="3" readonly spellcheck="false"></textarea>
+        <label for="widget-link">Widget invitation</label>
+        <input id="widget-link" readonly>
+        <button class="button" id="copy-widget-link" type="button">Copy widget link</button>
+      </details>
       <p id="share-hint" class="hint" role="status"></p>
       <div class="dialog-actions" id="client-access-actions">
         <button class="button" id="end-client-access" type="button">End client access</button>
@@ -260,7 +287,6 @@
       <p id="action-copy"></p>
       <div id="capture-tools" hidden>
         <div class="capture-options">
-          <button class="button" id="capture-tab" type="button"><svg aria-hidden="true"><use href="#i-photo"/></svg>Capture this tab</button>
           <label class="button upload" for="snapshot-file">Choose image<input id="snapshot-file" type="file" accept="image/png,image/jpeg,image/webp"></label>
         </div>
         <p id="capture-hint" class="hint"></p>
@@ -281,6 +307,10 @@
         </div>
       </div>
       <div id="decision-preview" class="comparison" hidden></div>
+      <div id="reviewer-name-field" hidden>
+        <label for="reviewer-name">Your name</label>
+        <input id="reviewer-name" maxlength="80" autocomplete="name">
+      </div>
       <div id="feedback-section" hidden>
         <label for="feedback">What still needs work?</label>
         <textarea id="feedback" rows="3" maxlength="500" placeholder="Explain what you'd like the developer to revisit."></textarea>

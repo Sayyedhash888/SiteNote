@@ -1,5 +1,6 @@
 node_modules/
 data.json
 data.json.tmp
+data.json.sqlite*
 
 data.json.snapshots/

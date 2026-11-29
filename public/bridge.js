@@ -61,7 +61,15 @@ async function main() {
         });
     }
     html = html.replace(tags, (tag, raw, rawAttrs, content, name, attrs) => {
-      if (raw) return '<' + raw + rewriteAttrs(rawAttrs) + '>' + (raw.toLowerCase() === 'style' ? rewriteCss(content, prefix) : /\btype\s*=\s*["']module["']/i.test(rawAttrs) ? rewriteModules(content, prefix) : content) + '</' + raw + '>';
+      if (raw) {
+        if (raw.toLowerCase() === 'style') content = rewriteCss(content, prefix);
+        else if (/\btype\s*=\s*["']module["']/i.test(rawAttrs)) content = rewriteModules(content, prefix);
+        else if (/^\s*\(?self\.__next_f\b/.test(content)) {
+          // Next.js encodes startup chunks and preloads as escaped strings in its hydration data.
+          content = content.replace(/(\\")\/_next\/static\//g, '$1' + prefix + '/_next/static/');
+        }
+        return '<' + raw + rewriteAttrs(rawAttrs) + '>' + content + '</' + raw + '>';
+      }
       return name ? '<' + name + rewriteAttrs(attrs) + '>' : tag;
     });
     const anchorNamespace = prefix.endsWith('/' + previewId) ? '' : '?anchor=' + previewId;
@@ -116,7 +124,20 @@ async function main() {
     } else if (response.status !== 206 && /^text\/css\b/i.test(headers['content-type'] || '')) {
       body = Buffer.from(rewriteCss(body.toString('utf8'), prefix));
     } else if (response.status !== 206 && /^(?:text|application)\/(?:x-)?javascript\b/i.test(headers['content-type'] || '')) {
-      body = Buffer.from(rewriteModules(body.toString('utf8'), prefix));
+      let source = rewriteModules(body.toString('utf8'), prefix);
+      if (url.pathname.startsWith('/_next/static/chunks/')) {
+        // Turbopack uses this path to match loaded scripts with the chunks it is waiting for.
+        source = source.replace(/(\bconst CHUNK_BASE_PATH\s*=\s*["'])\/_next\/(?=["'])/, '$1' + prefix + '/_next/');
+        if (source.includes('/_next/webpack-hmr')) {
+          // The HTTP relay cannot reconnect this dev socket. Keep Next's close
+          // handler, but drop its retry loop and the reload at the retry limit.
+          source = source.replace(
+            /(\bfunction handleDisconnect\(\)\s*\{\s*newWebSocket\.onerror = null;\s*newWebSocket\.onclose = null;\s*newWebSocket\.close\(\);)\s*reconnections\+\+;\s*(?:\/\/[^\n]*\s*)?if \(reconnections > [\w.]*WEB_SOCKET_MAX_RECONNECTIONS\) \{[^}]*\}\s*clearTimeout\(timer\);\s*(?:\/\/[^\n]*\s*)?timer = setTimeout\(init,[^\n]+\);/g,
+            '$1'
+          );
+        }
+      }
+      body = Buffer.from(source);
     }
     if (body.length > maxResponse) throw new Error('Preview response exceeds 16 MiB.');
     return { status: response.status, headers, body: body.toString('base64') };

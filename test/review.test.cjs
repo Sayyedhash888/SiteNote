@@ -13,6 +13,7 @@ const { StdioClientTransport } = require('@modelcontextprotocol/sdk/client/stdio
 const sharp = require('sharp');
 const yauzl = require('yauzl');
 const { setTimeout: delay } = require('node:timers/promises');
+const { DatabaseSync } = require('node:sqlite');
 
 // An opaque canvas export from Chromium includes an ICC color profile.
 const before = [
@@ -28,17 +29,23 @@ const before = [
 const after = 'UklGRjIAAABXRUJQVlA4ICYAAADQAgCdASogACAAPm00lkekIyIhKAgAgA2JaQAAPaOgAP77nMAAAA==';
 const viewport = { width: 800, height: 400 };
 const stroke = { size: 0.5, points: [[0, 25.5], [100, 99.6]] };
-const request = fields => ({ operationId: randomUUID(), ...fields });
+const request = fields => ({ operationId: randomUUID(),
+  ...(fields.status === 'approved' ? { reviewerName: 'Casey' } : {}), ...fields });
 
-async function notebook(t, initial) {
+async function notebook(t, initial, legacySnapshots, env = {}) {
   const probe = http.createServer().listen(0, '127.0.0.1');
   await once(probe, 'listening');
   const port = probe.address().port;
   await new Promise(resolve => probe.close(resolve));
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'scope-review-test-'));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const file = path.join(dir, 'notes.json');
   if (initial) fs.writeFileSync(file, JSON.stringify(initial));
+  if (legacySnapshots) {
+    fs.mkdirSync(file + '.snapshots');
+    for (const [id, bytes] of Object.entries(legacySnapshots)) {
+      fs.writeFileSync(path.join(file + '.snapshots', id + '.webp'), Buffer.from(bytes, 'base64'));
+    }
+  }
   let child, stopped;
   async function stop() {
     if (child && child.exitCode === null) child.kill();
@@ -46,23 +53,66 @@ async function notebook(t, initial) {
     child = null;
   }
   async function start() {
-    child = spawn(process.execPath, ['server.js'], { env: { ...process.env, PORT: String(port), DATA_FILE: file }, stdio: ['ignore', 'pipe', 'pipe'] });
+    child = spawn(process.execPath, ['server.js'], { env: { ...process.env, ...env, PORT: String(port), DATA_FILE: file }, stdio: ['ignore', 'pipe', 'pipe'] });
     stopped = once(child, 'exit');
     await Promise.race([once(child.stdout, 'data'), stopped.then(() => { throw Error('Server failed to start'); })]);
   }
-  t.after(stop);
+  t.after(async () => {
+    await stop();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
   await start();
   const base = 'http://127.0.0.1:' + port;
   const post = (route, payload) => fetch(base + route, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload) });
   const get = route => fetch(base + route);
+  const remove = (route, version) => fetch(base + route, { method: 'DELETE', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ version }) });
   const ws = (key, route = '/live') => new WebSocket('ws://127.0.0.1:' + port + route + '?key=' + key);
-  return { base, post, get, ws, file, restart: async () => { await stop(); await start(); } };
+  return { base, post, get, remove, ws, file, restart: async () => { await stop(); await start(); } };
 }
 
 async function json(response, status = 200) {
   assert.equal(response.status, status, response.status === status ? '' : await response.text());
   return response.json();
 }
+
+test('OpenCode acceptance survives retries and restart, and only the owner can delete the note and evidence', async t => {
+  let handoffs = 0;
+  const opencode = http.createServer((req, res) => {
+    if (req.method !== 'POST' || req.url !== '/session/ses_checkpoint/prompt_async') return res.writeHead(404).end();
+    handoffs++;
+    req.resume();
+    res.writeHead(204).end();
+  }).listen(0, '127.0.0.1');
+  t.after(() => opencode.close());
+  await once(opencode, 'listening');
+  const env = {};
+  const { post, get, remove, restart, file } = await notebook(t, undefined, undefined, env);
+  const { owner, guest } = await json(await post('/api/sessions', { name: 'Checkpoint', port: 3210 }));
+  Object.assign(env, { SITENOTE_OPENCODE_OWNER: owner, SITENOTE_OPENCODE_PORT: String(opencode.address().port), SITENOTE_OPENCODE_SESSION: 'ses_checkpoint' });
+  await restart();
+  const route = '/api/session/' + owner;
+  const draft = request({ text: 'Check the hero', viewport, strokes: [stroke], snapshot: before, sendToAi: true });
+  const { note, delivery } = await json(await post(route + '/notes', draft));
+  assert.equal(delivery, 'accepted');
+  assert.ok(note.aiAcceptedAt);
+  await restart();
+  const retry = await json(await post(route + '/notes', draft));
+  assert.equal(retry.delivery, 'accepted');
+  assert.equal(retry.note.aiAcceptedAt, note.aiAcceptedAt);
+  assert.equal(handoffs, 1);
+
+  const itemPath = '/notes/' + note.id;
+  await json(await remove('/api/session/' + guest + itemPath, note.version), 403);
+  await json(await remove(route + itemPath, note.version + 1), 409);
+  assert.equal((await get(route + '/snapshots/' + note.before.id)).status, 200);
+  await json(await remove(route + itemPath, note.version));
+  await json(await remove(route + itemPath, note.version));
+  assert.deepEqual((await json(await get(route))).notes, []);
+  assert.equal((await get(route + '/snapshots/' + note.before.id)).status, 404);
+  const db = new DatabaseSync(file + '.sqlite', { readOnly: true });
+  try { assert.equal(db.prepare('SELECT count(*) AS count FROM snapshots').get().count, 0); }
+  finally { db.close(); }
+});
 
 async function readySocket(t, ws, key) {
   const socket = ws(key, '/__sitenote_notebook/live');
@@ -101,6 +151,106 @@ function unzip(bytes) {
   });
 }
 
+test('Flight Deck keeps notes private and lets the owner verify agent fixes', async t => {
+  const { base, post, get, restart } = await notebook(t);
+  const creation = request({ name: 'Flight Deck', mode: 'solo', port: 3210 });
+  const { owner, guest } = await json(await post('/api/sessions', creation));
+  assert.equal(guest, null);
+  const route = '/api/session/' + owner;
+  await json(await post('/api/sessions', { ...creation, mode: 'client' }), 409);
+  await json(await post(route + '/client-access', { action: 'invite', guest }), 403);
+  const { note } = await json(await post(route + '/notes', request({ text: 'Move the button', strokes: [], viewport, snapshot: before })));
+  const headers = { Authorization: 'Bearer ' + owner, 'Content-Type': 'application/json' };
+  const dev = base + '/api/dev';
+  const overview = await json(await fetch(dev + '/review', { headers }));
+  assert.equal(overview.notebookMode, 'solo');
+  assert.equal(overview.notes[0].id, note.id);
+  const item = route + '/notes/' + note.id;
+  const fix = version => fetch(dev + '/notes/' + note.id + '/fix', {
+    method: 'POST', headers, body: JSON.stringify(request({ version, fixSummary: 'Moved the button' }))
+  });
+  await json(await fix(1));
+  await json(await post(item, request({ status: 'approved', version: 2 })), 409);
+  await json(await post(item, request({ status: 'open', version: 2, feedback: 'Still too low' })));
+  await json(await fix(3));
+  await json(await post(item, request({ status: 'fixed', version: 4, viewport, snapshot: before })));
+  const approval = request({ status: 'approved', version: 5 });
+  const stale = request({ status: 'open', version: 5, feedback: 'Try again' });
+  const decisions = await Promise.all([post(item, approval), post(item, stale)]);
+  assert.deepEqual(decisions.map(response => response.status).sort(), [200, 409]);
+  const winner = decisions[0].ok ? approval : stale;
+  assert.equal((await json(await post(item, winner))).replayed, true);
+  await restart();
+  const saved = await json(await get(route));
+  assert.equal(saved.mode, 'solo');
+  assert.equal(saved.guest, null);
+  assert.equal(saved.notes[0].status, winner.status);
+});
+
+test('widget notes require the guest secret and staging origin, and approvals record a name', async t => {
+  const { base, post, get, restart } = await notebook(t);
+  const { owner, guest } = await json(await post('/api/sessions', { name: 'Staging', url: 'https://example.com/preview' }));
+  const ownerApi = '/api/session/' + owner;
+  const { widgetId } = await json(await get(ownerApi));
+  const script = await (await get('/sitenote-widget.js')).text();
+  assert.ok(script.includes('SiteNote feedback') && !script.includes(guest));
+  const widget = base + '/api/widget/' + widgetId + '/notes';
+  const input = request({ text: 'Move the staging button', viewport, strokes: [stroke],
+    anchor: { page: '/preview', path: [1, 2], tag: 'button', elementId: 'save' } });
+  const send = (key, origin) => fetch(widget, { method: 'POST', body: JSON.stringify(input),
+    headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + key, Origin: origin } });
+  await json(await send(guest, 'https://other.example.com'), 403);
+  await json(await send(owner, 'https://example.com'), 403);
+  const { note } = await json(await send(guest, 'https://example.com'));
+  assert.deepEqual(note.anchor, input.anchor);
+  assert.equal(note.before, undefined);
+  assert.equal((await json(await send(guest, 'https://example.com'))).replayed, true);
+  const suffix = '/notes/' + note.id;
+  await json(await post(ownerApi + suffix, request({ version: 1, status: 'fixed', snapshot: after, viewport })));
+  const approval = request({ version: 2, status: 'approved', reviewerName: '  Morgan Lee  ' });
+  await json(await post('/api/session/' + guest + suffix, { ...approval, reviewerName: '' }), 400);
+  await json(await post('/api/session/' + guest + suffix, approval));
+  const next = await json(await post(ownerApi + '/client-access', { action: 'invite', guest, expiresInDays: 1 }));
+  assert.notEqual(next.guest, guest);
+  assert.ok(next.guestExpiresAt > Date.now());
+  await json(await send(guest, 'https://example.com'), 403);
+  await restart();
+  const view = await json(await get(ownerApi));
+  assert.equal(view.guestExpiresAt, next.guestExpiresAt);
+  assert.equal(view.notes[0].history.at(-1).reviewerName, 'Morgan Lee');
+});
+
+test('an expired local invitation leaves only the developer with preview access', async t => {
+  const owner = 'expired-owner-credential';
+  const guest = 'expired-guest-credential';
+  const { get, post } = await notebook(t, { [owner]: { owner, guest, guestExpiresAt: Date.now() - 1,
+    previewId: 'existing-bridge-id', guestPreviewId: 'expired-preview-credential', name: 'Expired', local: true, notes: [] } });
+  assert.equal((await get('/api/session/' + guest)).status, 404);
+  assert.equal((await get('/preview/expired-preview-credential/')).status, 404);
+  assert.equal((await get('/preview/existing-bridge-id/')).status, 503);
+  assert.equal((await get('/api/session/' + owner)).status, 200);
+  const result = await json(await post('/api/session/' + owner + '/client-access', { action: 'invite', guest }));
+  assert.notEqual(result.guest, guest);
+});
+
+test('SQLite imports legacy WebPs and preserves their review links', async t => {
+  const owner = 'existing-owner-credential';
+  const guest = 'existing-guest-credential';
+  const imageId = 'aaaaaaaaaaaaaaaaaaaaaaaa';
+  const { get, file, restart } = await notebook(t, { [owner]: { owner, guest, local: false,
+    url: 'https://example.com/', name: 'Migrated', notes: [{ id: 'existing-note', text: 'Keep this', author: 'guest',
+      status: 'open', version: 1, strokes: [], viewport, history: [],
+      before: { id: imageId, width: 64, height: 32, size: Buffer.from(before, 'base64').length, viewport } }] }
+  }, { [imageId]: before });
+  const route = '/api/session/' + guest;
+  assert.equal((await json(await get(route))).notes[0].before.id, imageId);
+  await restart();
+  assert.equal(fs.existsSync(file), true);
+  const image = await get(route + '/snapshots/' + imageId);
+  assert.equal(image.status, 200);
+  assert.equal(Buffer.from(await image.arrayBuffer()).toString('base64'), before);
+});
+
 test('downloaded MCP launcher reads annotated WebP and sends versioned fixes to both roles', { timeout: 15000 }, async t => {
   const client = new Client({ name: 'test-client', version: '1.0.0' });
   t.after(() => client.close());
@@ -124,7 +274,7 @@ test('downloaded MCP launcher reads annotated WebP and sends versioned fixes to 
     env: { SITENOTE_REVIEW_URL: base + '/owner/' + owner }, stderr: 'inherit' }));
   const call = (name, args = {}) => client.callTool({ name, arguments: args });
   const overview = (await call('get_notebook_overview')).structuredContent;
-  assert.deepEqual(overview, { projectName: 'MCP review', previewMode: 'Local', bridgeStatus: 'offline', counts: { open: 1, fixed: 0, approved: 0 } });
+  assert.deepEqual(overview, { projectName: 'MCP review', notebookMode: 'client', previewMode: 'Local', bridgeStatus: 'offline', counts: { open: 1, fixed: 0, approved: 0 } });
   const list = (await call('list_notes', { status: 'open' })).structuredContent.notes;
   assert.deepEqual(list, [{ id: note.id, status: 'open', text: note.text, labels: ['Here < please'],
     createdAt: note.created, version: 1, hasBeforeSnapshot: true, hasAfterSnapshot: false }]);
@@ -138,6 +288,17 @@ test('downloaded MCP launcher reads annotated WebP and sends versioned fixes to 
   const original = await sharp(Buffer.from(before, 'base64')).raw().toBuffer();
   assert.notDeepEqual(pixels, original);
   assert.equal((await sharp(Buffer.from(image.data, 'base64')).metadata()).format, 'webp');
+  assert.deepEqual((await call('get_ai_inbox')).structuredContent, { note: null });
+  const handoff = request({});
+  await json(await post(`/api/session/${guest}/notes/${note.id}/ai`, handoff), 403);
+  const queuedEvents = [ownerSocket, guestSocket].map(socket => once(socket, 'message'));
+  const queued = await json(await post(`/api/session/${owner}/notes/${note.id}/ai`, handoff));
+  assert.equal(queued.delivery, 'queued');
+  await Promise.all(queuedEvents);
+  assert.equal((await json(await post(`/api/session/${owner}/notes/${note.id}/ai`, handoff))).replayed, true);
+  const inbox = await call('get_ai_inbox');
+  assert.equal(inbox.structuredContent.id, note.id);
+  assert.equal(inbox.content.find(item => item.type === 'image').data, image.data);
 
   const waiting = [ownerSocket, guestSocket].map(socket => once(socket, 'message'));
   const fix = { noteId: note.id, version: 1, fixSummary: 'Adjusted the spacing' };
@@ -393,13 +554,13 @@ test('versioned reviews commit evidence, replay retries, reject conflicts, and r
   await json(await post(guestNote, fix), 403);
   await json(await post(guestNote, request({ status: 'approved', version: 1 })), 409);
   await json(await post(ownerNote, request({ status: 'closed', version: 1 })), 400);
-  const assets = file + '.snapshots';
-  fs.mkdirSync(file + '.tmp');
+  const lock = new DatabaseSync(file + '.sqlite');
+  lock.exec('BEGIN IMMEDIATE');
   try {
     await json(await post(ownerNote, fix), 503);
     assert.equal((await json(await get(owner))).notes[0].status, 'open');
-    assert.equal(fs.readdirSync(assets).length, 1);
-  } finally { fs.rmdirSync(file + '.tmp'); }
+    assert.equal(lock.prepare('SELECT COUNT(*) AS count FROM snapshots').get().count, 1);
+  } finally { lock.close(); }
 
   const results = await Promise.all([post(ownerNote, fix), post(ownerNote, { ...fix, operationId: randomUUID() })]);
   assert.deepEqual(results.map(response => response.status).sort(), [200, 409]);

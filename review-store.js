@@ -180,12 +180,55 @@ function normalize(session) {
 }
 
 function publicNote(note) {
-  const { operation, history, ...fields } = note;
+  const { operation, history, aiRequestId, ...fields } = note;
   return { ...fields, history: history.map(({ operation, ...event }) => event) };
 }
 
+function snapshots(note) {
+  return [note.before, ...((note.history || []).map(event => event.snapshot))].filter(Boolean);
+}
+
 function openStore(file) {
-  const sessions = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : {};
+  const { DatabaseSync } = require('node:sqlite');
+  const assets = file + '.snapshots';
+  fs.closeSync(fs.openSync(file + '.sqlite', 'a', 0o600));
+  const database = new DatabaseSync(file + '.sqlite');
+  database.exec(
+    'PRAGMA synchronous = FULL;' +
+    'CREATE TABLE IF NOT EXISTS sessions (owner TEXT PRIMARY KEY, payload TEXT NOT NULL);' +
+    'CREATE TABLE IF NOT EXISTS snapshots (id TEXT PRIMARY KEY, image BLOB NOT NULL);' +
+    'CREATE TABLE IF NOT EXISTS migration (done INTEGER PRIMARY KEY);'
+  );
+  const write = database.prepare('INSERT INTO sessions (owner, payload) VALUES (?, ?) ON CONFLICT(owner) DO UPDATE SET payload = excluded.payload');
+  const writeImage = database.prepare('INSERT INTO snapshots (id, image) VALUES (?, ?)');
+  const deleteImage = database.prepare('DELETE FROM snapshots WHERE id = ?');
+  const readImage = database.prepare('SELECT image FROM snapshots WHERE id = ?');
+  if (!database.prepare('SELECT done FROM migration').get()) {
+    database.exec('BEGIN IMMEDIATE');
+    try {
+      if (!database.prepare('SELECT done FROM migration').get()) {
+        const legacy = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : {};
+        for (const session of Object.values(legacy)) {
+          write.run(session.owner, JSON.stringify(session));
+          for (const note of session.notes || []) {
+            for (const { id: imageId } of snapshots(note)) {
+              if (!/^[\w-]{24}$/.test(imageId)) continue;
+              try { writeImage.run(imageId, fs.readFileSync(path.join(assets, imageId + '.webp'))); }
+              catch (error) { if (error.code !== 'ENOENT') throw error; }
+            }
+          }
+        }
+        database.exec('INSERT INTO migration VALUES (1)');
+      }
+      database.exec('COMMIT');
+    } catch (error) {
+      database.exec('ROLLBACK');
+      throw error;
+    }
+  }
+  const sessions = Object.fromEntries(database.prepare('SELECT owner, payload FROM sessions').all()
+    .map(({ owner, payload }) => [owner, JSON.parse(payload)]));
+  let metadataSize = 0;
   const byKey = new Map();
   const byPreview = new Map();
   const byPreviewAccess = new Map();
@@ -195,17 +238,19 @@ function openStore(file) {
     if (session.previewId) {
       byPreview.set(session.previewId, session);
       byPreviewAccess.set(session.previewAccessId ?? session.previewId, session);
+      if (session.guestPreviewId) byPreviewAccess.set(session.guestPreviewId, session);
     }
   }
-  const assets = file + '.snapshots';
   const imageSizes = new Map();
   let totalImageSize = 0;
-  function recordImage(session, snapshot) {
-    totalImageSize += snapshot.size;
-    imageSizes.set(session.owner, (imageSizes.get(session.owner) || 0) + snapshot.size);
+  function recordImage(session, snapshot, multiplier = 1) {
+    const size = snapshot.size * multiplier;
+    totalImageSize += size;
+    imageSizes.set(session.owner, (imageSizes.get(session.owner) || 0) + size);
   }
   for (const session of Object.values(sessions)) {
     normalize(session);
+    metadataSize += Buffer.byteLength(JSON.stringify(session));
     index(session);
     for (const note of session.notes) {
       if (note.before) recordImage(session, note.before);
@@ -213,16 +258,15 @@ function openStore(file) {
     }
   }
 
-  // ponytail: single writer with atomic JSON replacement. Use a shared transactional store for multiple instances.
-  function commit(session, snapshot) {
-    const temp = file + '.tmp';
-    let writtenAsset;
+  function commit(session, snapshot, removedImages = []) {
+    const previous = sessions[session.owner];
+    const data = JSON.stringify(session);
+    const changeSize = Buffer.byteLength(data) - (previous ? Buffer.byteLength(JSON.stringify(previous)) : 0);
     try {
-      if (Buffer.byteLength(JSON.stringify(session)) > maxSessionMetadata) {
+      if (Buffer.byteLength(data) > maxSessionMetadata) {
         throw new ReviewError(507, 'This review has reached its storage limit.');
       }
-      const data = JSON.stringify({ ...sessions, [session.owner]: session });
-      if (Buffer.byteLength(data) > maxStoreMetadata) {
+      if (metadataSize + changeSize > maxStoreMetadata) {
         throw new ReviewError(507, 'The notebook has reached its storage limit.');
       }
       if (snapshot) {
@@ -230,61 +274,66 @@ function openStore(file) {
         if ((imageSizes.get(session.owner) || 0) + size > maxSessionImages || totalImageSize + size > maxStoreImages) {
           throw new ReviewError(507, 'Snapshot storage is full. Your draft is still available to retry.');
         }
-        fs.mkdirSync(assets, { recursive: true, mode: 0o700 });
-        const target = path.join(assets, snapshot.meta.id + '.webp');
-        const handle = fs.openSync(target, 'wx', 0o600);
-        writtenAsset = target;
-        try {
-          fs.writeFileSync(handle, snapshot.bytes);
-          fs.fsyncSync(handle);
-        } finally { fs.closeSync(handle); }
       }
-      fs.writeFileSync(temp, data, { mode: 0o600, flush: true });
-      fs.renameSync(temp, file);
+      database.exec('BEGIN IMMEDIATE');
+      try {
+        if (snapshot) writeImage.run(snapshot.meta.id, snapshot.bytes);
+        for (const image of removedImages) deleteImage.run(image.id);
+        write.run(session.owner, data);
+        database.exec('COMMIT');
+      } catch (error) {
+        database.exec('ROLLBACK');
+        throw error;
+      }
     } catch (error) {
-      if (writtenAsset) {
-        try { fs.unlinkSync(writtenAsset); } catch {}
-      }
       if (error instanceof ReviewError) throw error;
       console.error('Review store write failed', error.code || error.name);
       throw new ReviewError(503, 'The notebook could not save this change. Try again in a moment.');
     }
-    const previous = sessions[session.owner];
+    metadataSize += changeSize;
     if (previous?.guest && previous.guest !== session.guest) byKey.delete(previous.guest);
+    if (previous?.guestPreviewId && previous.guestPreviewId !== session.guestPreviewId) byPreviewAccess.delete(previous.guestPreviewId);
     if (session.previewAccessId && session.previewAccessId !== (previous?.previewAccessId ?? previous?.previewId)) {
       byPreviewAccess.delete(previous?.previewAccessId ?? previous?.previewId);
     }
     sessions[session.owner] = session;
     index(session);
     if (snapshot) recordImage(session, snapshot.meta);
+    for (const image of removedImages) recordImage(session, image, -1);
   }
 
-  function create({ name, url, port, operationId }) {
+  function create({ name, url, port, mode = 'client', operationId }) {
     if (operationId !== undefined && (typeof operationId !== 'string' || !/^[\w-]{16,80}$/.test(operationId))) {
       throw new ReviewError(400, 'A valid request ID is required.');
     }
     if (operationId) {
       const previous = Object.values(sessions).find(session => session.creationId === operationId);
       if (previous) {
-        if (previous.name !== name || previous.url !== url || previous.port !== port) {
+        if (previous.name !== name || previous.url !== url || previous.port !== port || (previous.mode ?? 'client') !== mode) {
           throw new ReviewError(409, 'This request ID was already used for a different review.');
         }
         return { owner: previous.owner, guest: previous.guest };
       }
     }
     if (Object.keys(sessions).length >= 1000) throw new ReviewError(503, 'This notebook has reached its session limit.');
-    const session = { owner: id(), guest: id(), name, url, port, local: !url, notes: [],
+    const session = { owner: id(), guest: mode === 'solo' ? null : id(), name, url, port, mode, local: !url, notes: [],
       previewId: url ? undefined : id(), creationId: operationId };
     commit(session);
     return { owner: session.owner, guest: session.guest };
   }
 
-  function setClientAccess(session, action, guest) {
+  function setClientAccess(session, action, guest, expiresInDays) {
+    if (session.mode === 'solo') throw new ReviewError(403, 'Flight Deck does not issue client links.');
     if (!['end', 'invite'].includes(action)) throw new ReviewError(400, 'Choose an access action.');
     if (guest !== (session.guest ?? null)) throw new ReviewError(409, 'The client link changed. Reopen invite settings and try again.');
-    if ((action === 'invite') === !!session.guest) return session;
-    const next = { ...session, guest: action === 'invite' ? id() : null };
-    if (session.local && action === 'end') next.previewAccessId = id();
+    if (expiresInDays !== undefined && ![1, 7, 30].includes(expiresInDays)) throw new ReviewError(400, 'Choose a valid link expiry.');
+    const invite = action === 'invite';
+    const active = !!session.guest && !expired(session);
+    if ((invite && active && expiresInDays === undefined) || (!invite && !session.guest)) return session;
+    const next = { ...session, guest: invite ? id() : null,
+      guestExpiresAt: invite && expiresInDays ? Date.now() + expiresInDays * 86400000 : undefined,
+      guestPreviewId: invite && expiresInDays && session.local ? id() : undefined };
+    if (session.local) next.previewAccessId = id();
     commit(next);
     return next;
   }
@@ -302,7 +351,7 @@ function openStore(file) {
     return true;
   }
 
-  function add(session, role, data) {
+  function add(session, role, data, { widget = false } = {}) {
     const op = operation(data, role);
     const text = typeof data.text === 'string' ? data.text.trim() : '';
     if (!text || text.length > 500) throw new ReviewError(400, 'Enter a note between 1 and 500 characters.');
@@ -319,41 +368,63 @@ function openStore(file) {
     }
     const contents = [text, viewport, strokes, data.snapshot];
     if (textPosition || textAnnotations) contents.push(textPosition || textAnnotations);
+    const sendToAi = role === 'owner' && data.sendToAi === true;
+    if (sendToAi) contents.push(true);
+    let anchor;
+    if (widget && data.anchor !== undefined) {
+      const { path, page, tag, elementId } = data.anchor || {};
+      if (typeof page !== 'string' || page.length > 1024 || !/^\/(?![\/\\])/.test(page) ||
+          /[?#\\]/.test(page) || !Array.isArray(path) || path.length > 32 ||
+          !path.every(index => Number.isSafeInteger(index) && index >= 0 && index <= 10000) ||
+          typeof tag !== 'string' || !/^[a-z][a-z0-9-]{0,63}$/.test(tag) ||
+          typeof elementId !== 'string' || elementId.length > 120) throw new ReviewError(400, 'Invalid widget anchor.');
+      anchor = { path, page, tag, elementId };
+      contents.push(anchor);
+    }
     op.hash = hash(JSON.stringify(contents));
     const existing = session.notes.find(note => note.operation?.id === op.id && note.operation.role === role);
     if (existing && replay(existing.operation, op, existing)) return { note: existing, replayed: true };
     if (session.notes.length >= maxNotes) throw new ReviewError(409, 'This review has reached its limit of 200 notes.');
-    const before = readSnapshot(data.snapshot, viewport, strokes.length > 0 || !!textPosition || !!textAnnotations?.length);
-    const note = { id: id(), text, strokes, textPosition, textAnnotations, viewport, before: before.meta, status: 'open', author: role, version: 1,
+    const before = data.snapshot === undefined ? undefined :
+      readSnapshot(data.snapshot, viewport, strokes.length > 0 || !!textPosition || !!textAnnotations?.length);
+    const note = { id: id(), text, strokes, textPosition, textAnnotations, anchor, viewport, before: before?.meta, status: 'open', author: role, version: 1,
       created: new Date().toISOString(), history: [], operation: op };
+    if (sendToAi) Object.assign(note, { aiRequestedAt: note.created, aiRequestId: op.id });
     const next = { ...session, notes: [...session.notes, note] };
     commit(next, before);
     return { note, session: next };
   }
 
-  function transition(session, role, noteId, data, { agent = false } = {}) {
+  function transition(session, role, noteId, data, { agent = false, autoEvidence } = {}) {
     const current = session.notes.find(note => note.id === noteId);
     if (!current) throw new ReviewError(404, 'This review item could not be found.');
     const { status, version } = data;
-    const requiredRole = { fixed: 'owner', approved: 'guest', open: 'guest' }[status];
+    const requiredRole = status === 'fixed' || session.mode === 'solo' ? 'owner' : 'guest';
     if (!['fixed', 'approved', 'open'].includes(status)) throw new ReviewError(400, 'Choose a valid review action.');
     if (role !== requiredRole) throw new ReviewError(403, 'This action needs the ' + (requiredRole === 'owner' ? 'developer' : 'client') + ' link.');
     if (!Number.isInteger(version) || version < 0) throw new ReviewError(400, 'A valid item version is required.');
     const op = operation(data, role);
     const feedback = typeof data.feedback === 'string' ? data.feedback.trim() : '';
+    const reviewerName = typeof data.reviewerName === 'string' ? data.reviewerName.trim() : '';
     const summary = typeof data.fixSummary === 'string' ? data.fixSummary.trim() : '';
     if (agent && (!summary || summary.length > 500)) throw new ReviewError(400, 'Enter a fix summary of up to 500 characters.');
     const contents = [status, version, feedback, data.viewport, data.snapshot];
+    if (reviewerName && status === 'approved' && role === 'guest') contents.push(reviewerName);
     if (agent) contents.push(summary);
+    if (agent && data.autoSnapshot === true) contents.push(true);
     op.hash = hash(JSON.stringify(contents));
     if (current.history.some(event => replay(event.operation, op, current))) return { note: current, replayed: true };
     if (version !== current.version) {
       throw new ReviewError(409, 'This item changed in another review. Check the latest version and try again.', publicNote(current));
     }
     const requiredState = status === 'fixed' ? 'open' : 'fixed';
-    const addingEvidence = status === 'fixed' && current.status === 'fixed' && !current.after && data.snapshot !== undefined;
+    const evidence = autoEvidence ?? data;
+    const addingEvidence = status === 'fixed' && current.status === 'fixed' && !current.after && evidence.snapshot !== undefined;
     if ((!addingEvidence && current.status !== requiredState) || (status === 'approved' && !current.after)) {
       throw new ReviewError(409, 'That action is unavailable for the current item.', publicNote(current));
+    }
+    if (status === 'approved' && role === 'guest' && (!reviewerName || reviewerName.length > 80)) {
+      throw new ReviewError(400, 'Enter your name in up to 80 characters.');
     }
     if (current.history.length >= (status === 'approved' ? maxTransitions : maxTransitions - 1)) {
       throw new ReviewError(409, 'This item has reached its revision limit. Create a new note for further changes.', publicNote(current));
@@ -361,14 +432,18 @@ function openStore(file) {
     if (status === 'open' && (!feedback || feedback.length > 500)) {
       throw new ReviewError(400, 'Explain what still needs work in up to 500 characters.');
     }
-    const needsImage = status === 'fixed' && (!agent || data.snapshot !== undefined);
-    const after = needsImage ? readSnapshot(data.snapshot,
-      agent && data.viewport === undefined ? undefined : readViewport(data.viewport), false) : undefined;
+    const needsImage = status === 'fixed' && (!agent || evidence.snapshot !== undefined);
+    const after = needsImage ? readSnapshot(evidence.snapshot,
+      agent && evidence.viewport === undefined ? undefined : readViewport(evidence.viewport), false) : undefined;
     const event = { by: role, from: current.status, to: status, at: new Date().toISOString(), operation: op };
     if (after) event.snapshot = after.meta;
+    if (autoEvidence) event.replayedPreview = true;
     if (agent) event.summary = summary;
     if (addingEvidence) event.evidence = true;
-    if (status === 'approved') event.snapshotId = current.after.id;
+    if (status === 'approved') {
+      event.snapshotId = current.after.id;
+      if (role === 'guest') event.reviewerName = reviewerName;
+    }
     if (status === 'open') {
       event.feedback = feedback;
       event.snapshotId = current.after?.id;
@@ -387,15 +462,53 @@ function openStore(file) {
     }
   }
 
-  function snapshotPath(session, snapshotId) {
+  function requestAi(session, noteId, data) {
+    const note = session.notes.find(item => item.id === noteId);
+    if (!note) throw new ReviewError(404, 'This review note could not be found.');
+    const op = operation(data, 'owner');
+    if (note.aiRequestId === op.id) return { note, replayed: true };
+    const queued = { ...note, aiRequestedAt: new Date().toISOString(), aiRequestId: op.id, aiAcceptedAt: undefined };
+    const next = { ...session, notes: session.notes.map(item => item === note ? queued : item) };
+    commit(next);
+    return { note: queued, session: next };
+  }
+
+  function acceptAi(owner, noteId, requestId) {
+    const session = byKey.get(owner);
+    const note = session.notes.find(item => item.id === noteId);
+    if (!note || note.aiRequestId !== requestId || note.aiAcceptedAt) return { note };
+    const accepted = { ...note, aiAcceptedAt: new Date().toISOString() };
+    const next = { ...session, notes: session.notes.map(item => item === note ? accepted : item) };
+    commit(next);
+    return { note: accepted, session: next };
+  }
+
+  function deleteNote(session, noteId, version) {
+    const note = session.notes.find(item => item.id === noteId);
+    if (!note) return;
+    if (note.version !== version) throw new ReviewError(409, 'This note changed. Review the latest version before deleting it.');
+    const next = { ...session, notes: session.notes.filter(item => item !== note) };
+    commit(next, undefined, snapshots(note));
+    return next;
+  }
+
+  function snapshotBytes(session, snapshotId) {
     if (!/^[\w-]{24}$/.test(snapshotId)) return;
-    if (session.notes.some(note => note.before?.id === snapshotId || note.history.some(event => event.snapshot?.id === snapshotId))) {
-      return path.resolve(assets, snapshotId + '.webp');
+    if (session.notes.some(note => snapshots(note).some(snapshot => snapshot.id === snapshotId))) {
+      const image = readImage.get(snapshotId)?.image;
+      if (image) return Buffer.from(image);
     }
   }
 
-  return { find: key => byKey.get(key), findPreview: id => byPreview.get(id), findPreviewAccess: id => byPreviewAccess.get(id),
-    create, add, transition, snapshotPath, recordPacket, setClientAccess };
+  function expired(session) { return session.guestExpiresAt && Date.now() >= session.guestExpiresAt; }
+  return { find: key => {
+    const session = byKey.get(key);
+    return session && (key === session.owner || !expired(session)) ? session : undefined;
+  }, findPreview: id => byPreview.get(id), findPreviewAccess: id => {
+    const session = byPreviewAccess.get(id);
+    return session && (id !== session.guestPreviewId || !expired(session)) ? session : undefined;
+  },
+    create, add, transition, requestAi, acceptAi, deleteNote, snapshotBytes, recordPacket, setClientAccess };
 }
 
 module.exports = { openStore, ReviewError, publicNote, readLiveDraft, packetVersion };

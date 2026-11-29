@@ -22,7 +22,13 @@ Implement browser-consented capture, preview-only cropping, WebP compression, ma
 
 Exercise both connection paths with a real embeddable site and the self-hosted relay from another device or network. Test framing failures, capture denial, offline and reconnect, missing bridge prerequisites, bad URLs, and storage failures. Verify preview HTTP routing and JSON/WebP review transfers, permission boundaries, keyboard and touch use, and a full mark → fix → Looks good review. Document deployment and any remaining limitations before presenting V1 as ready.
 
-## Verification for this implementation
+## Capture, staging widget, and storage upgrade
+
+- Keep local previews in the existing isolated relay. Save a local or widget note and its bounded WebP in one submission when capture succeeds. Label missing evidence and retain manual cropping.
+- Replay an anchored local preview in fresh Chromium when the MCP caller requests after evidence. Keep approval blocked if capture cannot confirm the view.
+- Add the HTTPS staging widget, optional client invite expiry, and self-reported approval names. Migrate legacy sessions and WebPs to SQLite in one transaction.
+
+## Earlier verification
 
 - `npm test` covers transition permissions and versions, concurrent and retried writes, rollback when storage fails, persistence across restart, older reviews, and matching relay isolation with two active sessions on the same local port.
 - Chromium browser checks exercised local bridge setup, navigation, binary images, disconnect and reconnect, and a full review including reopening and approval. A separate Chromium run loaded an embeddable public HTTPS site directly and completed touch feedback and approval. It also exercised a site that refused framing and a denied capture using the manual image workflow.

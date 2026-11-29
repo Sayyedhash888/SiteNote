@@ -261,11 +261,11 @@ function createTextAnnotations({ locate, viewport, pct, changed, moved, notify, 
     clear(ids) {
       for (const label of [...labels]) if (!ids || ids.includes(label.id)) remove(label);
     },
-    restore(saved) {
+    restore(saved, sameView = false) {
       for (const { id, text, position, witness, stale } of saved.slice(0, 20)) {
         const label = add(text, position);
-        Object.assign(label, { id: id ?? label.id, witness, stale: stale || !witness?.context,
-          occluded: true, anchorId: crypto.randomUUID() });
+        Object.assign(label, { id: id ?? label.id, witness, stale: stale || (!witness?.context && !sameView),
+          occluded: !!witness?.context, anchorId: crypto.randomUUID() });
       }
       changed();
     }

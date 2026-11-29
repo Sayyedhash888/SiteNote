@@ -16,6 +16,38 @@ test('bundled bridge relays isolated HTTP previews with binary assets and reques
       res.writeHead(200, { 'content-type': 'text/javascript' });
       return res.end('import value from "/dep.js"; import("/lazy.js");');
     }
+    if (req.url === '/_next/static/chunks/runtime.js') {
+      res.writeHead(200, { 'content-type': 'text/javascript' });
+      return res.end('const CHUNK_BASE_PATH = "/_next/";');
+    }
+    if (req.url === '/_next/static/chunks/hmr.js') {
+      res.writeHead(200, { 'content-type': 'text/javascript' });
+      return res.end([
+        'const socketPath = "/_next/webpack-hmr";',
+        'function handleDisconnect() {',
+        '  newWebSocket.onerror = null;',
+        '  newWebSocket.onclose = null;',
+        '  newWebSocket.close();',
+        '  reconnections++;',
+        '  // Reload after hitting the reconnect limit.',
+        '  if (reconnections > _constants.WEB_SOCKET_MAX_RECONNECTIONS) {',
+        '    reloading = true;',
+        '    window.location.reload();',
+        '    return;',
+        '  }',
+        '  clearTimeout(timer);',
+        '  // Wait before retrying.',
+        '  timer = setTimeout(init, reconnections > 5 ? 5000 : 1000);',
+        '}',
+        'function reloadOnRequest() { window.location.reload(); }'
+      ].join('\n'));
+    }
+    if (req.url === '/next-app') {
+      res.writeHead(200, { 'content-type': 'text/html' });
+      return res.end('<script src="/_next/static/chunks/runtime.js"></script>' +
+        String.raw`<script>self.__next_f.push([1,"[\"/_next/static/chunks/page.js\",\"/_next/static/media/font.woff2\"]"])</script>` +
+        String.raw`<script>const unrelated = "\"/_next/static/leave-alone.js\"";</script>`);
+    }
     if (req.url === '/asset') {
       res.writeHead(206, { 'content-type': 'image/png', 'content-range': 'bytes 0-6/7' });
       return res.end(bytes);
@@ -94,6 +126,18 @@ test('bundled bridge relays isolated HTTP previews with binary assets and reques
     const moduleText = await (await fetch(preview + '/module.js')).text();
     assert.match(moduleText, new RegExp('from "/preview/' + previewId + '/dep.js"'));
     assert.match(moduleText, new RegExp('import\\("/preview/' + previewId + '/lazy.js"\\)'));
+    const nextHtml = await (await fetch(preview + '/next-app')).text();
+    const prefix = '/preview/' + previewId;
+    assert.ok(nextHtml.includes('src="' + prefix + '/_next/static/chunks/runtime.js"'));
+    assert.ok(nextHtml.includes('\\"' + prefix + '/_next/static/chunks/page.js'));
+    assert.ok(nextHtml.includes('\\"' + prefix + '/_next/static/media/font.woff2'));
+    assert.ok(nextHtml.includes('\\"/_next/static/leave-alone.js'));
+    const runtime = await (await fetch(preview + '/_next/static/chunks/runtime.js')).text();
+    assert.equal(runtime, 'const CHUNK_BASE_PATH = "' + prefix + '/_next/";');
+    const hmr = await (await fetch(preview + '/_next/static/chunks/hmr.js')).text();
+    assert.match(hmr, /newWebSocket\.close\(\);\s*\}/);
+    assert.doesNotMatch(hmr, /setTimeout\(init|reconnections\+\+/);
+    assert.match(hmr, /reloadOnRequest\(\) \{ window\.location\.reload\(\); \}/);
     assert.match(html, /__sitenote\/preview-hook\.js"><\/script><\/body>/);
     assert.equal(response.headers.get('x-frame-options'), null);
     assert.equal(response.headers.get('set-cookie'), null);

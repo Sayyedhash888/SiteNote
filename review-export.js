@@ -1,4 +1,3 @@
-const { readFile } = require('node:fs/promises');
 const { createHash } = require('node:crypto');
 const { Readable } = require('node:stream');
 const sharp = require('sharp');
@@ -10,12 +9,13 @@ function labelsOf(note) {
 }
 
 function noteContext(note) {
-  const { id, status, text, strokes, created, author, version, viewport, before, after, history } = publicNote(note);
+  const { id, status, text, strokes, created, author, version, viewport, before, after, history, anchor, aiRequestedAt } = publicNote(note);
   const labels = labelsOf(note);
   const anchors = [['stroke', strokes], ['label', labels]].flatMap(([kind, items]) =>
     items.flatMap(({ witness }, index) => witness ? [{ kind, index, ...witness }] : []));
+  if (anchor) anchors.push({ kind: 'widget', ...anchor });
   return { id, status, text, labels, anchors, author, version, createdAt: created,
-    updatedAt: history.at(-1)?.at ?? created, viewport, before, after, history };
+    updatedAt: history.at(-1)?.at ?? created, viewport, before, after, history, aiRequestedAt };
 }
 
 function svgText(text) {
@@ -23,8 +23,7 @@ function svgText(text) {
     .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
 
-async function exportSnapshot(file, note, kind) {
-  const bytes = await readFile(file);
+async function exportSnapshot(bytes, note, kind) {
   const labels = kind === 'before' ? labelsOf(note) : [];
   if (kind !== 'before' || (!note.strokes.length && !labels.length)) return bytes;
   const { width, height } = note.before;
@@ -56,7 +55,7 @@ function markdownText(value) {
     .replace(/[\\`*_{}\[\]()#!|~]/g, '\\$&');
 }
 
-function packetZip(session, version, snapshotPath, signal) {
+function packetZip(session, version, snapshotBytes, signal) {
   const zip = new ZipFile();
   zip.on('error', error => zip.outputStream.destroy(error));
   const previewMode = session.local ? 'Local' : 'Live URL';
@@ -82,7 +81,7 @@ function packetZip(session, version, snapshotPath, signal) {
     if (note.createdAt) markdown.push(`- Created: ${note.createdAt}`);
     for (const event of note.history) {
       const detail = event.summary || event.feedback;
-      markdown.push(`- ${event.at} · ${event.by} · ${event.evidence ? 'attached evidence' : `${event.from} → ${event.to}`}` +
+      markdown.push(`- ${event.at} · ${event.reviewerName ? markdownText(event.reviewerName) : event.by} · ${event.evidence ? 'attached evidence' : `${event.from} → ${event.to}`}` +
         (detail ? ` · ${markdownText(detail).replace(/\s+/g, ' ')}` : ''));
     }
     markdown.push('');
@@ -93,10 +92,11 @@ function packetZip(session, version, snapshotPath, signal) {
   for (const [index, note] of notes.entries()) {
     for (const kind of ['before', 'after']) {
       if (!note[kind]) continue;
-      const file = snapshotPath(session, note[kind].id);
       zip.addReadStreamLazy(note[kind].file, { compress: false }, callback => {
         if (signal.aborted) return callback(signal.reason);
-        exportSnapshot(file, session.notes[index], kind).then(bytes => {
+        const image = snapshotBytes(session, note[kind].id);
+        if (!image) return callback(Error('A saved snapshot is missing.'));
+        exportSnapshot(image, session.notes[index], kind).then(bytes => {
           if (signal.aborted) callback(signal.reason);
           else callback(null, Readable.from([bytes]));
         }, callback);

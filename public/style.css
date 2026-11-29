@@ -152,7 +152,7 @@ legend { padding: 0; margin-bottom: 7px; }
 .panel-help input, .panel-help textarea { font-size: .8rem; margin-bottom: 9px; }
 .panel-help textarea { font-family: ui-monospace, Consolas, monospace; overflow-wrap: anywhere; }
 .panel-help .button { margin-bottom: 9px; }
-.notes-panel { display: flex; flex: 1; flex-direction: column; min-height: 0; }
+.notes-panel { display: flex; flex: 1 0 auto; flex-direction: column; }
 .notes-head { padding: 14px 15px 11px; }
 .notes-head p { color: var(--muted); font-size: .8rem; margin-top: 3px; }
 .filters { margin: 0 15px 6px; display: flex; gap: 3px; padding: 3px; border: 1px solid var(--rule); border-radius: 6px; background: var(--desk); }
@@ -160,7 +160,7 @@ legend { padding: 0; margin-bottom: 7px; }
 .filters button[aria-pressed="true"] { border-color: var(--control); background: var(--paper); font-weight: 700; color: var(--ink); }
 .filters button:hover { color: var(--ink); text-decoration: underline; }
 #search { width: calc(100% - 30px); margin: 4px 15px 6px; padding: 6px 9px; font-size: .81rem; }
-.notes { flex: 1; min-height: 95px; overflow: auto; overscroll-behavior: contain; padding: 3px 15px; }
+.notes { flex: 1; min-height: 95px; max-height: 56svh; overflow: auto; overscroll-behavior: contain; padding: 3px 15px; }
 .notes:focus-visible { outline-offset: -3px; }
 .empty-notes { padding: 20px 10px; color: var(--muted); text-align: center; font-size: .83rem; }
 .empty-notes strong { display: block; margin: 3px 0; color: var(--ink); font-size: .9rem; }
@@ -178,7 +178,7 @@ legend { padding: 0; margin-bottom: 7px; }
 .note-form textarea { min-height: 58px; max-height: 140px; font-size: .87rem; }
 .form-label, .note-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; }
 .note-actions { margin-top: 8px; }
-.note-actions .button { margin-left: auto; }
+.note-actions .button:first-of-type { margin-left: auto; }
 #stroke-status, .note-form .error { margin-top: 5px; }
 
 dialog { width: min(690px, calc(100% - 24px)); max-height: min(92dvh, 900px); padding: 0; border: 1px solid var(--control); border-radius: 10px; color: var(--ink); background: var(--paper); box-shadow: 0 14px 55px #0003; overflow: auto; }
@@ -252,9 +252,7 @@ dialog::backdrop { background: #0009; }
 #capture-preview .snapshot-image { margin: auto; max-width: 100%; align-self: center; }
 #toast { position: fixed; z-index: 5; right: 14px; bottom: 14px; max-width: min(390px, calc(100% - 28px)); padding: 10px 14px; border-radius: 6px; background: var(--ink); color: var(--paper); font-size: .85rem; }
 #toast:empty { display: none; }
-body.capturing #toast { display: none; }
 .packet-banner { position: fixed; z-index: 5; right: 14px; bottom: 58px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; max-width: min(390px, calc(100% - 28px)); padding: 10px 14px; border: 1px solid var(--rule); border-radius: 6px; background: var(--paper); box-shadow: 0 4px 16px #0002; font-size: .85rem; }
-body.capturing .packet-banner { display: none; }
 
 body.preview-fullscreen { overflow: hidden; }
 body.preview-fullscreen :is(.top, .skip-link, .preview-toolbar) { display: none; }
@@ -262,13 +260,10 @@ body.preview-fullscreen .workspace { position: fixed; inset: 0; max-width: none;
 body.preview-fullscreen .preview-panel { border: 0; border-radius: 0; }
 body.preview-fullscreen .preview-stage { flex: 1; height: auto; }
 
-.review-panel:has(.panel-help[open]) .notes-panel { min-height: 215px; }
 @media (max-width: 800px) {
   .home { gap: 28px; }
   .workspace { height: auto; min-height: 0; grid-template-columns: 1fr; gap: 10px; padding: 10px; }
   .preview-stage { flex: none; height: clamp(230px, 48svh, 540px); }
-  .notes { max-height: 56svh; }
-  .notes-panel { min-height: 150px; }
 }
 @media (max-width: 635px) {
   .header-inner { flex-wrap: wrap; gap: 7px 12px; padding-block: 9px; }
@@ -292,7 +287,6 @@ body.preview-fullscreen .preview-stage { flex: 1; height: auto; }
   .brand img { width: 116px; }
 }
 
-body.capturing :is(.preview-wrap canvas, .marker-notice, .text-layer, .review-panel, .live-drafts) { visibility: hidden; pointer-events: none; }
 
 .snapshot .legacy-drawing { width: 100%; height: auto; background: var(--desk); border: 1px solid var(--rule); border-radius: 5px; }
 

@@ -85,7 +85,6 @@
   }
 
   const parentWindow = window.parent;
-  if (parentWindow === window) return;
   if (document.documentElement.hasAttribute('data-preview-error')) {
     parentWindow.postMessage({ type: 'scopeshield:upstream-error' }, location.origin);
     return;
@@ -136,6 +135,9 @@
       if (names.length) parts.push(names);
     }
     if (parts.length) return fingerprint(parts);
+    // Empty space can hit a container whose heading is nested inside it.
+    const heading = target.querySelector('h1')?.textContent.trim().replace(/\s+/g, ' ').slice(0, 160);
+    if (heading) return fingerprint([document.title, heading]);
   }
 
   function isVisibleAt(target, x, y) {
@@ -196,9 +198,28 @@
       target.offset.every(value => Number.isFinite(value) && value >= 0 && value <= 100);
   }
 
+  if (parentWindow === window) {
+    window.siteNoteLocateEvidence = witness => {
+      const target = findTarget(witness);
+      if (!target) return false;
+      target.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' });
+      return !!resolveLiveTarget(witness);
+    };
+    return;
+  }
+
   window.addEventListener('message', event => {
     if (event.source !== parentWindow || !event.data) return;
     if (notebookOrigin && event.origin !== notebookOrigin) return;
+    if (event.data.type === 'scopeshield:snapshot') {
+      if (!notebookOrigin || event.origin !== location.origin || typeof event.data.id !== 'string') return;
+      const { id } = event.data;
+      import(location.origin + prefix + '/__sitenote/dom-snapshot.js')
+        .then(module => module.viewportSnapshot())
+        .catch(() => null)
+        .then(image => parentWindow.postMessage({ type: 'scopeshield:snapshot-result', id, image }, notebookOrigin));
+      return;
+    }
     if (event.data.type === 'scopeshield:clear-selection') {
       window.getSelection()?.removeAllRanges();
       return;

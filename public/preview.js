@@ -10,6 +10,8 @@ function createPreview({ changed, moved, resized, notify, health, editingText, l
   let upstreamError = false;
   let checkSignature, checkSequence = 0, checkKeys = new Map(), matched = new Map();
   let page = '', focus, watchGeneration = 0;
+  let shownNote, cleared, undoTimer;
+  let canvasNotes = [], hiddenNotes = new Set(), offscreenNotes = false;
   const pct = value => Math.round(Math.max(0, Math.min(100, value)) * 100) / 100;
   const text = createTextAnnotations({ locate, viewport, pct, notify, moved, tell, changed: () => { update(); changed(); } });
 
@@ -23,6 +25,31 @@ function createPreview({ changed, moved, resized, notify, health, editingText, l
   }
 
   function available() { return !!url && ready && !upstreamError; }
+
+  function takeSnapshot() {
+    if (!local || !available()) return Promise.resolve(null);
+    const id = crypto.randomUUID();
+    const current = generation;
+    return new Promise(resolve => {
+      const finish = image => {
+        clearTimeout(timer);
+        window.removeEventListener('message', receive);
+        resolve(generation === current ? image : null);
+      };
+      const timer = setTimeout(() => finish(null), 5000);
+      function receive(event) {
+        if (event.source !== frame.contentWindow || event.origin !== 'null' ||
+            event.data?.type !== 'scopeshield:snapshot-result' || event.data.id !== id) return;
+        const image = event.data.image;
+        finish(image && typeof image.url === 'string' && image.url.length <= 1048599 &&
+          /^data:image\/webp;base64,[A-Za-z0-9+/]+={0,2}$/.test(image.url) &&
+          Number.isInteger(image.width) && Number.isInteger(image.height) &&
+          image.width > 0 && image.height > 0 && Math.max(image.width, image.height) <= 1600 ? image : null);
+      }
+      window.addEventListener('message', receive);
+      tell('snapshot', { id });
+    });
+  }
   function canDraw() { return available() && !!context; }
 
   function sameSize(a, b) { return a && b && a.width === b.width && a.height === b.height; }
@@ -102,17 +129,25 @@ function createPreview({ changed, moved, resized, notify, health, editingText, l
     controls('marker-tools').hidden = !marker;
     controls('marker').disabled = !available() && !strokes.length;
     controls('marker-undo').disabled = !strokes.length;
-    controls('marker-clear').disabled = !strokes.length;
     const notice = controls('marker-notice');
     let blocked = '';
     if (marker && !drawing) {
       blocked = !url || upstreamError ? 'Reconnect the preview before drawing.' :
         !ready ? 'Wait for the preview to load before drawing.' : 'The drawing surface is unavailable.';
     }
-    notice.hidden = !blocked;
-    if (notice.textContent !== blocked) notice.textContent = blocked;
     const visible = visibleStrokes().length;
-    const otherMarks = strokes.length > visible || text.draft().length > text.read().length;
+    const draftLabels = text.draft().length;
+    const hasMarks = strokes.length || draftLabels || canvasNotes.length;
+    if (hasMarks) cleared = undefined;
+    const clearButton = controls('clear-canvas');
+    clearButton.disabled = !hasMarks && !cleared;
+    clearButton.textContent = cleared ? 'Undo clear' : 'Clear canvas';
+    clearButton.title = cleared ? 'Restore the marks you just cleared' : 'Clear draft marks and hide shown note markup';
+    const otherMarks = strokes.length > visible || draftLabels > text.read().length;
+    const message = blocked || (available() ? (otherMarks ? 'Some draft marks are hidden in this view.' :
+      offscreenNotes ? 'Some open notes are outside this view. Use Notes to find them.' : '') : '');
+    notice.hidden = !message;
+    if (notice.textContent !== message) notice.textContent = message;
     controls('discard-hidden-marks').hidden = !otherMarks || !available();
     const label = otherMarks ? 'Other draft marks are hidden in this view. A new snapshot includes the marks visible here.' :
       visible ? `${visible} ${visible === 1 ? 'mark' : 'marks'} in this view.` :
@@ -259,10 +294,10 @@ function createPreview({ changed, moved, resized, notify, health, editingText, l
         stroke.witness = event.data.witness;
         stroke.occluded = event.data.visible === false;
         update();
-        moved();
+        changed();
       } else if (typeof event.data.id === 'string' && text.anchorReady(event.data)) {
         update();
-        moved();
+        changed();
       }
     }
     if (event.data.type !== 'scopeshield:anchor-move' || !Array.isArray(event.data.changes)) return;
@@ -347,10 +382,7 @@ function createPreview({ changed, moved, resized, notify, health, editingText, l
     ready = true;
     if (navigation) invalidate();
     tell('watch-page', { generation: watchGeneration });
-    for (const stroke of strokes) {
-      if (stroke.witness?.context) tell('restore-anchor', { target: { ...stroke.witness, id: stroke.id } });
-    }
-    text.restoreAnchors();
+    restoreAnchors();
     health();
     update();
     moved();
@@ -362,7 +394,34 @@ function createPreview({ changed, moved, resized, notify, health, editingText, l
     update();
     changed();
   };
-  controls('marker-clear').onclick = () => clear();
+  controls('clear-canvas').onclick = () => {
+    clearTimeout(undoTimer);
+    if (cleared) {
+      const previous = cleared;
+      cleared = undefined;
+      const sameView = previous.generation === generation && mode !== 'browse';
+      strokes = previous.strokes.map(stroke => ({ ...stroke, missing: !!stroke.witness?.context,
+        stale: stroke.stale || (!stroke.witness?.context && !sameView) }));
+      shownNote = previous.shownNote;
+      hiddenNotes = previous.hiddenNotes;
+      text.restore(previous.labels, sameView);
+      restoreAnchors();
+      update();
+      changed();
+      liveChanged();
+      return;
+    }
+    const previous = { strokes, labels: text.draft(), shownNote, generation, hiddenNotes };
+    hiddenNotes = new Set([...hiddenNotes, ...canvasNotes]);
+    canvasNotes = [];
+    shownNote = undefined;
+    clear();
+    text.clear();
+    cleared = previous;
+    update();
+    liveChanged();
+    undoTimer = setTimeout(() => { cleared = undefined; update(); }, 10000);
+  };
   controls('discard-hidden-marks').onclick = () => {
     const visible = new Set(visibleStrokes());
     const labels = new Set(text.visibleIds());
@@ -408,6 +467,13 @@ function createPreview({ changed, moved, resized, notify, health, editingText, l
     }));
   }
 
+  function restoreAnchors() {
+    for (const stroke of strokes) {
+      if (stroke.witness?.context && !stroke.stale) tell('restore-anchor', { target: { ...stroke.witness, id: stroke.id } });
+    }
+    text.restoreAnchors();
+  }
+
   function liveStrokes() {
     const visible = new Set(visibleStrokes());
     return strokes.flatMap(stroke => {
@@ -418,8 +484,18 @@ function createPreview({ changed, moved, resized, notify, health, editingText, l
     });
   }
 
-  return { frame, viewport, setSource, setMode, drawing, generation: () => generation,
+  return { frame, viewport, setSource, setMode, drawing, takeSnapshot, generation: () => generation,
     isReady: available, error: () => upstreamError,
+    shownNote: () => shownNote,
+    showNote(id) { shownNote = id; if (id) hiddenNotes.delete(id); changed(); },
+    hiddenNotes: () => [...hiddenNotes],
+    restoreHiddenNotes(ids) { hiddenNotes = new Set(ids); },
+    setCanvasNotes(ids, offscreen) {
+      if (offscreen === offscreenNotes && ids.join() === canvasNotes.join()) return;
+      canvasNotes = ids;
+      offscreenNotes = offscreen;
+      update();
+    },
     textAnnotations: text.read, textDraft: text.draft, restoreText: text.restore,
     captureIds: () => ({ strokes: visibleStrokes().map(stroke => stroke.id), labels: text.visibleIds() }),
     clearCaptured({ strokes, labels }) { clear(strokes); text.clear(labels); },

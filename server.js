@@ -7,6 +7,8 @@ const { createHash, randomUUID } = require('node:crypto');
 const { isIP } = require('node:net');
 const { pipeline } = require('node:stream/promises');
 const path = require('node:path');
+const { notifyOpenCode } = require('./opencode-handoff');
+const { replaySnapshot, ReplayBusyError } = require('./replay-snapshot');
 
 const app = express();
 const file = process.env.DATA_FILE || path.join(__dirname, 'data.json');
@@ -28,6 +30,10 @@ function sendLive(client, message) {
 
 function broadcast(session, message = '{"type":"changed"}', role) {
   for (const client of wss.clients) {
+    if (client.reviewId === session.owner && client.role === 'guest' && !store.find(client.guestKey)) {
+      client.close(4003, 'Client access ended');
+      continue;
+    }
     if (client.reviewId === session.owner && (!role || client.role === role)) sendLive(client, message);
   }
 }
@@ -47,6 +53,7 @@ function notifyPacket(session, visit) {
 function subscribe(client, session, role) {
   client.reviewId = session.owner;
   client.role = role;
+  if (role === 'guest') client.guestKey = session.guest;
   client.alive = true;
   client.on('error', () => client.terminate());
   client.on('pong', () => { client.alive = true; });
@@ -98,15 +105,20 @@ function subscribe(client, session, role) {
   });
 }
 
+const widgetId = session => createHash('sha256').update('widget:' + session.owner).digest('hex').slice(0, 32);
+
 function view(session, role) {
   return {
     name: session.name,
-    url: session.local ? (relay.online(session.previewId) ? '/preview/' + (session.previewAccessId ?? session.previewId) + '/' : '') : session.url,
+    url: session.local ? (relay.online(session.previewId) ? '/preview/' +
+      ((role === 'guest' && session.guestPreviewId) || session.previewAccessId || session.previewId) + '/' : '') : session.url,
     local: session.local,
+    mode: session.mode ?? 'client',
     notes: session.notes.map(publicNote),
     role,
     draftId: createHash('sha256').update(session[role]).digest('hex').slice(0, 32),
-    ...(role === 'owner' ? { guest: session.guest ?? null, port: session.port, previewId: session.previewId } : {})
+    ...(role === 'owner' ? { guest: session.guest ?? null, guestExpiresAt: session.guestExpiresAt,
+      port: session.port, previewId: session.previewId, widgetId: session.local ? undefined : widgetId(session) } : {})
   };
 }
 
@@ -174,15 +186,47 @@ app.get(['/preview/:id/__sitenote/preview-hook.js', '/preview/:id/__scopeshield/
   if (req.get('Origin') === 'null') res.set('Access-Control-Allow-Origin', 'null');
   res.sendFile(path.join(publicDir, 'preview-hook.js'));
 });
+const browserBuild = (entry, format) => require('esbuild').buildSync({
+  entryPoints: [path.join(publicDir, entry)], bundle: true, platform: 'browser', format, write: false
+}).outputFiles[0].text;
+const domSnapshot = browserBuild('dom-snapshot.js', 'esm');
+const widgetBundle = browserBuild('sitenote-widget.js', 'iife');
+app.get('/sitenote-widget.js', (_req, res) => res.type('js').send(widgetBundle));
+app.get('/preview/:id/__sitenote/dom-snapshot.js', (req, res) => {
+  if (!store.findPreviewAccess(req.params.id) || req.get('Origin') !== 'null') return res.sendStatus(404);
+  res.set('Access-Control-Allow-Origin', 'null').set('Cache-Control', 'no-store').type('js').send(domSnapshot);
+});
 app.all(['/preview/:id/*path', '/preview/:id/'], relay.admit,
   express.raw({ type: () => true, limit: '4mb', inflate: false }), relay.preview);
+
+app.options('/api/widget/:id/notes', (req, res) => {
+  const origin = req.get('Origin');
+  if (!origin || !/^https:\/\//.test(origin)) return res.sendStatus(403);
+  res.vary('Origin').set('Access-Control-Allow-Origin', origin)
+    .set('Access-Control-Allow-Headers', 'Authorization, Content-Type')
+    .set('Access-Control-Allow-Methods', 'POST').sendStatus(204);
+});
+app.post('/api/widget/:id/notes', (req, res, next) => {
+  const origin = req.get('Origin');
+  if (origin && /^https:\/\//.test(origin)) res.vary('Origin').set('Access-Control-Allow-Origin', origin);
+  const key = /^Bearer ([\w-]{24})$/.exec(req.get('Authorization') || '')?.[1];
+  const session = key && store.find(key);
+  if (!session || session.local || key !== session.guest || widgetId(session) !== req.params.id ||
+      new URL(session.url).origin !== origin) throw new ReviewError(403, 'Use the current widget invitation on the configured staging site.');
+  req.review = session;
+  next();
+}, express.json({ limit: '1200kb' }), (req, res) => {
+  if (!req.body || Array.isArray(req.body)) throw new ReviewError(400, 'Send a valid JSON request.');
+  if (store.find(req.review.guest) !== req.review) throw new ReviewError(409, 'The review changed. Try again.');
+  respond(res, store.add(req.review, 'guest', req.body, { widget: true }));
+});
 
 app.use((req, res, next) => {
   const prefix = notebookPrefixes.find(value => req.url.startsWith(value + '/'));
   if (prefix) req.url = req.url.slice(prefix.length);
   res.set('Content-Security-Policy', "default-src 'self'; style-src 'self'; img-src 'self' blob: data:; media-src 'self' blob:; frame-src 'self' https:; frame-ancestors 'none'; base-uri 'none'; object-src 'none'; form-action 'self'");
   res.set('Cache-Control', 'no-store');
-  if (req.method === 'POST') {
+  if (req.method === 'POST' || req.method === 'DELETE') {
     const origin = req.get('Origin');
     if (origin && !sameHost(origin, req)) throw new ReviewError(403, 'Open the notebook directly to make changes.');
   }
@@ -199,7 +243,7 @@ const bridgeBundle = require('esbuild').buildSync({
 app.get('/bridge.js', (_req, res) => res.type('js').send(bridgeBundle));
 
 app.use('/api', express.json({ limit: '1200kb' }), (req, _res, next) => {
-  if (req.method === 'POST' && (!req.body || Array.isArray(req.body) || typeof req.body !== 'object')) {
+  if ((req.method === 'POST' || req.method === 'DELETE') && (!req.body || Array.isArray(req.body) || typeof req.body !== 'object')) {
     throw new ReviewError(400, 'Send a valid JSON request.');
   }
   next();
@@ -208,13 +252,15 @@ app.post('/api/sessions', (req, res) => {
   const name = typeof req.body.name === 'string' ? req.body.name.trim() : '';
   if (!name || name.length > 80) throw new ReviewError(400, 'Enter a project name between 1 and 80 characters.');
   const source = req.body.source ?? (req.body.url ? 'url' : 'local');
+  const mode = req.body.mode === undefined ? 'client' : req.body.mode;
+  if (!['client', 'solo'].includes(mode)) throw new ReviewError(400, 'Choose a notebook mode.');
   if (!['url', 'local'].includes(source)) throw new ReviewError(400, 'Choose a preview source.');
   const url = source === 'url' ? publicUrl(req.body.url, req.get('Host')) : '';
   const port = source === 'local' ? (req.body.port ?? 8000) : undefined;
   if (source === 'local' && (!Number.isInteger(port) || port < 1 || port > 65535)) {
     throw new ReviewError(400, 'Enter a local port between 1 and 65535.');
   }
-  res.json(store.create({ name, url, port, operationId: req.body.operationId }));
+  res.json(store.create({ name, url, port, mode, operationId: req.body.operationId }));
 });
 const mcpScript = path.join(__dirname, 'mcp-server.js');
 const loopbackHosts = ['localhost', '127.0.0.1', '::1', '[::1]'];
@@ -231,21 +277,47 @@ app.get('/api/session/:key/mcp-launcher', review, (req, res) => {
     target: 'node22', format: 'cjs', write: false, minify: true }).outputFiles[0].text;
   res.attachment('sitenote-mcp.cjs').type('application/octet-stream').send(mcpBundle);
 });
-app.get('/api/session/:key/snapshots/:id', review, (req, res, next) => {
-  const image = store.snapshotPath(req.review, req.params.id);
+app.get('/api/session/:key/snapshots/:id', review, (req, res) => {
+  const image = store.snapshotBytes(req.review, req.params.id);
   if (!image) throw new ReviewError(404, 'This snapshot could not be found.');
-  res.type('webp').set('Cache-Control', 'no-store');
-  res.sendFile(image, { cacheControl: false }, error => { if (error) next(error); });
+  res.type('webp').set('Cache-Control', 'no-store').send(image);
 });
 function respond(res, result) {
   if (result.session) broadcast(result.session);
   res.json({ note: publicNote(result.note), replayed: !!result.replayed });
 }
-app.post('/api/session/:key/notes', review, (req, res) => respond(res, store.add(req.review, req.role, req.body)));
+async function respondAi(req, res, result) {
+  if (result.session) broadcast(result.session);
+  let { note } = result;
+  const delivery = result.replayed ? (note.aiAcceptedAt ? 'accepted' : 'queued') :
+    await notifyOpenCode(req.review.owner, note.id);
+  if (!result.replayed && delivery === 'accepted') {
+    const accepted = store.acceptAi(req.review.owner, note.id, note.aiRequestId);
+    if (!accepted.note) throw new ReviewError(404, 'This review note was deleted.');
+    note = accepted.note;
+    if (accepted.session) broadcast(accepted.session);
+  }
+  res.json({ note: publicNote(note), replayed: !!result.replayed, delivery });
+}
+app.post('/api/session/:key/notes', review, (req, res) => {
+  const result = store.add(req.review, req.role, req.body);
+  if (req.role === 'owner' && req.body.sendToAi === true) return respondAi(req, res, result);
+  respond(res, result);
+});
+app.post('/api/session/:key/notes/:id/ai', review, (req, res) => {
+  if (req.role !== 'owner') throw new ReviewError(403, 'Only the developer can queue a note for AI.');
+  return respondAi(req, res, store.requestAi(req.review, req.params.id, req.body));
+});
 app.post('/api/session/:key/notes/:id', review, (req, res) => respond(res, store.transition(req.review, req.role, req.params.id, req.body)));
+app.delete('/api/session/:key/notes/:id', review, (req, res) => {
+  if (req.role !== 'owner') throw new ReviewError(403, 'Only the developer can delete a note.');
+  const next = store.deleteNote(req.review, req.params.id, req.body?.version);
+  if (next) broadcast(next);
+  res.json({ deleted: true });
+});
 app.post('/api/session/:key/client-access', review, (req, res) => {
   if (req.role !== 'owner') throw new ReviewError(403, 'Only the developer can change access.');
-  const next = store.setClientAccess(req.review, req.body.action, req.body.guest);
+  const next = store.setClientAccess(req.review, req.body.action, req.body.guest, req.body.expiresInDays);
   if (next !== req.review) {
     if (!next.guest) {
       for (const client of wss.clients) {
@@ -254,11 +326,11 @@ app.post('/api/session/:key/client-access', review, (req, res) => {
     }
     broadcast(next, undefined, 'owner');
   }
-  res.json({ guest: next.guest });
+  res.json({ guest: next.guest, guestExpiresAt: next.guestExpiresAt });
 });
 app.get('/api/dev/review', developer, (req, res) => {
   const session = req.review;
-  res.json({ projectName: session.name, previewMode: session.local ? 'Local' : 'Live URL',
+  res.json({ projectName: session.name, notebookMode: session.mode ?? 'client', previewMode: session.local ? 'Local' : 'Live URL',
     bridgeStatus: session.local ? (relay.online(session.previewId) ? 'connected' : 'offline') : 'not_applicable',
     notes: session.notes.map(noteContext) });
 });
@@ -267,16 +339,35 @@ app.get('/api/dev/notes/:id/snapshots/:snapshotId', developer, async (req, res) 
   const note = findNote(req.review, req.params.id);
   const { snapshotId } = req.params;
   const kind = note.before?.id === snapshotId ? 'before' : 'after';
-  const file = (kind === 'before' || note.history.some(event => event.snapshot?.id === snapshotId)) &&
-    store.snapshotPath(req.review, snapshotId);
-  if (!file) throw new ReviewError(404, 'This snapshot could not be found.');
+  const image = (kind === 'before' || note.history.some(event => event.snapshot?.id === snapshotId)) &&
+    store.snapshotBytes(req.review, snapshotId);
+  if (!image) throw new ReviewError(404, 'This snapshot could not be found.');
   if (snapshotRenders >= 4) throw new ReviewError(429, 'Snapshot export is busy. Try again.');
   snapshotRenders++;
-  try { res.type('webp').send(await exportSnapshot(file, note, kind)); }
+  try { res.type('webp').send(await exportSnapshot(image, note, kind)); }
   finally { snapshotRenders--; }
 });
-app.post('/api/dev/notes/:id/fix', developer, (req, res) => respond(res,
-  store.transition(req.review, 'owner', req.params.id, { ...req.body, status: 'fixed' }, { agent: true })));
+app.post('/api/dev/notes/:id/fix', developer, async (req, res) => {
+  const data = { ...req.body, status: 'fixed' };
+  if (data.autoSnapshot !== undefined && typeof data.autoSnapshot !== 'boolean') throw new ReviewError(400, 'Choose whether to capture automatically.');
+  if (data.autoSnapshot && data.snapshot !== undefined) throw new ReviewError(400, 'Choose automatic capture or provide an after image.');
+  let autoEvidence;
+  if (data.autoSnapshot) {
+    const note = findNote(req.review, req.params.id);
+    if (req.review.local && relay.online(req.review.previewId) && note.version === data.version &&
+        (note.status === 'open' || (note.status === 'fixed' && !note.after)) &&
+        typeof data.fixSummary === 'string' && data.fixSummary.trim() && data.fixSummary.trim().length <= 500 &&
+        typeof data.operationId === 'string' && /^[\w-]{16,80}$/.test(data.operationId)) {
+      try { autoEvidence = await replaySnapshot(req.review, note, server.address().port); }
+      catch (error) {
+        if (error instanceof ReplayBusyError) throw new ReviewError(429, error.message);
+        // Keep the fix waiting for evidence when the saved view cannot be reproduced.
+      }
+    }
+  }
+  const current = store.find(req.review.owner);
+  respond(res, store.transition(current, 'owner', req.params.id, data, { agent: true, autoEvidence }));
+});
 app.get('/api/session/:key/packet', review, async (req, res) => {
   if (req.role !== 'owner') throw new ReviewError(403, 'Use the developer review link to download a packet.');
   const session = req.review;
@@ -293,7 +384,7 @@ app.get('/api/session/:key/packet', review, async (req, res) => {
   packetTransfers.add(session.owner);
   try {
     res.attachment('sitenote-feedback' + (version ? '-' + version.slice(0, 10) : '') + '.zip');
-    await pipeline(packetZip(session, version, store.snapshotPath, controller.signal), res);
+    await pipeline(packetZip(session, version, store.snapshotBytes, controller.signal), res);
     if (version) store.recordPacket(session.owner, version);
   } catch (error) {
     if (!controller.signal.aborted || res.writableFinished) console.error('Feedback packet export failed', error.code || error.name);
@@ -316,7 +407,16 @@ app.use((error, req, res, next) => {
 });
 
 const port = process.env.PORT || 3000;
-const server = app.listen(port, () => console.log('SiteNote listening on ' + port));
+const server = app.listen(port, error => {
+  if (error) {
+    console.error(error.code === 'EADDRINUSE' ?
+      'SiteNote could not start because port ' + port + ' is already in use. Set PORT to a free port.' :
+      'SiteNote could not start: ' + error.message);
+    process.exitCode = 1;
+    return;
+  }
+  console.log('SiteNote listening on ' + server.address().port);
+});
 server.requestTimeout = 30000;
 server.on('upgrade', (req, socket, head) => {
   let url;
@@ -337,7 +437,8 @@ server.on('upgrade', (req, socket, head) => {
 });
 setInterval(() => {
   for (const client of wss.clients) {
-    if (!client.alive) client.terminate();
+    if (client.role === 'guest' && !store.find(client.guestKey)) client.close(4003, 'Client access ended');
+    else if (!client.alive) client.terminate();
     else if (client.readyState === WebSocket.OPEN) {
       client.alive = false;
       client.ping();
