@@ -16,6 +16,13 @@ function developerReview(store, owner, bridgeOnline, broadcast) {
       if (!note) throw new ReviewError(404, 'This review item could not be found.');
       return noteContext(note);
     },
+    snapshot(id, type) {
+      const session = current();
+      const note = session.notes.find(item => item.id === id);
+      const image = note && ['before', 'after'].includes(type) && note[type] && store.snapshotBytes(session, note[type].id);
+      if (!image) throw new ReviewError(404, 'This snapshot could not be found.');
+      return { data: Buffer.from(image).toString('base64') };
+    },
     fix(id, body) {
       const result = store.transition(current(), 'owner', id, agentFixInput(body), { agent: true });
       if (result.session) broadcast(result.session);

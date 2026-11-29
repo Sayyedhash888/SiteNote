@@ -1,5 +1,6 @@
 import { downloadSnapshot, loadSnapshot, prepareSnapshot } from './local-snapshots';
 import { viewportSnapshot } from './dom-snapshot';
+import { captureDomContext } from './dom-context';
 
 const script = document.currentScript;
 const review = script?.dataset.review;
@@ -106,7 +107,7 @@ function mount() {
     const box = bounds();
     const points = box ? [[box[0], box[1]], [box[2], box[1]], [box[2], box[3]], [box[0], box[3]], [box[0], box[1]]]
       .map(([x, y]) => [pct(x, viewport.width), pct(y, viewport.height)]) : undefined;
-    const anchor = points && path.length <= 32 ? { path, page: location.pathname, tag: target.localName, elementId: target.id.slice(0, 120) } : undefined;
+    const anchor = points && path.length <= 32 ? { path, page: location.pathname, tag: target.localName.toLowerCase(), elementId: target.id.slice(0, 120), dom_context: captureDomContext(target) } : undefined;
     const details = { text, viewport, strokes: points ? [{ size: 0.5, points }] : [], anchor };
     const signature = JSON.stringify(details);
     send.disabled = true;

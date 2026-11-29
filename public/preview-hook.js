@@ -1,3 +1,5 @@
+import { captureDomContext } from './dom-context';
+
 (() => {
   const prefix = /^\/preview\/[\w-]+/.exec(location.pathname)?.[0];
   const original = document.currentScript?.src && new URL(document.currentScript.src).searchParams.get('anchor');
@@ -156,8 +158,10 @@
       path.unshift(Array.prototype.indexOf.call(node.parentElement.children, node));
     }
     if (path.length > 32) return;
+    const dom_context = captureDomContext(target);
     return {
       path, key: targetKey(target), context: targetContext(target), page: currentPage(),
+      ...(dom_context ? { dom_context } : {}),
       point: [px / innerWidth * 100, py / innerHeight * 100].map(rounded),
       offset: [(px - rect.left) / rect.width * 100, (py - rect.top) / rect.height * 100].map(rounded),
       size: [rect.width, rect.height].map(rounded),

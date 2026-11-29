@@ -6,7 +6,7 @@ function textResult(data) {
   return { structuredContent: data, content: [{ type: 'text', text: JSON.stringify(data, null, 2) }] };
 }
 
-function createReviewMcp({ review, note, fix }) {
+function createReviewMcp({ review, note, snapshot, fix }) {
   const server = new McpServer({ name: 'sitenote-dev', version: '1.0.0' });
   const read = (description, inputSchema) => ({ description, inputSchema, annotations: { readOnlyHint: true } });
   const noteId = z.string().min(1).max(80);
@@ -22,15 +22,23 @@ function createReviewMcp({ review, note, fix }) {
     const notes = saved.filter(note => status === 'all' || status === note.status).map(note => ({
       id: note.id, status: note.status, text: note.text, labels: note.labels.map(label => label.text),
       createdAt: note.createdAt, version: note.version, aiRequestedAt: note.aiRequestedAt,
-      hasBeforeSnapshot: !!note.before, hasAfterSnapshot: !!note.after
+      hasBeforeSnapshot: !!note.before, hasAfterSnapshot: !!note.after,
+      has_before_snapshot: !!note.before?.bytes, has_after_snapshot: !!note.after?.bytes,
+      ...(note.anchors.some(anchor => anchor.dom_context) ? { dom_context: note.anchors.flatMap(anchor => anchor.dom_context ? [anchor.dom_context] : []) } : {})
     }));
     return textResult({ notes });
   });
   async function contextFor(id) {
-    return textResult(await note(id));
+    const item = await note(id);
+    return textResult({ ...item, has_before_snapshot: !!item.before?.bytes, has_after_snapshot: !!item.after?.bytes });
   }
   server.registerTool('get_note_context', read('Read a saved note, history, viewport and captured anchors, plus local snapshot metadata.', { noteId }),
     ({ noteId }) => contextFor(noteId));
+  server.registerTool('get_annotation_snapshot', read('Fetch the saved WebP image for a note when visual evidence is needed.',
+    { annotation_id: noteId, type: z.enum(['before', 'after']) }), async ({ annotation_id, type }) => {
+      const image = await snapshot(annotation_id, type);
+      return { content: [{ type: 'image', mimeType: 'image/webp', data: image.data }] };
+    });
   server.registerTool('get_ai_inbox', read('Retrieve the latest note explicitly sent to AI from SiteNote, including local snapshot metadata.', {}), async () => {
     const { notes } = await review();
     const latest = notes.filter(note => note.aiRequestedAt).sort((a, b) => b.aiRequestedAt.localeCompare(a.aiRequestedAt))[0];

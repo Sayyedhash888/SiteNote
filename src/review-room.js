@@ -291,6 +291,7 @@ export class ReviewRoomDO extends DurableObject {
 
   developer(session, [resource, id, action, extra], method, body) {
     const api = this.developerApi(session.owner);
+    if (method === 'GET' && resource === 'notes' && action === 'snapshot' && extra) return json(api.snapshot(id, extra));
     if (method === 'GET' && resource === 'review' && !id) return json(api.review());
     if (resource === 'notes' && !extra) {
       if (method === 'POST' && action === 'fix') return json(api.fix(id, body));

@@ -56,15 +56,42 @@ function withWitness(items, source) {
   return items.map((item, index) => {
     const witness = source[index]?.witness;
     if (!witness) return item;
-    const { point, offset, path, key, size, viewport, page, context } = witness;
+    const { point, offset, path, key, size, viewport, page, context, dom_context } = witness;
     if (!isPosition(point) || !isPosition(offset) || typeof key !== 'string' || !/^[0-9a-f]{8}$/.test(key) ||
         !Array.isArray(path) || path.length > 32 || !path.every(n => Number.isSafeInteger(n) && n >= 0 && n <= 100000) ||
         !Array.isArray(size) || size.length !== 2 || !size.every(n => Number.isFinite(n) && n > 0 && n <= 100000) ||
         !viewport || ![viewport.width, viewport.height].every(n => Number.isInteger(n) && n >= 1 && n <= 10000)) return item;
     const route = typeof page === 'string' && page.length <= 1024 && /^\/(?!\/)[^#?\\\s]*(?:#!?\/[^#?\\\s]*)?$/.test(page) ? { page } : {};
     const identity = typeof context === 'string' && /^[0-9a-f]{8}$/.test(context) ? { context } : {};
-    return { ...item, witness: { point, offset, path, key, size, viewport: readViewport(viewport), ...route, ...identity } };
+    const dom = readDomContext(dom_context);
+    return { ...item, witness: { point, offset, path, key, size, viewport: readViewport(viewport), ...route, ...identity, ...(dom ? { dom_context: dom } : {}) } };
   });
+}
+
+function readDomContext(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return;
+  const { selector, tag, text, attributes, bounding_box, viewport, computed_styles, outer_html_snippet } = value;
+  const short = (s, max) => typeof s === 'string' && s.length <= max;
+  const styles = ['display', 'position', 'width', 'height', 'margin', 'padding', 'fontSize', 'fontWeight', 'lineHeight', 'color', 'backgroundColor', 'flexDirection', 'gap', 'zIndex', 'overflow'];
+  if (!short(selector, 2048) || !short(tag, 64) || !/^[a-z][a-z0-9-]*$/.test(tag) || !short(text, 200) ||
+      !short(outer_html_snippet, 500) || !attributes || typeof attributes !== 'object' || Array.isArray(attributes) ||
+      Object.keys(attributes).length > 32 || !computed_styles || typeof computed_styles !== 'object' || Array.isArray(computed_styles) ||
+      !bounding_box || !['x', 'y', 'width', 'height'].every(k => Number.isFinite(bounding_box[k]) && Math.abs(bounding_box[k]) <= 1000000) ||
+      bounding_box.width < 0 || bounding_box.height < 0 || !viewport ||
+      ![viewport.width, viewport.height].every(n => Number.isInteger(n) && n >= 1 && n <= 10000)) return;
+  const attrs = {};
+  for (const [name, item] of Object.entries(attributes)) {
+    if (!/^(id|class|href|src|aria-label|data-[\w-]+)$/.test(name) || name.length > 128) return;
+    if (name === 'class') {
+      if (!Array.isArray(item) || item.length > 32 || !item.every(s => short(s, 128))) return;
+    } else if (!short(item, 256)) return;
+    attrs[name] = item;
+  }
+  if (Object.keys(computed_styles).some(name => !styles.includes(name)) ||
+      !styles.every(name => short(computed_styles[name], 128))) return;
+  return { selector, tag, text, attributes: attrs,
+    bounding_box: Object.fromEntries(['x', 'y', 'width', 'height'].map(k => [k, bounding_box[k]])),
+    viewport: readViewport(viewport), computed_styles: Object.fromEntries(styles.map(k => [k, computed_styles[k]])), outer_html_snippet };
 }
 
 function readLiveDraft(value) {
@@ -325,7 +352,8 @@ function createStore(storage, credential = id) {
           !path.every(index => Number.isSafeInteger(index) && index >= 0 && index <= 10000) ||
           typeof tag !== 'string' || !/^[a-z][a-z0-9-]{0,63}$/.test(tag) ||
           typeof elementId !== 'string' || elementId.length > 120) throw new ReviewError(400, 'Invalid widget anchor.');
-      anchor = { path, page, tag, elementId };
+      const dom = readDomContext(data.anchor.dom_context);
+      anchor = { path, page, tag, elementId, ...(dom ? { dom_context: dom } : {}) };
       contents.push(anchor);
     }
     op.hash = hash(JSON.stringify(contents));

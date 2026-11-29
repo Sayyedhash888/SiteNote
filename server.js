@@ -162,12 +162,13 @@ app.get(['/preview/:id/__sitenote/preview-hook.js', '/preview/:id/__scopeshield/
   if (!session) return res.sendStatus(404);
   if (!relay.online(session.previewId)) return res.sendStatus(503);
   if (req.get('Origin') === 'null') res.set('Access-Control-Allow-Origin', 'null');
-  res.sendFile(path.join(publicDir, 'preview-hook.js'));
+  res.type('js').send(previewHook);
 });
 const browserBuild = (entry, format) => require('esbuild').buildSync({
   entryPoints: [path.join(publicDir, entry)], bundle: true, platform: 'browser', format, write: false
 }).outputFiles[0].text;
 const domSnapshot = browserBuild('dom-snapshot.js', 'esm');
+const previewHook = browserBuild('preview-hook.js', 'iife');
 const widgetBundle = browserBuild('sitenote-widget.js', 'iife');
 app.get('/sitenote-widget.js', (_req, res) => res.type('js').send(widgetBundle));
 app.get('/preview/:id/__sitenote/dom-snapshot.js', (req, res) => {
@@ -311,6 +312,7 @@ app.post('/api/session/:key/client-access', review, (req, res) => {
 });
 app.get('/api/dev/review', developer, (req, res) => res.json(developerApi(req.review.owner).review()));
 app.get('/api/dev/notes/:id', developer, (req, res) => res.json(developerApi(req.review.owner).note(req.params.id)));
+app.get('/api/dev/notes/:id/snapshot/:type', developer, (req, res) => res.json(developerApi(req.review.owner).snapshot(req.params.id, req.params.type)));
 app.post('/api/dev/notes/:id/fix', developer, (req, res) => res.json(developerApi(req.review.owner).fix(req.params.id, req.body)));
 app.get('/api/session/:key/packet', review, async (req, res) => {
   if (req.role !== 'owner') throw new ReviewError(403, 'Use the developer review link to download a packet.');

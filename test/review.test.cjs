@@ -19,6 +19,8 @@ const after = { id: randomUUID(), width: 32, height: 32 };
 const legacyWebp = 'UklGRjIAAABXRUJQVlA4ICYAAADQAgCdASogACAAPm00lkekIyIhKAgAgA2JaQAAPaOgAP77nMAAAA==';
 const viewport = { width: 800, height: 400 };
 const stroke = { size: 0.5, points: [[0, 25.5], [100, 99.6]] };
+const computed_styles = Object.fromEntries(['display', 'position', 'width', 'height', 'margin', 'padding', 'fontSize', 'fontWeight', 'lineHeight', 'color', 'backgroundColor', 'flexDirection', 'gap', 'zIndex', 'overflow'].map(key => [key, 'test']));
+const dom_context = { selector: '#hero > button', tag: 'button', text: 'Buy', attributes: { id: 'buy', class: ['primary'], 'data-action': 'buy', 'aria-label': 'Buy' }, bounding_box: { x: 1, y: 2, width: 200, height: 100 }, viewport, computed_styles, outer_html_snippet: '<div><button>Buy</button></div>' };
 const request = fields => ({ operationId: randomUUID(),
   ...(fields.status === 'approved' ? { reviewerName: 'Casey' } : {}), ...fields });
 
@@ -186,7 +188,7 @@ test('widget notes require the guest secret and staging origin, and approvals re
   assert.ok(script.includes('SiteNote feedback') && !script.includes(guest));
   const widget = base + '/api/widget/' + widgetId + '/notes';
   const input = request({ text: 'Move the staging button', viewport, strokes: [stroke],
-    anchor: { page: '/preview', path: [1, 2], tag: 'button', elementId: 'save' } });
+    anchor: { page: '/preview', path: [1, 2], tag: 'button', elementId: 'save', dom_context } });
   const send = (key, origin) => fetch(widget, { method: 'POST', body: JSON.stringify(input),
     headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + key, Origin: origin } });
   await json(await send(guest, 'https://other.example.com'), 403);
@@ -208,6 +210,7 @@ test('widget notes require the guest secret and staging origin, and approvals re
   const view = await json(await get(ownerApi));
   assert.equal(view.guestExpiresAt, next.guestExpiresAt);
   assert.equal(view.notes[0].history.at(-1).reviewerName, 'Morgan Lee');
+  assert.deepEqual(view.notes[0].anchor.dom_context, dom_context);
 });
 
 test('an expired local invitation leaves only the developer with preview access', async t => {
@@ -246,7 +249,7 @@ test('downloaded MCP launcher reads review metadata and sends versioned fixes to
   t.after(() => client.close());
   const { base, file, post, ws } = await notebook(t);
   const { owner, guest } = await json(await post('/api/sessions', { name: 'MCP review', port: 3210 }));
-  const anchors = { point: [25, 30], offset: [50, 50], path: [1, 3], key: '12ab34cd', size: [200, 100], viewport, page: '/home', context: '9a8b7c6d' };
+  const anchors = { point: [25, 30], offset: [50, 50], path: [1, 3], key: '12ab34cd', size: [200, 100], viewport, page: '/home', context: '9a8b7c6d', dom_context };
   const { note } = await json(await post('/api/session/' + guest + '/notes', request({ text: 'Move the button',
     textAnnotations: [{ text: 'Here < please', position: [25, 30], witness: anchors }],
     strokes: [{ ...stroke, witness: anchors }], viewport, snapshot: before })));
@@ -267,13 +270,20 @@ test('downloaded MCP launcher reads review metadata and sends versioned fixes to
   assert.deepEqual(overview, { projectName: 'MCP review', notebookMode: 'client', previewMode: 'Local', bridgeStatus: 'offline', counts: { open: 1, fixed: 0, approved: 0 } });
   const list = (await call('list_notes', { status: 'open' })).structuredContent.notes;
   assert.deepEqual(list, [{ id: note.id, status: 'open', text: note.text, labels: ['Here < please'],
-    createdAt: note.created, version: 1, hasBeforeSnapshot: true, hasAfterSnapshot: false }]);
+    createdAt: note.created, version: 1, hasBeforeSnapshot: true, hasAfterSnapshot: false,
+    has_before_snapshot: false, has_after_snapshot: false, dom_context: [dom_context, dom_context] }]);
   assert.deepEqual((await call('list_notes', { status: 'approved' })).structuredContent.notes, []);
   const context = await call('get_note_context', { noteId: note.id });
   assert.deepEqual(context.structuredContent.anchors[0], { kind: 'stroke', index: 0, ...anchors });
   assert.deepEqual(context.structuredContent.viewport, viewport);
   assert.deepEqual(context.structuredContent.before, { ...before, viewport });
   assert.equal(context.content.some(item => item.type === 'image'), false);
+  assert.equal(JSON.stringify(context).includes(legacyWebp), false);
+  const imageNote = (await json(await post('/api/session/' + guest + '/notes', request({ text: 'Image', strokes: [], viewport: { width: 400, height: 400 }, snapshot: { ...after, data: legacyWebp } })))).note;
+  const image = await call('get_annotation_snapshot', { annotation_id: imageNote.id, type: 'before' });
+  assert.equal(image.content[0].type, 'image');
+  assert.equal(image.content[0].data, legacyWebp);
+  assert.equal((await call('get_annotation_snapshot', { annotation_id: note.id, type: 'before' })).isError, true);
   assert.deepEqual((await call('get_ai_inbox')).structuredContent, { note: null });
   const handoff = request({});
   await json(await post(`/api/session/${guest}/notes/${note.id}/ai`, handoff), 403);

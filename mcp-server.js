@@ -43,6 +43,7 @@ async function main() {
   const server = createReviewMcp({
     review: () => api('/review'),
     note: id => api('/notes/' + encodeURIComponent(id)),
+    snapshot: (id, type) => api('/notes/' + encodeURIComponent(id) + '/snapshot/' + type),
     fix: (id, body) => api('/notes/' + encodeURIComponent(id) + '/fix', body)
   });
   await server.connect(new StdioServerTransport());

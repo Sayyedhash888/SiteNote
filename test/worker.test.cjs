@@ -138,12 +138,16 @@ test('Worker keeps review writes, snapshot WebPs and hibernating sockets in thei
   assert.equal((await rpc(endpoint, 'notifications/initialized', {}, { notification: true })).status, 202);
   const listed = await read(rpc(endpoint, 'tools/list'));
   assert.deepEqual(listed.result.tools.map(tool => tool.name).sort(),
-    ['get_ai_inbox', 'get_note_context', 'get_notebook_overview', 'list_notes', 'mark_fix_ready']);
+    ['get_ai_inbox', 'get_annotation_snapshot', 'get_note_context', 'get_notebook_overview', 'list_notes', 'mark_fix_ready']);
   const call = async (name, args, url = endpoint) =>
     (await read(rpc(url, 'tools/call', { name, arguments: args }))).result;
   const context = (await call('get_note_context', { noteId: note.id })).structuredContent;
   assert.deepEqual(context.strokes, strokes);
   assert.deepEqual(context.before, savedSnapshot);
+  assert.equal(context.has_before_snapshot, true);
+  const imageResult = await call('get_annotation_snapshot', { annotation_id: note.id, type: 'before' });
+  assert.equal(imageResult.content[0].data, webp);
+  assert.equal((await call('get_annotation_snapshot', { annotation_id: note.id, type: 'before' }, mcp + '?token=' + outside.owner)).isError, true);
   assert.equal((await call('get_note_context', { noteId: note.id }, mcp + '?token=' + outside.owner)).isError, true);
 
   const handoffEvent = once(developer, 'message');

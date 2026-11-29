@@ -977,6 +977,7 @@ async function refreshState() {
     $('session-message').hidden = true;
     $('workspace').hidden = false;
     render(next);
+    if (initializing && next.role === 'guest') showPreviewFullscreen(true);
     if (initializing) restoreDraft();
     const live = socket?.readyState === WebSocket.OPEN;
     connection(live ? 'Live' : navigator.onLine ? 'Connecting' : 'Offline', live);

@@ -4,6 +4,7 @@ const jobs = [
   ['public/bridge.js', 'bridge', 'node', 'cjs'],
   ['mcp-server.js', 'mcp-launcher', 'node', 'cjs'],
   ['public/dom-snapshot.js', 'dom-snapshot', 'browser', 'esm'],
+  ['public/preview-hook.js', 'preview-hook', 'browser', 'iife'],
   ['public/sitenote-widget.js', 'widget', 'browser', 'iife']
 ];
 Promise.all(jobs.map(([entry, name, platform, format]) => build({

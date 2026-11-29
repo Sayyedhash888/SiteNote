@@ -1,5 +1,6 @@
 import { ReviewError } from '../review-model.js';
 import domSnapshot from './bundles/dom-snapshot.bundle.txt';
+import previewHook from './bundles/preview-hook.bundle.txt';
 import { previewRequestLimit, previewSizeError, readBytes, reply } from './worker-http.js';
 
 const maxResponse = 16 * 1024 * 1024;
@@ -60,8 +61,7 @@ export class PreviewRelay {
       const javascript = { 'Content-Type': 'text/javascript; charset=utf-8' };
       if (path === '/__sitenote/dom-snapshot.js') return opaque ? send(domSnapshot, 200, javascript) : send(null, 404);
       if (/^\/__(sitenote|scopeshield)\/preview-hook\.js$/.test(path)) {
-        const script = await this.room.env.ASSETS.fetch(new Request(new URL('/preview-hook.js', url), { method: request.method }));
-        return send(script.body, script.status, javascript);
+        return send(previewHook, 200, javascript);
       }
     }
 
