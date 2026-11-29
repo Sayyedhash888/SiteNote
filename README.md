@@ -20,7 +20,7 @@ Open [SiteNote on localhost](http://localhost:3000). Enter a project name and ch
 
 After creating the review, bookmark the developer page. Select **Invite client** → **Copy client link** to share client access. To invite someone outside your computer, open the review on a SiteNote deployment they can reach over HTTPS.
 
-Use **Invite client → End client access** to close every active client tab and invalidate the link. The developer keeps access to saved notes, snapshots, and the local bridge. Choose an optional expiry, then **Create new client link** when you want to invite a client again. A public Live URL remains accessible directly according to the website's own settings.
+Use **Invite client → End client access** to close every active client tab and invalidate the link. The developer keeps access to saved notes and the local bridge. Choose an optional expiry, then **Create new client link** when you want to invite a client again. A public Live URL remains accessible directly according to the website's own settings.
 
 ### Connect a local project
 
@@ -56,13 +56,13 @@ Live drafts are temporary. Choose **Send note** to add an item to the shared rev
 1. **Add feedback.** Place an annotation or write a short description of what should change. Select **Send note**. The item starts **Open**.
 2. **Add evidence.** Sending from a local preview attempts to save a still WebP of the visible page. From a Live URL iframe, or when DOM capture misses part of the page, use **Attach image** to crop and confirm a PNG, JPEG, or WebP. Notes can be saved without an image.
 3. **Send a fix.** The developer reloads the updated site, selects **Mark fixed**, and attaches an after snapshot. **Send for approval** moves the item to **Fixed**.
-4. **Review the result.** The client selects **Compare snapshots** and verifies the change. **Looks good** asks a client for their name on first approval in that browser and records it as self-reported. **Needs more work** asks for follow-up feedback and reopens the note. **Activity** keeps earlier fixes, feedback, actors, and timestamps. For further changes after approval, create a new note.
+4. **Review the result.** The client checks the updated site and can select **Compare snapshots** to see images available in their browser. **Looks good** asks a client for their name on first approval in that browser and records it as self-reported. **Needs more work** asks for follow-up feedback and reopens the note. **Activity** keeps earlier fixes, feedback, actors, and timestamps. For further changes after approval, create a new note.
 
-Snapshots preserve the proportions of the captured preview. Saved strokes and labels are stored as percentages of that viewport and displayed over the before image. Both review links receive saved updates, and reconnecting reloads the latest committed state.
+Snapshots preserve the proportions of the captured preview. Saved strokes and labels are stored as percentages of that viewport and displayed over the before image. Both review links receive metadata updates. Each WebP stays in IndexedDB for the capturing browser profile and origin. **Download WebP** saves a separate file. Missing images leave the text and markup visible.
 
 You can keep drawing after leaving a marked page. Marks from other views stay out of the current snapshot. Tracked local marks can reappear when you return to the original page and viewport. Use **Discard hidden marks** when you no longer need the old draft marks.
 
-Open notes stay on their matching local preview page while their anchors are visible. When their markup is offscreen, find the note and its snapshot in **Notes**. **Clear canvas** clears your draft drawings and canvas text and dismisses saved markup on the current page in this tab. **Undo clear** is available for ten seconds or until you start new markup. Use **Show on site** to bring dismissed markup back. The developer can choose **Delete note** to permanently remove a note, its snapshots, and its activity history.
+Open notes stay on their matching local preview page while their anchors are visible. When their markup is offscreen, find the note and its snapshot in **Notes**. **Clear canvas** clears your draft drawings and canvas text and dismisses saved markup on the current page in this tab. **Undo clear** is available for ten seconds or until you start new markup. Use **Show on site** to bring dismissed markup back. The developer can choose **Delete note** to permanently remove a note, its history, and its snapshot copies in the current notebook browser.
 
 ## Connect a coding agent with Dev MCP
 
@@ -82,20 +82,20 @@ From a SiteNote checkout with dependencies installed, you can also run `npm run 
 - `get_notebook_overview` reports the project, preview mode, bridge status, and note counts.
 - `list_notes` filters saved notes by `all`, `open`, `fixed`, or `approved` and includes each note’s version.
 - `get_note_context` returns the note, labels, viewport, captured DOM anchor data, activity history, and WebP image blocks. SiteNote draws the saved annotations into the before image and returns the after image as captured.
-- **Send to AI** saves the active draft, attempts the before snapshot automatically, and puts the note in the MCP inbox. `get_ai_inbox` returns the latest handoff and its WebPs in one call. Clients that expose MCP prompts can use `review_ai_inbox` to retrieve it.
-- Developer note cards show **Saved**, **Queued in MCP**, or **Accepted by OpenCode**. Acceptance means the chat API accepted the turn. The **Fixed** status and after screenshot show when the agent recorded its work.
-- For direct OpenCode delivery, run the OpenCode session with a loopback API listener and set `SITENOTE_OPENCODE_PORT`, `SITENOTE_OPENCODE_SESSION` (the exact `ses_…` chat), and `SITENOTE_OPENCODE_OWNER` (the matching notebook owner credential) in the SiteNote server environment. Set `OPENCODE_SERVER_PASSWORD` and optionally `OPENCODE_SERVER_USERNAME` if the API is authenticated. The OpenCode API starts the turn, and MCP supplies the note and evidence. The inbox remains available if OpenCode is unreachable.
-- `mark_fix_ready` takes a note ID, its current `version`, a `fixSummary`, and either `autoSnapshot: true` or a cropped `after` WebP as raw base64. Automatic capture uses a fresh browser with the saved local page, viewport and anchor. If it cannot reproduce the view, the note is Fixed and waits for evidence. Attach the image later from the developer UI or send it using the latest version. The client approves in Client Review. The developer approves in Flight Deck.
+- **Send to AI** saves the active draft, attempts the before snapshot automatically, and puts the note in the MCP inbox. `get_ai_inbox` returns the latest handoff and its snapshot metadata. Clients that expose MCP prompts can use `review_ai_inbox` to retrieve it.
+- Developer note cards show **Saved**, **Queued in MCP**, or **Accepted by OpenCode**. Acceptance means the chat API accepted the turn. The **Fixed** status shows when the agent recorded its work.
+- For direct OpenCode delivery on the Node server, run the OpenCode session with a loopback API listener and set `SITENOTE_OPENCODE_PORT`, `SITENOTE_OPENCODE_SESSION` (the exact `ses_…` chat), and `SITENOTE_OPENCODE_OWNER` (the matching notebook owner credential) in the SiteNote server environment. Set `OPENCODE_SERVER_PASSWORD` and optionally `OPENCODE_SERVER_USERNAME` if the API is authenticated. The OpenCode API starts the turn, and MCP supplies the note and snapshot metadata. The inbox remains available if OpenCode is unreachable.
+- `mark_fix_ready` takes a note ID, its current `version`, and a `fixSummary`. Attach after evidence from the notebook browser before approval.
 
 ## Review directly on a staging site
 
 Create a Client Review for the staging HTTPS URL. Under **Invite client → Review on your staging site**, install the script tag on that site and share the separate widget invitation privately. The script tag contains a public identifier. The invitation carries the guest credential in its URL fragment, and the widget keeps it for navigation in that tab. Select **SiteNote feedback**, optionally mark a page element, and send the note. It appears in the notebook with its page and element anchor. Use the notebook client link to compare and approve fixes.
 
-The staging site must allow scripts and API connections to the notebook in its CSP and allow the widget styles. Only the configured staging origin can submit widget notes. The iframe is available when the staging site allows embedding.
+The staging site must allow scripts and API connections to the notebook in its CSP and allow the widget styles. Only the configured staging origin can submit widget notes. The iframe is available when the staging site allows embedding. Widget images stay in the staging origin’s IndexedDB. Use **Download WebP** in the widget to save a copy.
 
 ## Download a Feedback Packet
 
-When the last client tab disconnects, SiteNote waits 10 seconds. Returning during that window cancels the download. If saved notes changed since the previous packet, the developer’s browser downloads a ZIP with `packet.json`, `NOTES.md`, and the current before and after WebPs for each note that has them. The before images include saved marks and labels. Unsent drafts stay out of the export.
+When the last client tab disconnects, SiteNote waits 10 seconds. Returning during that window cancels the download. If saved notes changed since the previous packet, the developer’s browser downloads a ZIP with `packet.json` and `NOTES.md` containing feedback, markers, and snapshot metadata. Download individual WebPs from the browser that saved them. Unsent drafts stay out of the export.
 
 Use **Auto-download packet on client leave** in the developer toolbar to turn this off. **Notes → Download packet** is available at any time. Browsers may block an automatic save, so the ready banner also offers a one-click download. SiteNote treats a completed archive transfer as the downloaded version. A network drop starts the grace period once the server detects that the last connection is gone.
 
@@ -115,23 +115,32 @@ Local previews run in a sandbox with an opaque origin. Ordinary HTTP pages, form
 ## Access and data
 
 - The developer link, client link, and bridge command are credentials. Share only the client link with reviewers. Anyone holding a review link can act in that role while the link is valid. A new client link can expire in 1, 7, or 30 days. Approval records a decision in the notebook without verifying the reviewer's identity.
-- Sending a note from a local preview or widget opts in to a crop of the visible page. Evidence uses bounded still WebPs and lightweight review JSON.
+- Sending a note from a local preview or widget opts in to a crop of the visible page. Bounded still WebPs stay in browser storage. Review updates use JSON.
 - Note and decision changes are checked on the server against role, status, and version. Writes persist atomically, and a retry of the same operation can return its earlier committed result.
 
-## Self-host SiteNote
+## Deploy on Cloudflare Workers
+
+Run `npm ci` and `npm run dev:cf`, then open [SiteNote on Wrangler](http://127.0.0.1:8787). Use the usual copied bridge command for local projects. Regenerate binding types with `npx wrangler types --include-runtime false`. Run `npx wrangler deploy --dry-run` to check the bundle and `npm run deploy` from a Cloudflare-authenticated terminal to deploy.
+
+The GitHub Actions workflow tests and deploys with `npx wrangler deploy` on pushes to `master`. Add `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` under **Settings → Secrets and variables → Actions** in GitHub. Use a token scoped to the target account with Workers Scripts edit permission. [Cloudflare GitHub Actions setup](https://developers.cloudflare.com/workers/ci-cd/external-cicd/github-actions/)
+
+Cloudflare serves the frontend as Worker assets. Each room has its own SQLite database and hibernating WebSocket hub. A new Worker starts with fresh rooms. Reviews in an existing Node database are available through that Node installation.
+
+## Self-host SiteNote with Node
 
 - Run a single Node.js process behind a publicly reachable HTTPS reverse proxy. Preserve the public `Host` and forward HTTP and WebSocket upgrades, including `/__sitenote_notebook/live` for review updates and `/relay/:sessionId` for local bridges.
-- Set `PORT` to change the default port of 3000. Set `DATA_FILE` to a base path in a private, writable persistent directory. The default database is `data.json.sqlite`. On first startup SiteNote imports existing `data.json` sessions and their `data.json.snapshots/` WebPs into one SQLite database. It leaves the originals available as a migration backup. Back up the SQLite file with SiteNote stopped. Run one notebook writer because relay connections and active session indexes live in process memory.
-- For MCP auto snapshots, install Chrome or set `SITENOTE_CHROMIUM` to a compatible Chromium executable. Keep Chromium sandboxing enabled. For hosted deployments, restrict the capture process network access to the notebook relay. Replay uses a fresh browser without the reviewer’s login, and blocks external requests, redirects, and WebSockets.
+- Set `PORT` to change the default port of 3000. Set `DATA_FILE` to a base path in a private, writable persistent directory. The default database is `data.json.sqlite`. On first startup SiteNote imports existing `data.json` review metadata. Historical WebPs remain in their original files or databases. The current runtime uses browser copies for display. Back up the SQLite file with SiteNote stopped. Run one notebook writer because relay connections and active session indexes live in process memory.
 - Keep credential-bearing review, preview, API, and WebSocket URLs out of logs. Apply traffic limits before exposing review creation publicly.
 - The relay allows 32 concurrent requests per bridge, with 4 MiB request and 16 MiB response limits and a 20-second timeout. A confirmed snapshot is limited to 768 KiB and 1600 pixels per side. Reviews support up to 200 notes and 50 status transitions per note, subject to storage quotas.
 
 ## Development
 
-SiteNote uses Node.js, Express, and `ws`, with HTML, CSS, and browser JavaScript. The notebook serves the review UI and persists notes and images. A local bridge opens an outbound authenticated WebSocket and forwards preview requests to the selected loopback port. Saved review changes and live drafts use a separate WebSocket connection.
+SiteNote has Workers and Node runtimes with a shared review model and browser frontend. The notebook persists notes and snapshot metadata. A local bridge opens an outbound authenticated WebSocket and forwards preview requests to the selected loopback port. Saved review changes and live drafts use a separate WebSocket connection.
 
 ```sh
 npm test
 ```
 
-The suite covers local relay isolation, binary assets, live draft delivery, review permissions, concurrent and retried decisions, persistence across restarts, MCP tools over stdio, WebP and ZIP exports, and the client disconnect grace period. See the [product specification](docs/SPEC.md), [build plan and verification notes](PLANS.md), and [architecture diagram](docs/architecture.svg) for more detail.
+To run the relay suite against an already running Wrangler instance in PowerShell, set `$env:SITENOTE_TEST_ORIGIN = 'http://127.0.0.1:8787'` and run `node --test test/relay.test.cjs`.
+
+The suite covers local relay isolation, binary assets, live draft delivery, review permissions, concurrent and retried decisions, persistence across restarts, MCP tools over stdio, snapshot metadata and ZIP exports, and the client disconnect grace period. See the [product specification](docs/SPEC.md), [build plan and verification notes](PLANS.md), and [architecture diagram](docs/architecture.svg) for more detail.

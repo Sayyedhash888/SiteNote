@@ -109,7 +109,7 @@
   }
 
   function targetKey(target) {
-    const pathname = prefix && /^[\w-]{24,32}$/.test(original ?? '') && location.pathname.startsWith(prefix + '/')
+    const pathname = prefix && /^(?:[\w-]{24,32}|[\w-]{56})$/.test(original ?? '') && location.pathname.startsWith(prefix + '/')
       ? '/preview/' + original + location.pathname.slice(prefix.length) : location.pathname;
     const parts = [pathname];
     for (let node = target; node; node = node.parentElement) {

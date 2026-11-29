@@ -1,0 +1,132 @@
+import { ReviewError } from '../review-model.js';
+import domSnapshot from './bundles/dom-snapshot.bundle.txt';
+import { previewRequestLimit, previewSizeError, readBytes, reply } from './worker-http.js';
+
+const maxResponse = 16 * 1024 * 1024;
+const requestHeaders = ['accept', 'accept-language', 'content-type', 'range', 'if-range', 'user-agent'];
+const responseHeaders = ['content-type', 'content-language', 'content-range', 'accept-ranges',
+  'content-disposition', 'content-security-policy', 'content-security-policy-report-only', 'location'];
+
+export class PreviewRelay {
+  pending = new Map();
+  active = 0;
+
+  constructor(room) { this.room = room; }
+
+  get bridge() {
+    return this.room.ctx.getWebSockets('bridge').find(ws => ws.readyState === WebSocket.OPEN);
+  }
+
+  receive(socket, message) {
+    // The CLI sends only JSON replies for requests dispatched over this socket.
+    if (typeof message !== 'string' || message.length > Math.ceil(maxResponse * 4 / 3) + 65536) {
+      socket.close(1009, 'Relay reply is too large');
+      return;
+    }
+    let payload;
+    try { payload = JSON.parse(message); }
+    catch { socket.close(1003, 'Invalid relay response'); return; }
+    const request = this.pending.get(payload?.id);
+    if (request?.socket === socket) request.finish(payload);
+  }
+
+  disconnect(socket) {
+    for (const request of this.pending.values()) {
+      if (request.socket === socket) request.finish();
+    }
+  }
+
+  async fetch(request, access) {
+    const url = new URL(request.url);
+    const prefix = '/preview/' + access;
+    const path = url.pathname.slice(prefix.length);
+    const opaque = request.headers.get('Origin') === 'null';
+    const cors = opaque ? {
+      'Access-Control-Allow-Origin': 'null',
+      'Access-Control-Allow-Credentials': 'true',
+      'Access-Control-Allow-Methods': 'GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS',
+      'Access-Control-Allow-Headers': 'Content-Type, Range'
+    } : {};
+    const send = (body, status, headers) => reply(request.method === 'HEAD' ? null : body, status, { ...cors, ...headers });
+    const valid = () => this.room.store.findPreviewAccess(access);
+    if (!valid()) return send(null, 404);
+
+    if (!path && ['GET', 'HEAD'].includes(request.method)) return send(null, 307, { Location: prefix + '/' + url.search });
+    const bridge = this.bridge;
+    if (!bridge) return send('Preview bridge is offline.', 503);
+    if (opaque && request.method === 'OPTIONS' && request.headers.has('Access-Control-Request-Method')) return send(null, 204);
+
+    if (['GET', 'HEAD'].includes(request.method)) {
+      const javascript = { 'Content-Type': 'text/javascript; charset=utf-8' };
+      if (path === '/__sitenote/dom-snapshot.js') return opaque ? send(domSnapshot, 200, javascript) : send(null, 404);
+      if (/^\/__(sitenote|scopeshield)\/preview-hook\.js$/.test(path)) {
+        const script = await this.room.env.ASSETS.fetch(new Request(new URL('/preview-hook.js', url), { method: request.method }));
+        return send(script.body, script.status, javascript);
+      }
+    }
+
+    if (!/^\/(?![\/\\])/.test(path)) return send(null, 400);
+    if (this.active >= 32) return send('Preview bridge is busy.', 429);
+    this.active++;
+    try {
+      const bytes = await readBytes(request, previewRequestLimit, previewSizeError);
+      if (!valid()) return send(null, 404);
+      if (bridge.readyState !== WebSocket.OPEN) return send('Preview bridge is offline.', 503);
+      if (request.signal.aborted) return send(null, 499);
+      const headers = Object.fromEntries(requestHeaders.filter(name => request.headers.has(name))
+        .map(name => [name, request.headers.get(name)]));
+      const id = crypto.randomUUID();
+      const result = await new Promise(resolve => {
+        const finish = response => {
+          clearTimeout(timer);
+          request.signal.removeEventListener('abort', cancel);
+          this.pending.delete(id);
+          resolve(response);
+        };
+        const abort = status => {
+          this.room.send(bridge, JSON.stringify({ type: 'cancel', id }));
+          finish({ relayError: status });
+        };
+        const cancel = () => abort(499);
+        const timer = setTimeout(() => abort(504), 20000);
+        request.signal.addEventListener('abort', cancel, { once: true });
+        this.pending.set(id, { socket: bridge, finish });
+        if (!this.room.send(bridge, JSON.stringify({
+          type: 'request', id, previewAccessId: access, method: request.method, path: path + url.search,
+          headers, body: bytes.toString('base64')
+        }))) finish();
+      });
+      if (!valid()) return send(null, 404);
+      if (!result) return send('Preview bridge disconnected.', 502);
+      if (result.relayError === 499) return send(null, 499);
+      if (result.relayError === 504) return send('Preview request timed out.', 504);
+
+      try {
+        const { status, body } = result;
+        if (!Number.isInteger(status) || status < 200 || status > 599 ||
+            typeof body !== 'string' || body.length > Math.ceil(maxResponse * 4 / 3) + 4) throw Error();
+        let data = Buffer.from(body, 'base64');
+        if (data.length > maxResponse) throw Error();
+        const headers = new Headers();
+        for (const name of responseHeaders) {
+          const value = result.headers?.[name];
+          if (typeof value === 'string') headers.set(name, value);
+        }
+        headers.append('Content-Security-Policy', "sandbox allow-scripts allow-forms; frame-ancestors 'self'");
+        if (status === 502 && result.upstreamError === true && ['iframe', 'document'].includes(request.headers.get('Sec-Fetch-Dest'))) {
+          const reason = data.toString('utf8').slice(0, 500).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+          data = '<!doctype html><html lang="en" data-preview-error><meta charset="utf-8">' +
+            '<meta name="viewport" content="width=device-width,initial-scale=1">' +
+            '<title>Local site unavailable</title><h1>Local site unavailable</h1><p>' + reason + '</p>' +
+            '<p>Check that the local app is running, then reload the preview.</p><script src="' + prefix +
+            '/__sitenote/preview-hook.js"></script></html>';
+          headers.set('Content-Type', 'text/html; charset=utf-8');
+        }
+        return send([204, 205, 304].includes(status) ? null : data, status, Object.fromEntries(headers));
+      } catch { return send('Invalid response from preview bridge.', 502); }
+    } catch (error) {
+      if (error instanceof ReviewError) return send(error.message, error.status);
+      throw error;
+    } finally { this.active--; }
+  }
+}

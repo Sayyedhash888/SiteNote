@@ -20,8 +20,8 @@ function configuration() {
   return { origin: url.origin, token };
 }
 
-function textResult(data, images = []) {
-  return { structuredContent: data, content: [{ type: 'text', text: JSON.stringify(data, null, 2) }, ...images] };
+function textResult(data) {
+  return { structuredContent: data, content: [{ type: 'text', text: JSON.stringify(data, null, 2) }] };
 }
 
 async function main() {
@@ -66,21 +66,11 @@ async function main() {
     return textResult({ notes });
   });
   async function contextFor(id) {
-    const route = '/notes/' + encodeURIComponent(id);
-    const note = await (await api(route)).json();
-    const images = [];
-    for (const kind of ['before', 'after']) {
-      if (!note[kind]) continue;
-      const image = await api(route + '/snapshots/' + encodeURIComponent(note[kind].id));
-      if (image.headers.get('Content-Type') !== 'image/webp') throw new Error('SiteNote did not return a WebP snapshot.');
-      images.push({ type: 'text', text: kind === 'before' ? 'Before snapshot with saved markup.' : 'After snapshot.' },
-        { type: 'image', mimeType: 'image/webp', data: Buffer.from(await image.arrayBuffer()).toString('base64') });
-    }
-    return textResult(note, images);
+    return textResult(await (await api('/notes/' + encodeURIComponent(id))).json());
   }
-  server.registerTool('get_note_context', read('Read a saved note, history, viewport and captured anchors, plus before and after WebP images.', { noteId }),
+  server.registerTool('get_note_context', read('Read a saved note, history, viewport and captured anchors, plus local snapshot metadata.', { noteId }),
     ({ noteId }) => contextFor(noteId));
-  server.registerTool('get_ai_inbox', read('Retrieve the latest note explicitly sent to AI from SiteNote, including any WebP snapshots.', {}), async () => {
+  server.registerTool('get_ai_inbox', read('Retrieve the latest note explicitly sent to AI from SiteNote, including local snapshot metadata.', {}), async () => {
     const { notes } = await (await api('/review')).json();
     const latest = notes.filter(note => note.aiRequestedAt).sort((a, b) => b.aiRequestedAt.localeCompare(a.aiRequestedAt))[0];
     return latest ? contextFor(latest.id) : textResult({ note: null });
@@ -88,19 +78,13 @@ async function main() {
   server.registerPrompt('review_ai_inbox', { description: 'Review the note and evidence sent from SiteNote.' }, () => ({
     messages: [{ role: 'user', content: { type: 'text', text: 'Call get_ai_inbox on the SiteNote MCP server. Review the queued note and its evidence and report what you see.' } }]
   }));
-  const edge = z.number().int().min(1).max(10000);
   server.registerTool('mark_fix_ready', {
-    description: 'Mark a note fixed. Set autoSnapshot to replay an anchored local preview and save an after image, or provide a cropped WebP. A failed replay leaves the fix waiting for evidence.',
-    inputSchema: { noteId, version: z.number().int().nonnegative(), fixSummary: z.string().trim().min(1).max(500),
-      after: z.string().min(1).max(1024 * 1024).optional().describe('Raw base64 WebP, without a data URL prefix.'),
-      autoSnapshot: z.boolean().optional(),
-      viewport: z.object({ width: edge, height: edge }).optional() },
+    description: 'Mark a note fixed with a summary. Attach an after snapshot from the notebook browser before approval.',
+    inputSchema: { noteId, version: z.number().int().nonnegative(), fixSummary: z.string().trim().min(1).max(500) },
     annotations: { destructiveHint: false, idempotentHint: true }
-  }, async ({ noteId, version, fixSummary, after, viewport, autoSnapshot }) => {
-    const payload = [noteId, version, fixSummary, after, viewport];
-    if (autoSnapshot) payload.push(true);
-    const operationId = createHash('sha256').update(JSON.stringify(payload)).digest('hex');
-    const response = await api('/notes/' + encodeURIComponent(noteId) + '/fix', { version, fixSummary, snapshot: after, viewport, operationId, autoSnapshot });
+  }, async ({ noteId, version, fixSummary }) => {
+    const operationId = createHash('sha256').update(JSON.stringify([noteId, version, fixSummary])).digest('hex');
+    const response = await api('/notes/' + encodeURIComponent(noteId) + '/fix', { version, fixSummary, operationId });
     const { note, replayed } = await response.json();
     return textResult({ id: note.id, status: note.status, version: note.version, replayed,
       hasAfterSnapshot: !!note.after, awaitingEvidence: note.status === 'fixed' && !note.after });

@@ -80,7 +80,7 @@ async function main() {
   }
 
   async function forward(message, signal) {
-    const prefix = '/preview/' + (/^[\w-]{24,32}$/.test(message.previewAccessId ?? '') ? message.previewAccessId : previewId);
+    const prefix = '/preview/' + (/^(?:[\w-]{24,32}|[\w-]{56})$/.test(message.previewAccessId ?? '') ? message.previewAccessId : previewId);
     const url = new URL(message.path, local);
     if (url.origin !== local.origin || !/^\/(?![\/\\])/.test(message.path)) throw new Error('Invalid local preview path.');
     const options = {
@@ -170,8 +170,17 @@ async function main() {
       socket.send(JSON.stringify({ id: message.id, ...reply }), error => { if (error) socket.terminate(); });
     }
   });
+  let alive = true;
+  socket.on('pong', () => { alive = true; });
+  const heartbeat = setInterval(() => {
+    if (socket.readyState !== WebSocket.OPEN) return;
+    if (!alive) return socket.terminate();
+    alive = false;
+    socket.ping();
+  }, 15000).unref();
   socket.on('error', error => { console.error('Bridge connection failed: ' + error.message); process.exitCode = 1; });
   socket.on('close', (code, reason) => {
+    clearInterval(heartbeat);
     for (const request of requests.values()) request.abort();
     if (code !== 1000) {
       console.error('Bridge disconnected. Run the same command to reconnect.');

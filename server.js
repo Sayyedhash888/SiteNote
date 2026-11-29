@@ -1,14 +1,13 @@
 const express = require('express');
 const { createRelay } = require('./relay');
 const { openStore, publicNote, ReviewError, readLiveDraft, packetVersion } = require('./review-store');
-const { noteContext, exportSnapshot, packetZip } = require('./review-export');
+const { noteContext, packetZip } = require('./review-export');
 const { WebSocketServer, WebSocket } = require('ws');
 const { createHash, randomUUID } = require('node:crypto');
-const { isIP } = require('node:net');
+const { creationInput, agentFixInput } = require('./review-input');
 const { pipeline } = require('node:stream/promises');
 const path = require('node:path');
 const { notifyOpenCode } = require('./opencode-handoff');
-const { replaySnapshot, ReplayBusyError } = require('./replay-snapshot');
 
 const app = express();
 const file = process.env.DATA_FILE || path.join(__dirname, 'data.json');
@@ -20,7 +19,6 @@ const wss = new WebSocketServer({ noServer: true, maxPayload: 128 * 1024 });
 const relay = createRelay({ findPreview: store.findPreview, findPreviewAccess: store.findPreviewAccess, viewChanged: broadcast });
 const presence = new Map();
 const packetTransfers = new Set();
-let snapshotRenders = 0;
 
 function sendLive(client, message) {
   if (client.readyState !== WebSocket.OPEN) return;
@@ -144,28 +142,6 @@ function findNote(session, id) {
   return note;
 }
 
-function publicUrl(value, host) {
-  try {
-    if (typeof value !== 'string' || value.length > 2048) throw Error();
-    const parsed = new URL(value.trim());
-    const hostname = parsed.hostname.replace(/\.$/, '');
-    const ip = isIP(hostname.replace(/^\[|\]$/g, ''));
-    if (parsed.protocol !== 'https:' || parsed.username || parsed.password || parsed.host === host ||
-        (!ip && (!hostname.includes('.') || /\.(?:localhost|local|internal|test|invalid|example|home\.arpa)$/.test(hostname)))) throw Error();
-    if (ip === 4) {
-      const [a, b, c] = hostname.split('.').map(Number);
-      if ([0, 10, 127].includes(a) || a >= 224 || (a === 169 && b === 254) ||
-          (a === 192 && [0, 168].includes(b)) || (a === 198 && [18, 19].includes(b)) ||
-          (a === 100 && b >= 64 && b <= 127) || (a === 172 && b >= 16 && b <= 31) ||
-          (a === 198 && b === 51 && c === 100) || (a === 203 && b === 0 && c === 113)) throw Error();
-    }
-    if (ip === 6 && (!/^\[[23]/.test(hostname) || /^\[2001:db8(?::|\])/.test(hostname))) throw Error();
-    return parsed.href;
-  } catch {
-    throw new ReviewError(400, 'Enter a public HTTPS preview URL without a username or password.');
-  }
-}
-
 app.disable('x-powered-by');
 app.use((_req, res, next) => {
   res.set('Referrer-Policy', 'no-referrer');
@@ -249,18 +225,7 @@ app.use('/api', express.json({ limit: '1200kb' }), (req, _res, next) => {
   next();
 });
 app.post('/api/sessions', (req, res) => {
-  const name = typeof req.body.name === 'string' ? req.body.name.trim() : '';
-  if (!name || name.length > 80) throw new ReviewError(400, 'Enter a project name between 1 and 80 characters.');
-  const source = req.body.source ?? (req.body.url ? 'url' : 'local');
-  const mode = req.body.mode === undefined ? 'client' : req.body.mode;
-  if (!['client', 'solo'].includes(mode)) throw new ReviewError(400, 'Choose a notebook mode.');
-  if (!['url', 'local'].includes(source)) throw new ReviewError(400, 'Choose a preview source.');
-  const url = source === 'url' ? publicUrl(req.body.url, req.get('Host')) : '';
-  const port = source === 'local' ? (req.body.port ?? 8000) : undefined;
-  if (source === 'local' && (!Number.isInteger(port) || port < 1 || port > 65535)) {
-    throw new ReviewError(400, 'Enter a local port between 1 and 65535.');
-  }
-  res.json(store.create({ name, url, port, mode, operationId: req.body.operationId }));
+  res.json(store.create(creationInput(req.body, req.get('Host'))));
 });
 const mcpScript = path.join(__dirname, 'mcp-server.js');
 const loopbackHosts = ['localhost', '127.0.0.1', '::1', '[::1]'];
@@ -276,11 +241,6 @@ app.get('/api/session/:key/mcp-launcher', review, (req, res) => {
   mcpBundle ??= require('esbuild').buildSync({ entryPoints: [mcpScript], bundle: true, platform: 'node',
     target: 'node22', format: 'cjs', write: false, minify: true }).outputFiles[0].text;
   res.attachment('sitenote-mcp.cjs').type('application/octet-stream').send(mcpBundle);
-});
-app.get('/api/session/:key/snapshots/:id', review, (req, res) => {
-  const image = store.snapshotBytes(req.review, req.params.id);
-  if (!image) throw new ReviewError(404, 'This snapshot could not be found.');
-  res.type('webp').set('Cache-Control', 'no-store').send(image);
 });
 function respond(res, result) {
   if (result.session) broadcast(result.session);
@@ -335,38 +295,8 @@ app.get('/api/dev/review', developer, (req, res) => {
     notes: session.notes.map(noteContext) });
 });
 app.get('/api/dev/notes/:id', developer, (req, res) => res.json(noteContext(findNote(req.review, req.params.id))));
-app.get('/api/dev/notes/:id/snapshots/:snapshotId', developer, async (req, res) => {
-  const note = findNote(req.review, req.params.id);
-  const { snapshotId } = req.params;
-  const kind = note.before?.id === snapshotId ? 'before' : 'after';
-  const image = (kind === 'before' || note.history.some(event => event.snapshot?.id === snapshotId)) &&
-    store.snapshotBytes(req.review, snapshotId);
-  if (!image) throw new ReviewError(404, 'This snapshot could not be found.');
-  if (snapshotRenders >= 4) throw new ReviewError(429, 'Snapshot export is busy. Try again.');
-  snapshotRenders++;
-  try { res.type('webp').send(await exportSnapshot(image, note, kind)); }
-  finally { snapshotRenders--; }
-});
-app.post('/api/dev/notes/:id/fix', developer, async (req, res) => {
-  const data = { ...req.body, status: 'fixed' };
-  if (data.autoSnapshot !== undefined && typeof data.autoSnapshot !== 'boolean') throw new ReviewError(400, 'Choose whether to capture automatically.');
-  if (data.autoSnapshot && data.snapshot !== undefined) throw new ReviewError(400, 'Choose automatic capture or provide an after image.');
-  let autoEvidence;
-  if (data.autoSnapshot) {
-    const note = findNote(req.review, req.params.id);
-    if (req.review.local && relay.online(req.review.previewId) && note.version === data.version &&
-        (note.status === 'open' || (note.status === 'fixed' && !note.after)) &&
-        typeof data.fixSummary === 'string' && data.fixSummary.trim() && data.fixSummary.trim().length <= 500 &&
-        typeof data.operationId === 'string' && /^[\w-]{16,80}$/.test(data.operationId)) {
-      try { autoEvidence = await replaySnapshot(req.review, note, server.address().port); }
-      catch (error) {
-        if (error instanceof ReplayBusyError) throw new ReviewError(429, error.message);
-        // Keep the fix waiting for evidence when the saved view cannot be reproduced.
-      }
-    }
-  }
-  const current = store.find(req.review.owner);
-  respond(res, store.transition(current, 'owner', req.params.id, data, { agent: true, autoEvidence }));
+app.post('/api/dev/notes/:id/fix', developer, (req, res) => {
+  respond(res, store.transition(req.review, 'owner', req.params.id, agentFixInput(req.body), { agent: true }));
 });
 app.get('/api/session/:key/packet', review, async (req, res) => {
   if (req.role !== 'owner') throw new ReviewError(403, 'Use the developer review link to download a packet.');
@@ -384,7 +314,7 @@ app.get('/api/session/:key/packet', review, async (req, res) => {
   packetTransfers.add(session.owner);
   try {
     res.attachment('sitenote-feedback' + (version ? '-' + version.slice(0, 10) : '') + '.zip');
-    await pipeline(packetZip(session, version, store.snapshotBytes, controller.signal), res);
+    await pipeline(packetZip(session, version), res);
     if (version) store.recordPacket(session.owner, version);
   } catch (error) {
     if (!controller.signal.aborted || res.writableFinished) console.error('Feedback packet export failed', error.code || error.name);

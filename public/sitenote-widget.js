@@ -1,3 +1,4 @@
+import { downloadSnapshot, loadSnapshot, saveSnapshot } from './local-snapshots';
 import { viewportSnapshot } from './dom-snapshot';
 
 const script = document.currentScript;
@@ -7,11 +8,11 @@ const incoming = invite.get('sitenote');
 let key = incoming;
 if (/^[a-f0-9]{32}$/.test(review ?? '')) {
   try {
-    if (incoming && /^[\w-]{24}$/.test(incoming)) sessionStorage.setItem('sitenote.widget.' + review, incoming);
+    if (incoming && /^(?:[\w-]{24}|[\w-]{56})$/.test(incoming)) sessionStorage.setItem('sitenote.widget.' + review, incoming);
     else if (!incoming) key = sessionStorage.getItem('sitenote.widget.' + review);
   } catch {}
 }
-if (review && key && /^[\w-]{24}$/.test(key) && /^[a-f0-9]{32}$/.test(review)) {
+if (review && key && /^(?:[\w-]{24}|[\w-]{56})$/.test(key) && /^[a-f0-9]{32}$/.test(review)) {
   if (incoming) {
     const clean = new URL(location.href);
     clean.hash = invite.get('route') || '';
@@ -25,7 +26,7 @@ function mount() {
   const host = document.createElement('div');
   const shadow = host.attachShadow({ mode: 'open' });
   shadow.innerHTML = '<style>:host{position:fixed;z-index:2147483647;right:16px;bottom:16px;color:#111;font:15px system-ui}button,textarea{font:inherit}button{cursor:pointer;min-height:44px;border:1px solid #777;border-radius:6px;padding:6px 12px;background:white;color:#111}button:focus-visible,textarea:focus-visible{outline:2px solid #111;outline-offset:2px}button[type=submit],#toggle{background:#111;color:white}form{width:min(310px,calc(100vw - 64px));padding:14px;border:1px solid #777;border-radius:8px;background:white;box-shadow:0 4px 18px #0003;margin-bottom:8px}textarea{display:block;box-sizing:border-box;width:100%;margin:8px 0;padding:8px}p{margin:8px 0;max-width:310px}#status:not(:empty){background:white;padding:6px}#mark{position:fixed;pointer-events:none;border:3px solid white;outline:2px solid #111;box-sizing:border-box}</style>' +
-    '<div id="mark" hidden></div><p id="status" role="status"></p><form hidden><label>Feedback<textarea required maxlength="500" rows="3"></textarea></label><p>Sending attempts to include a still image of this view.</p>' +
+    '<div id="mark" hidden></div><p id="status" role="status"></p><button id="download" hidden>Download WebP</button><form hidden><label>Feedback<textarea required maxlength="500" rows="3"></textarea></label><p>Sending attempts to save a still image of this view in this browser.</p>' +
     '<button id="pick" type="button">Mark element</button> <button type="submit">Send note</button></form><button id="toggle" aria-expanded="false">SiteNote feedback</button>';
   document.body.append(host);
   const form = shadow.querySelector('form');
@@ -34,6 +35,20 @@ function mount() {
   const toggle = shadow.querySelector('#toggle');
   const mark = shadow.querySelector('#mark');
   const send = shadow.querySelector('[type=submit]');
+  const download = shadow.querySelector('#download');
+  const lastSnapshot = 'sitenote.widget.snapshot.' + review;
+  function offerDownload(id) {
+    download.hidden = !id;
+    if (id) download.onclick = async () => {
+      const blob = await loadSnapshot(id);
+      if (blob) downloadSnapshot(blob, id);
+      else download.hidden = true;
+    };
+  }
+  try {
+    const id = localStorage.getItem(lastSnapshot);
+    if (id) loadSnapshot(id).then(blob => { if (blob && download.hidden) offerDownload(id); });
+  } catch {}
   let target, picking = false, pending;
   const pct = (value, length) => Math.min(100, Math.max(0, Math.round(value / length * 10000) / 100));
   function bounds() {
@@ -98,9 +113,9 @@ function mount() {
     status.textContent = 'Saving note…';
     try {
       if (pending?.signature !== signature) {
-        let image;
-        try { image = await viewportSnapshot(host); } catch { /* Markup is useful on its own. */ }
-        pending = { signature, body: { ...details, snapshot: image?.url.split(',')[1], operationId: crypto.randomUUID() } };
+        let snapshot;
+        try { snapshot = await saveSnapshot(await viewportSnapshot(host)); } catch { /* Markup is useful on its own. */ }
+        pending = { signature, body: { ...details, snapshot, operationId: crypto.randomUUID() } };
       }
       const response = await fetch(new URL('/api/widget/' + review + '/notes', script.src), {
         method: 'POST', credentials: 'omit', signal: AbortSignal.timeout(10000),
@@ -113,6 +128,11 @@ function mount() {
           throw Error('This link expired or does not match this site.');
         }
         throw Error('Could not save. Try again.');
+      }
+      if (pending.body.snapshot) {
+        const { id } = pending.body.snapshot;
+        offerDownload(id);
+        try { localStorage.setItem(lastSnapshot, id); } catch {}
       }
       status.textContent = pending.body.snapshot ? 'Note saved.' : 'Note saved without a snapshot.';
       textarea.value = '';

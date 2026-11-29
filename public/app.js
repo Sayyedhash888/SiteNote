@@ -2,6 +2,7 @@ const $ = id => document.getElementById(id);
 const root = '/__sitenote_notebook';
 const reviewRoute = /^\/(owner|r)\/([^/]+)\/?$/.exec(location.pathname);
 const key = reviewRoute?.[2];
+const localSnapshots = import('./local-snapshots.js');
 const reviewApi = '/api/session/' + encodeURIComponent(key || '');
 let draftKey;
 let state, filter = 'all', toastTimer, createRequest;
@@ -119,42 +120,49 @@ function snapshotFigure(label, snapshot, { strokes = [], text, textPosition, tex
   const labels = textAnnotations || (textPosition ? [{ text, position: textPosition }] : []);
   const figure = node('figure', 'snapshot');
   figure.append(node('figcaption', '', snapshot ? `${label} · ${snapshot.viewport.width} × ${snapshot.viewport.height}` : label));
-  if (!snapshot) {
-    figure.append(node('p', 'hint', 'No snapshot was saved for this view.'));
-    if (strokes.length || labels.length) {
-      const { width, height } = viewport || { width: 900, height: 550 };
-      const legacy = strokeOverlay(strokes, width, height);
-      legacy.classList.add('legacy-drawing');
-      const sketch = node('div', 'snapshot-image');
-      sketch.style.aspectRatio = width + ' / ' + height;
-      sketch.append(legacy);
-      for (const { text: value, position } of labels) {
-        const annotation = node('span', 'snapshot-text', value);
-        positionNoteLabel(annotation, position);
-        sketch.append(annotation);
-      }
-      figure.append(sketch);
-    }
-    return figure;
-  }
+  const notice = node('p', 'hint', snapshot ? 'Snapshot is unavailable in this browser.' : 'No snapshot was saved for this view.');
+  figure.append(notice);
   const container = node('div', 'snapshot-image');
-  const image = node('img');
-  image.alt = label + (strokes.length || labels.length ? ', with reviewer annotations' : '');
-  image.width = snapshot.width;
-  image.height = snapshot.height;
-  image.addEventListener('error', () => {
-    container.replaceChildren(node('p', 'error', 'This image is unavailable. Reopen this comparison to try again.'));
-    container.dispatchEvent(new Event('snapshot-error', { bubbles: true }));
-  }, { once: true });
-  image.src = snapshot.url || root + reviewApi + '/snapshots/' + snapshot.id;
-  container.append(image);
-  if (strokes.length) container.append(strokeOverlay(strokes, snapshot.width, snapshot.height));
-  for (const { text: value, position } of labels) {
-    const annotation = node('span', 'snapshot-text', value);
-    positionNoteLabel(annotation, position);
-    container.append(annotation);
+  const { width, height } = snapshot || viewport || { width: 900, height: 550 };
+  if (strokes.length || labels.length) {
+    container.style.aspectRatio = width + ' / ' + height;
+    const sketch = strokeOverlay(strokes, width, height);
+    sketch.classList.add('legacy-drawing');
+    container.append(sketch);
+    for (const { text: value, position } of labels) {
+      const annotation = node('span', 'snapshot-text', value);
+      positionNoteLabel(annotation, position);
+      container.append(annotation);
+    }
+    figure.append(container);
   }
-  figure.append(container);
+  if (snapshot) {
+    notice.hidden = true;
+    localSnapshots.then(async storage => {
+      const blob = snapshot.blob || snapshot.url ? storage.imageBlob(snapshot) : await storage.loadSnapshot(snapshot.id);
+      if (!blob) { notice.hidden = false; return; }
+      const image = node('img');
+      image.alt = label + (strokes.length || labels.length ? ', with reviewer annotations' : '');
+      image.width = width;
+      image.height = height;
+      const url = URL.createObjectURL(blob);
+      try {
+        image.src = url;
+        await image.decode();
+        if (!figure.isConnected) return;
+        container.prepend(image);
+        container.querySelector('.legacy-drawing')?.classList.remove('legacy-drawing');
+        if (!container.isConnected) figure.append(container);
+        if (snapshot.id) {
+          const download = node('button', 'button', 'Download WebP');
+          download.type = 'button';
+          download.setAttribute('aria-label', 'Download ' + label.toLowerCase() + ' WebP');
+          download.onclick = () => storage.downloadSnapshot(blob, snapshot.id);
+          figure.append(download);
+        }
+      } finally { URL.revokeObjectURL(url); }
+    }).catch(() => { notice.hidden = false; });
+  }
   return figure;
 }
 function comparison(container, note, after = note.after) {
@@ -325,7 +333,13 @@ function restoreDraft() {
     const saved = JSON.parse(sessionStorage.getItem(draftKey));
     if (saved) {
       setDraftText(saved.text || '');
-      pending = Object.fromEntries(saved.pending || []);
+      pending = Object.fromEntries((saved.pending || []).map(([key, draft]) => {
+        if (typeof draft.snapshot === 'string') {
+          const { snapshot, image, operationId, ...note } = draft;
+          return [key, note];
+        }
+        return [key, draft];
+      }));
       preview.restore(saved.strokes || []);
       preview.restoreText(saved.textAnnotations || []);
       preview.restoreHiddenNotes(saved.hiddenNotes || []);
@@ -483,10 +497,13 @@ async function queueAiNote(note, button) {
   finally { button.disabled = false; }
 }
 async function deleteNote(note, button) {
-  if (!confirm('Delete this note, its snapshots, and its activity history?')) return;
+  if (!confirm('Delete this note, its activity history, and its snapshot copies in this browser?')) return;
   button.disabled = true;
   try {
     await api(reviewApi + '/notes/' + encodeURIComponent(note.id), { version: note.version }, 'DELETE');
+    const images = [note.before, ...note.history.map(event => event.snapshot)].filter(Boolean);
+    const storage = await localSnapshots.catch(() => undefined);
+    if (storage) await Promise.allSettled(images.map(image => storage.deleteSnapshot(image.id)));
     if (preview.shownNote() === 'note:' + note.id) preview.showNote(undefined);
     statusMessage('Note deleted.');
     await refreshState();
@@ -495,10 +512,10 @@ async function deleteNote(note, button) {
     if (error.status === 409) refreshState();
   } finally { button.disabled = false; }
 }
-function aiDeliveryMessage({ delivery, note }) {
+function aiDeliveryMessage({ delivery }) {
   if (delivery === 'accepted') return 'OpenCode accepted the handoff.';
   if (delivery === 'unavailable') return 'OpenCode unavailable. Note saved in AI inbox.';
-  return note.before ? 'Note and snapshot ready in AI inbox.' : 'Note ready in AI inbox without a snapshot.';
+  return 'Note ready in AI inbox.';
 }
 let changingClientAccess = false;
 function renderClientAccess() {
@@ -680,7 +697,7 @@ function render(next) {
   $('share').hidden = state.role !== 'owner' || state.mode === 'solo';
   if (state.role === 'owner' && (previous?.guest !== state.guest ||
       previous?.guestExpiresAt !== state.guestExpiresAt) && $('share-dialog').open) renderClientAccess();
-  $('packet-empty-hint').hidden = state.role !== 'owner' || state.notes.some(note => note.before || note.after);
+  $('packet-empty-hint').hidden = state.role !== 'owner';
   document.title = state.name + ' · SiteNote';
   if (!previous) {
     const developer = state.role === 'owner';

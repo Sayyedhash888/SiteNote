@@ -19,15 +19,7 @@ const screenshots = (() => {
       context.drawImage(image, x, y, width, height, 0, 0, canvas.width, canvas.height);
       const blob = await canvasBlob(canvas, quality);
       if (blob?.type !== 'image/webp') throw Error('This browser could not create a WebP. Try an updated Chrome, Edge, Firefox, or Safari.');
-      if (blob.size <= maxBytes) {
-        const url = await new Promise((resolve, reject) => {
-          const reader = new FileReader();
-          reader.onload = () => resolve(reader.result);
-          reader.onerror = () => reject(Error('The image could not be read. Select it again.'));
-          reader.readAsDataURL(blob);
-        });
-        return { url, width: canvas.width, height: canvas.height };
-      }
+      if (blob.size <= maxBytes) return { blob, width: canvas.width, height: canvas.height };
       scale *= .83;
     }
     throw Error('The snapshot is too large. Crop a smaller area and try again.');

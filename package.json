@@ -9,7 +9,9 @@
   "scripts": {
     "start": "node server.js",
     "test": "node --test test/*.test.cjs",
-    "mcp": "node mcp-server.js"
+    "mcp": "node mcp-server.js",
+    "deploy": "wrangler deploy",
+    "dev:cf": "wrangler dev"
   },
   "keywords": [],
   "author": "",
@@ -21,13 +23,12 @@
     "esbuild": "^0.28.2",
     "express": "^5.3.0",
     "modern-screenshot": "^4.7.0",
-    "playwright-core": "^1.65.1",
-    "sharp": "^0.35.5",
     "ws": "^8.23.1",
     "yazl": "^3.3.1",
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "wrangler": "^4.169.1",
     "yauzl": "^3.4.0"
   },
   "engines": {

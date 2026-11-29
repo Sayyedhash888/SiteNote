@@ -72,19 +72,23 @@ test('bundled bridge relays isolated HTTP previews with binary assets and reques
   }).listen(0, '127.0.0.1');
   await once(website, 'listening');
 
-  const probe = http.createServer().listen(0, '127.0.0.1');
-  await once(probe, 'listening');
-  const port = probe.address().port;
-  await new Promise(resolve => probe.close(resolve));
-  const server = spawn(process.execPath, ['server.js'], {
-    env: { ...process.env, PORT: String(port), DATA_FILE: path.join(dir, 'data.json') },
-    stdio: ['ignore', 'pipe', 'inherit']
-  });
-  const stopped = once(server, 'exit');
-  const base = 'http://127.0.0.1:' + port;
+  let base = process.env.SITENOTE_TEST_ORIGIN;
+  let server, stopped;
   const bridges = [];
   try {
-    await Promise.race([once(server.stdout, 'data'), stopped.then(() => { throw new Error('Server exited'); })]);
+    if (!base) {
+      const probe = http.createServer().listen(0, '127.0.0.1');
+      await once(probe, 'listening');
+      const port = probe.address().port;
+      await new Promise(resolve => probe.close(resolve));
+      server = spawn(process.execPath, ['server.js'], {
+        env: { ...process.env, PORT: String(port), DATA_FILE: path.join(dir, 'data.json') },
+        stdio: ['ignore', 'pipe', 'inherit']
+      });
+      stopped = once(server, 'exit');
+      base = 'http://127.0.0.1:' + port;
+      await Promise.race([once(server.stdout, 'data'), stopped.then(() => { throw new Error('Server exited'); })]);
+    }
     async function session() {
       const response = await fetch(base + '/api/sessions', {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: 'Relay test' })
@@ -100,7 +104,7 @@ test('bundled bridge relays isolated HTTP previews with binary assets and reques
     assert.equal((await fetch(base + '/api/session/' + previewId)).status, 404);
     const preview = base + '/preview/' + previewId;
     assert.equal((await fetch(preview + '/')).status, 503);
-    const rejected = new WebSocket('ws://127.0.0.1:' + port + '/relay/' + previewId, {
+    const rejected = new WebSocket(base.replace(/^http/, 'ws') + '/relay/' + previewId, {
       headers: { Authorization: 'Bearer ' + other.owner }
     });
     const [error] = await once(rejected, 'error');
@@ -212,7 +216,7 @@ test('bundled bridge relays isolated HTTP previews with binary assets and reques
       if (processHandle.exitCode === null && processHandle.signalCode === null) processHandle.kill();
       await exited;
     }
-    if (server.exitCode === null) server.kill();
+    if (server?.exitCode === null) server.kill();
     await stopped;
     await new Promise(resolve => website.close(resolve));
     fs.rmSync(dir, { recursive: true, force: true });

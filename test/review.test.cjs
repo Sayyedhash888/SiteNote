@@ -10,23 +10,13 @@ const fs = require('node:fs');
 const { WebSocket } = require('ws');
 const { Client } = require('@modelcontextprotocol/sdk/client/index.js');
 const { StdioClientTransport } = require('@modelcontextprotocol/sdk/client/stdio.js');
-const sharp = require('sharp');
 const yauzl = require('yauzl');
 const { setTimeout: delay } = require('node:timers/promises');
 const { DatabaseSync } = require('node:sqlite');
 
-// An opaque canvas export from Chromium includes an ICC color profile.
-const before = [
-  'UklGRhYCAABXRUJQVlA4WAoAAAAgAAAAPwAAHwAASUNDUMgBAAAAAAHIAAAAAAQwAABtbnRyUkdCIFhZWiAH4AABAAEAAAAA',
-  'AABhY3NwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAQAA9tYAAQAAAADTLQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA',
-  'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAlkZXNjAAAA8AAAACRyWFlaAAABFAAAABRnWFlaAAABKAAAABRiWFlaAAABPAAA',
-  'ABR3dHB0AAABUAAAABRyVFJDAAABZAAAAChnVFJDAAABZAAAAChiVFJDAAABZAAAAChjcHJ0AAABjAAAADxtbHVjAAAAAAAA',
-  'AAEAAAAMZW5VUwAAAAgAAAAcAHMAUgBHAEJYWVogAAAAAAAAb6IAADj1AAADkFhZWiAAAAAAAABimQAAt4UAABjaWFlaIAAA',
-  'AAAAACSgAAAPhAAAts9YWVogAAAAAAAA9tYAAQAAAADTLXBhcmEAAAAAAAQAAAACZmYAAPKnAAANWQAAE9AAAApbAAAAAAAA',
-  'AABtbHVjAAAAAAAAAAEAAAAMZW5VUwAAACAAAAAcAEcAbwBvAGcAbABlACAASQBuAGMALgAgADIAMAAxADZWUDggKAAAABAD',
-  'AJ0BKkAAIAA+XS6TRyOioaEkCABwC4lpAAAfYDy0YAD+/EoAAAA=',
-].join('');
-const after = 'UklGRjIAAABXRUJQVlA4ICYAAADQAgCdASogACAAPm00lkekIyIhKAgAgA2JaQAAPaOgAP77nMAAAA==';
+const before = { id: randomUUID(), width: 64, height: 32 };
+const after = { id: randomUUID(), width: 32, height: 32 };
+const legacyWebp = 'UklGRjIAAABXRUJQVlA4ICYAAADQAgCdASogACAAPm00lkekIyIhKAgAgA2JaQAAPaOgAP77nMAAAA==';
 const viewport = { width: 800, height: 400 };
 const stroke = { size: 0.5, points: [[0, 25.5], [100, 99.6]] };
 const request = fields => ({ operationId: randomUUID(),
@@ -75,7 +65,7 @@ async function json(response, status = 200) {
   return response.json();
 }
 
-test('OpenCode acceptance survives retries and restart, and only the owner can delete the note and evidence', async t => {
+test('OpenCode acceptance survives retries and restart, and only the owner can delete the note and its evidence metadata', async t => {
   let handoffs = 0;
   const opencode = http.createServer((req, res) => {
     if (req.method !== 'POST' || req.url !== '/session/ses_checkpoint/prompt_async') return res.writeHead(404).end();
@@ -104,13 +94,13 @@ test('OpenCode acceptance survives retries and restart, and only the owner can d
   const itemPath = '/notes/' + note.id;
   await json(await remove('/api/session/' + guest + itemPath, note.version), 403);
   await json(await remove(route + itemPath, note.version + 1), 409);
-  assert.equal((await get(route + '/snapshots/' + note.before.id)).status, 200);
+  assert.equal((await get(route + '/snapshots/' + note.before.id)).status, 404);
   await json(await remove(route + itemPath, note.version));
   await json(await remove(route + itemPath, note.version));
   assert.deepEqual((await json(await get(route))).notes, []);
   assert.equal((await get(route + '/snapshots/' + note.before.id)).status, 404);
   const db = new DatabaseSync(file + '.sqlite', { readOnly: true });
-  try { assert.equal(db.prepare('SELECT count(*) AS count FROM snapshots').get().count, 0); }
+  try { assert.equal(db.prepare('SELECT count(*) AS count FROM sqlite_schema WHERE name = ?').get('snapshots').count, 0); }
   finally { db.close(); }
 });
 
@@ -233,25 +223,25 @@ test('an expired local invitation leaves only the developer with preview access'
   assert.notEqual(result.guest, guest);
 });
 
-test('SQLite imports legacy WebPs and preserves their review links', async t => {
+test('SQLite imports legacy note metadata and preserves review links without serving images', async t => {
   const owner = 'existing-owner-credential';
   const guest = 'existing-guest-credential';
   const imageId = 'aaaaaaaaaaaaaaaaaaaaaaaa';
   const { get, file, restart } = await notebook(t, { [owner]: { owner, guest, local: false,
     url: 'https://example.com/', name: 'Migrated', notes: [{ id: 'existing-note', text: 'Keep this', author: 'guest',
       status: 'open', version: 1, strokes: [], viewport, history: [],
-      before: { id: imageId, width: 64, height: 32, size: Buffer.from(before, 'base64').length, viewport } }] }
-  }, { [imageId]: before });
+      before: { id: imageId, width: 64, height: 32, size: Buffer.from(legacyWebp, 'base64').length, viewport } }] }
+  }, { [imageId]: legacyWebp });
   const route = '/api/session/' + guest;
   assert.equal((await json(await get(route))).notes[0].before.id, imageId);
   await restart();
   assert.equal(fs.existsSync(file), true);
-  const image = await get(route + '/snapshots/' + imageId);
-  assert.equal(image.status, 200);
-  assert.equal(Buffer.from(await image.arrayBuffer()).toString('base64'), before);
+  assert.equal((await get(route + '/snapshots/' + imageId)).status, 404);
+  assert.equal((await json(await get(route))).notes[0].before.id, imageId);
+  assert.equal(fs.existsSync(file + '.snapshots/' + imageId + '.webp'), true);
 });
 
-test('downloaded MCP launcher reads annotated WebP and sends versioned fixes to both roles', { timeout: 15000 }, async t => {
+test('downloaded MCP launcher reads review metadata and sends versioned fixes to both roles', { timeout: 15000 }, async t => {
   const client = new Client({ name: 'test-client', version: '1.0.0' });
   t.after(() => client.close());
   const { base, file, post, ws } = await notebook(t);
@@ -282,12 +272,8 @@ test('downloaded MCP launcher reads annotated WebP and sends versioned fixes to 
   const context = await call('get_note_context', { noteId: note.id });
   assert.deepEqual(context.structuredContent.anchors[0], { kind: 'stroke', index: 0, ...anchors });
   assert.deepEqual(context.structuredContent.viewport, viewport);
-  const image = context.content.find(item => item.type === 'image');
-  assert.equal(image.mimeType, 'image/webp');
-  const pixels = await sharp(Buffer.from(image.data, 'base64')).raw().toBuffer();
-  const original = await sharp(Buffer.from(before, 'base64')).raw().toBuffer();
-  assert.notDeepEqual(pixels, original);
-  assert.equal((await sharp(Buffer.from(image.data, 'base64')).metadata()).format, 'webp');
+  assert.deepEqual(context.structuredContent.before, { ...before, viewport });
+  assert.equal(context.content.some(item => item.type === 'image'), false);
   assert.deepEqual((await call('get_ai_inbox')).structuredContent, { note: null });
   const handoff = request({});
   await json(await post(`/api/session/${guest}/notes/${note.id}/ai`, handoff), 403);
@@ -298,7 +284,7 @@ test('downloaded MCP launcher reads annotated WebP and sends versioned fixes to 
   assert.equal((await json(await post(`/api/session/${owner}/notes/${note.id}/ai`, handoff))).replayed, true);
   const inbox = await call('get_ai_inbox');
   assert.equal(inbox.structuredContent.id, note.id);
-  assert.equal(inbox.content.find(item => item.type === 'image').data, image.data);
+  assert.equal(inbox.content.some(item => item.type === 'image'), false);
 
   const waiting = [ownerSocket, guestSocket].map(socket => once(socket, 'message'));
   const fix = { noteId: note.id, version: 1, fixSummary: 'Adjusted the spacing' };
@@ -310,18 +296,19 @@ test('downloaded MCP launcher reads annotated WebP and sends versioned fixes to 
   assert.equal(stale.isError, true);
   assert.match(stale.content[0].text, /latest version 2/);
   await json(await post(`/api/session/${guest}/notes/${note.id}`, request({ status: 'approved', version: 2 })), 409);
-  const evidence = await call('mark_fix_ready', { ...fix, version: 2, fixSummary: 'Attached the corrected page', after });
-  assert.equal(evidence.structuredContent.hasAfterSnapshot, true);
+  const evidence = await json(await post(`/api/session/${owner}/notes/${note.id}`,
+    request({ version: 2, status: 'fixed', snapshot: after, viewport })));
+  assert.equal(evidence.note.after.id, after.id);
   const ready = await call('get_note_context', { noteId: note.id });
-  assert.deepEqual(ready.structuredContent.history.map(event => event.summary), ['Adjusted the spacing', 'Attached the corrected page']);
-  assert.deepEqual(ready.content.filter(item => item.type === 'image').map(item => item.mimeType), ['image/webp', 'image/webp']);
+  assert.equal(ready.structuredContent.history[0].summary, 'Adjusted the spacing');
+  assert.equal(ready.content.some(item => item.type === 'image'), false);
   await json(await post(`/api/session/${guest}/notes/${note.id}`, request({ status: 'open', version: 3, feedback: 'Too wide' })));
   assert.equal((await call('get_note_context', { noteId: note.id })).structuredContent.history.at(-1).feedback, 'Too wide');
   const second = await call('mark_fix_ready', { ...fix, version: 4, fixSummary: 'Narrowed the button' });
   assert.equal(second.structuredContent.hasAfterSnapshot, false);
 });
 
-test('developer packet ZIP contains metadata, Markdown, annotated before and after WebPs', { timeout: 15000 }, async t => {
+test('developer packet ZIP contains feedback and snapshot metadata only', { timeout: 15000 }, async t => {
   const { post, get } = await notebook(t);
   const { owner, guest } = await json(await post('/api/sessions', { name: 'Packet review', url: 'https://example.com/' }));
   const { note } = await json(await post(`/api/session/${guest}/notes`, request({ text: 'Move the button',
@@ -333,18 +320,13 @@ test('developer packet ZIP contains metadata, Markdown, annotated before and aft
   assert.equal(response.headers.get('content-type'), 'application/zip');
   assert.match(response.headers.get('content-disposition'), /attachment;.*\.zip/);
   const files = await unzip(Buffer.from(await response.arrayBuffer()));
-  const beforeFile = `snapshots/note-${note.id}-before.webp`;
-  const afterFile = `snapshots/note-${note.id}-after.webp`;
-  assert.deepEqual([...files.keys()], ['packet.json', 'NOTES.md', 'snapshots/', beforeFile, afterFile]);
+  assert.deepEqual([...files.keys()], ['packet.json', 'NOTES.md']);
   const packet = JSON.parse(files.get('packet.json'));
   assert.equal(packet.projectName, 'Packet review');
-  assert.equal(packet.notes[0].before.file, beforeFile);
+  assert.equal(packet.notes[0].before.id, before.id);
+  assert.equal(packet.notes[0].after.id, after.id);
   assert.equal(packet.notes[0].history[0].to, 'fixed');
   assert.deepEqual(packet.notes[0].labels, [{ text: note.text, position: [50, 50] }]);
-  assert.ok(files.get('NOTES.md').toString().includes(`(${afterFile})`));
-  assert.notDeepEqual(files.get(beforeFile), Buffer.from(before, 'base64'));
-  assert.deepEqual(files.get(afterFile), Buffer.from(after, 'base64'));
-  for (const filename of [beforeFile, afterFile]) assert.equal((await sharp(files.get(filename)).metadata()).format, 'webp');
   assert.equal((await get(`/api/session/${owner}/packet?version=${packet.version}`)).status, 204);
 });
 
@@ -519,7 +501,7 @@ test('versioned reviews commit evidence, replay retries, reject conflicts, and r
   assert.equal(JSON.parse((await once(socket, 'message'))[0]).type, 'ready');
 
   const noteData = request({ text: 'Move it right', strokes: [stroke], textPosition: [76.25, 20], viewport, snapshot: before });
-  await json(await post(guest + '/notes', { ...noteData, snapshot: Buffer.from('not an image').toString('base64') }), 400);
+  await json(await post(guest + '/notes', { ...noteData, snapshot: legacyWebp }), 400);
   await json(await post(guest + '/notes', { ...noteData, snapshot: after }), 400);
   await json(await post(guest + '/notes', { ...noteData, strokes: [{ ...stroke, points: [[103, 0.5]] }] }), 400);
   await json(await post(guest + '/notes', { ...noteData, textPosition: [-1, 20] }), 400);
@@ -542,9 +524,8 @@ test('versioned reviews commit evidence, replay retries, reject conflicts, and r
   await json(await post(guest + '/notes', { ...noteData, textPosition: [0, 0] }), 409);
 
   const firstImageUrl = '/snapshots/' + note.before.id;
-  const image = await get(owner + firstImageUrl);
-  assert.equal(image.headers.get('content-type'), 'image/webp');
-  assert.deepEqual(Buffer.from(await image.arrayBuffer()), Buffer.from(before, 'base64'));
+  assert.deepEqual(note.before, { ...before, viewport });
+  assert.equal((await get(owner + firstImageUrl)).status, 404);
   assert.equal((await get('/api/session/' + outside + firstImageUrl)).status, 404);
 
   const ownerNote = owner + '/notes/' + note.id;
@@ -559,7 +540,7 @@ test('versioned reviews commit evidence, replay retries, reject conflicts, and r
   try {
     await json(await post(ownerNote, fix), 503);
     assert.equal((await json(await get(owner))).notes[0].status, 'open');
-    assert.equal(lock.prepare('SELECT COUNT(*) AS count FROM snapshots').get().count, 1);
+    assert.equal(lock.prepare('SELECT COUNT(*) AS count FROM sqlite_schema WHERE name = ?').get('snapshots').count, 0);
   } finally { lock.close(); }
 
   const results = await Promise.all([post(ownerNote, fix), post(ownerNote, { ...fix, operationId: randomUUID() })]);
@@ -599,7 +580,7 @@ test('versioned reviews commit evidence, replay retries, reject conflicts, and r
   await restart();
   const resynced = await json(await get(guest));
   assert.deepEqual(resynced.notes, [approved]);
-  assert.deepEqual(Buffer.from(await (await get(guest + '/snapshots/' + fixed.after.id)).arrayBuffer()), Buffer.from(after, 'base64'));
+  assert.equal((await get(guest + '/snapshots/' + fixed.after.id)).status, 404);
   assert.equal((await json(await post(guestNote, approve))).replayed, true);
   const textAnnotations = [{ text: 'Header', position: [4, 5] }, { text: 'Footer', position: [82.25, 96] }];
   const annotated = request({ text: 'Header\nFooter', strokes: [], viewport, snapshot: before, textAnnotations });

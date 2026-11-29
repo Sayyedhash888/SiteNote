@@ -4,3 +4,6 @@ data.json.tmp
 data.json.sqlite*
 
 data.json.snapshots/
+
+/.wrangler/
+/src/bundles/
