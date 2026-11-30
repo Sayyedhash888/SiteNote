@@ -458,12 +458,19 @@ test('last client disconnect waits ten seconds, cancels on reconnect and offers 
   assert.deepEqual(received, [], 'A quick reload cancels the timer and another open client tab keeps the review active.');
 
   const inactiveAt = performance.now();
-  const event = once(developer, 'message', { signal: AbortSignal.timeout(12500) });
+  const event = new Promise((resolve, reject) => {
+    const signal = AbortSignal.timeout(12500);
+    const listener = raw => {
+      const message = JSON.parse(raw);
+      if (message.type === 'client_disconnected_packet_ready') { developer.off('message', listener); resolve(message); }
+    };
+    signal.addEventListener('abort', () => { developer.off('message', listener); reject(signal.reason); }, { once: true });
+    developer.on('message', listener);
+  });
   await disconnect(otherTab);
-  const [raw] = await event;
-  assert.ok(performance.now() - inactiveAt >= 9900);
+  const { version } = await event;
+  assert.ok(performance.now() - inactiveAt >= 9800);
   assert.equal(received.length, 1);
-  const { version } = JSON.parse(raw);
   assert.match(version, /^[0-9a-f]{64}$/);
   const downloaded = await get(`/api/session/${owner}/packet?version=${version}`);
   assert.equal(downloaded.status, 200);

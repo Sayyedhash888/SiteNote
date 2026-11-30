@@ -77,10 +77,20 @@ test('Worker keeps review writes, snapshot WebPs and hibernating sockets in thei
   await read(post(guest + '/notes', { ...submission, snapshot: { ...snapshot, data: 'YmFkIGltYWdl' } }), 400);
   // Leave the room idle with both sockets attached, then reuse them for the save.
   await delay(11000);
-  const changed = once(developer, 'message');
+  const events = [];
+  const collect = data => events.push(JSON.parse(data));
+  developer.on('message', collect);
+  const changed = new Promise(resolve => {
+    const listener = data => {
+      if (JSON.parse(data).type === 'changed') { developer.off('message', listener); resolve(); }
+    };
+    developer.on('message', listener);
+  });
   const submissions = await Promise.all([post(guest + '/notes', submission), post(guest + '/notes', submission)].map(response => read(response)));
   assert.deepEqual(submissions.map(result => result.replayed).sort(), [false, true]);
-  assert.equal(JSON.parse((await changed)[0]).type, 'changed');
+  await changed;
+  developer.off('message', collect);
+  assert.deepEqual(events, [{ type: 'draft', id: live.id, draft: null }, { type: 'changed' }]);
   const { note } = submissions[0];
   assert.deepEqual(note.before, savedSnapshot);
   const { roomId } = await read(get(owner));
@@ -143,7 +153,7 @@ test('Worker keeps review writes, snapshot WebPs and hibernating sockets in thei
   assert.equal((await rpc(endpoint, 'notifications/initialized', {}, { notification: true })).status, 202);
   const listed = await read(rpc(endpoint, 'tools/list'));
   assert.deepEqual(listed.result.tools.map(tool => tool.name).sort(),
-    ['get_ai_inbox', 'get_annotation_snapshot', 'get_note_context', 'get_notebook_overview', 'list_notes', 'mark_fix_ready']);
+    ['get_ai_inbox', 'get_annotation_snapshot', 'get_note_context', 'get_notebook_overview', 'list_notes', 'mark_fix_ready', 'respond_to_note']);
   const call = async (name, args, url = endpoint) =>
     (await read(rpc(url, 'tools/call', { name, arguments: args }))).result;
   const context = (await call('get_note_context', { noteId: note.id })).structuredContent;
