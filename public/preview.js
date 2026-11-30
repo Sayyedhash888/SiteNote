@@ -20,7 +20,7 @@ function createPreview({ changed, moved, resized, notify, health, editingText, l
   const pct = value => Math.round(Math.max(0, Math.min(100, value)) * 100) / 100;
   const text = createTextAnnotations({ annotations, locate, viewport, pct, notify, moved, tell,
     marked: id => { const mark = annotations.find(item => item.id === id); if (mark) { mark.scroll = { ...scroll }; mark.viewport = viewport(); } if (client) clientMark(id); },
-    currentScroll: () => hookConnected ? scroll : undefined, changed: () => { update(); changed(); } });
+    currentScroll: () => hookConnected ? scroll : undefined, changed: () => { update(); changed(); }, typed: () => changed(true) });
 
   function viewport() {
     const { width, height } = canvas.getBoundingClientRect();
@@ -187,16 +187,23 @@ function createPreview({ changed, moved, resized, notify, health, editingText, l
     }
   }
 
+  let lastSize, resizeFrame;
   function resize() {
     const { width, height } = viewport();
     scale = Math.min(devicePixelRatio || 1, 2);
+    const size = `${width}:${height}:${scale}`;
+    if (size === lastSize) return;
+    lastSize = size;
     const dimensions = [width * scale, height * scale].map(Math.round);
     if (canvas.width !== dimensions[0]) canvas.width = dimensions[0];
     if (canvas.height !== dimensions[1]) canvas.height = dimensions[1];
     update();
     resized();
   }
-  new ResizeObserver(resize).observe(canvas);
+  new ResizeObserver(() => {
+    if (resizeFrame) return;
+    resizeFrame = requestAnimationFrame(() => { resizeFrame = undefined; resize(); });
+  }).observe(canvas);
 
   function locate(event) {
     const box = canvas.getBoundingClientRect();
@@ -281,6 +288,7 @@ function createPreview({ changed, moved, resized, notify, health, editingText, l
       const { scrollX, scrollY, viewportWidth, viewportHeight } = event.data;
       if (![scrollX, scrollY, viewportWidth, viewportHeight].every(Number.isFinite) || viewportWidth <= 0 || viewportHeight <= 0) return;
       const changedScroll = scroll.x !== scrollX || scroll.y !== scrollY;
+      if (hookConnected && !changedScroll) return;
       hookConnected = true;
       scroll = { x: scrollX, y: scrollY };
       if (changedScroll) {

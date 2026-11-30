@@ -16,6 +16,7 @@ function createClientBatcher({ now = () => performance.now(), schedule = setTime
 
   function tick() {
     cancel(timer);
+    timer = undefined;
     if (!draft) return;
     const remaining = deadline - now();
     if (remaining <= 0) {
@@ -38,7 +39,7 @@ function createClientBatcher({ now = () => performance.now(), schedule = setTime
       if (!value) return reset();
       draft = value;
       deadline ??= now() + 20000;
-      tick();
+      if (timer === undefined || now() >= deadline) tick();
     },
     undo: reset,
     flushNow

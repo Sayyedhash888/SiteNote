@@ -12,7 +12,7 @@ function captureWitness(witness, projection, shift) {
   return { ...witness, point: point.map(roundPosition), size, viewport };
 }
 
-function createTextAnnotations({ annotations, locate, viewport, pct, changed, moved, notify, tell, marked, currentScroll }) {
+function createTextAnnotations({ annotations, locate, viewport, pct, changed, typed, moved, notify, tell, marked, currentScroll }) {
   const layer = document.getElementById('text-layer');
   const template = document.getElementById('text-shape-template');
   const place = document.getElementById('place-text');
@@ -140,7 +140,7 @@ function createTextAnnotations({ annotations, locate, viewport, pct, changed, mo
     move(label, x, y);
     layer.append(shape);
     annotations.push(label);
-    editor.oninput = () => { syncText(); changed(); };
+    editor.oninput = () => { syncText(); typed(); };
     editor.onblur = () => { if (editing === label) finish(); };
     editor.onkeydown = event => {
       if (event.isComposing || !(event.key === 'Escape' || (event.key === 'Enter' && !event.shiftKey))) return;

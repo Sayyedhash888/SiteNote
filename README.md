@@ -4,6 +4,10 @@ SiteNote is a shared website review notebook for developers and clients. Share a
 
 Use the hosted notebook at [sitenote.hashira210.workers.dev](https://sitenote.hashira210.workers.dev/).
 
+## Version 0.3.7
+
+- Client text editing keeps live draft updates and countdowns lightweight on mobile.
+
 ## Version 0.3.6
 
 - Live URL reviews use a session-scoped proxy so the preview can capture WebPs and keep marks pinned as reviewers scroll.

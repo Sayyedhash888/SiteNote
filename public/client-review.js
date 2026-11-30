@@ -55,7 +55,7 @@ async function combineClientImages(tiles, viewport) {
 }
 
 function createClientReview({ preview, send, persist, saved, snapshots, onUnavailable, author, clearLive }) {
-  let seconds, savedTimer, recentlySaved = false, storageKey, stopped = false, composite;
+  let seconds, savedTimer, recentlySaved = false, storageKey, stopped = false, composite, statusControls;
   const markViews = new Map(), views = new Map(), outbox = new Map();
   const pill = document.getElementById('client-batch');
   const message = document.getElementById('client-batch-message');
@@ -66,9 +66,13 @@ function createClientReview({ preview, send, persist, saved, snapshots, onUnavai
   function showStatus() {
     const active = seconds != null;
     const failed = [...outbox.values()].some(entry => entry.failed);
-    pill.hidden = stopped || !(active || outbox.size || recentlySaved);
-    undo.hidden = !active;
-    retry.hidden = !failed || active;
+    const controls = `${stopped}:${active}:${failed}:${!!outbox.size}:${recentlySaved}`;
+    if (controls !== statusControls) {
+      statusControls = controls;
+      pill.hidden = stopped || !(active || outbox.size || recentlySaved);
+      undo.hidden = !active;
+      retry.hidden = !failed || active;
+    }
     const label = active ? (seconds ? `Saving in ${seconds}s` : 'Saving when you finish') :
       failed ? 'Could not save' : outbox.size ? 'Saving…' : 'Saved';
     if (message.textContent !== label) message.textContent = label;

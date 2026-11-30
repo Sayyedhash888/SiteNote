@@ -423,10 +423,18 @@ for (const button of document.querySelectorAll('[data-filter]')) button.onclick 
 $('search').addEventListener('input', renderNotes);
 
 let pending = {};
-let draftReady = false;
-function persist() {
+let draftReady = false, persistTimer;
+function persist(typing = false) {
   if (!draftReady) return;
   queueLiveDraft();
+  if (typing === true) {
+    clientReview?.update();
+    clearTimeout(persistTimer);
+    persistTimer = setTimeout(persist, 400);
+    return;
+  }
+  clearTimeout(persistTimer);
+  persistTimer = undefined;
   const text = $('note').value;
   const annotations = preview.draftAnnotations().filter(mark => clientReview?.includesInDraft(mark) ?? true);
   const hiddenNotes = preview.hiddenNotes();
@@ -445,6 +453,7 @@ function persist() {
   $('note-length').textContent = text.length + ' / 500';
   clientReview?.update();
 }
+window.addEventListener('pagehide', () => { if (persistTimer) persist(); });
 const preview = createPreview({
   changed: persist, moved: queueLiveDraft, resized: () => { queueLiveDraft(); renderLiveDrafts(); },
   notify: statusMessage, health: renderPreviewStatus, editingText: () => setNotesOpen(false), liveChanged: renderLiveDrafts,
@@ -1047,7 +1056,8 @@ function clearLiveDraft() {
 }
 
 function queueLiveDraft() {
-  if (!draftReady || state?.role !== 'guest' || !liveReady || draftTimer) return;
+  if (!draftReady || state?.role !== 'guest' || !liveReady) return;
+  clearTimeout(draftTimer);
   draftTimer = setTimeout(() => {
     draftTimer = undefined;
     if (!liveReady || socket?.readyState !== WebSocket.OPEN) return;
@@ -1062,7 +1072,14 @@ function queueLiveDraft() {
     if (serialized === lastLiveDraft) return;
     socket.send('{"type":"draft","draft":' + serialized + '}');
     lastLiveDraft = serialized;
-  }, 80);
+  }, 400);
+}
+
+function receiveLiveDraft(message) {
+  if (state?.role !== 'owner') return;
+  if (message.draft) liveDrafts.set(message.id, message.draft);
+  else liveDrafts.delete(message.id);
+  renderLiveDrafts();
 }
 
 function renderLiveDrafts() {
@@ -1294,9 +1311,7 @@ function connect() {
       return;
     }
     if (message.type === 'draft') {
-      if (message.draft) liveDrafts.set(message.id, message.draft);
-      else liveDrafts.delete(message.id);
-      renderLiveDrafts();
+      receiveLiveDraft(message);
       return;
     }
     if (message.type === 'ready') {
