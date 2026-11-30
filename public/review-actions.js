@@ -33,7 +33,7 @@ async function openAction(type, note, opener, { automatic = false, text } = {}) 
   const isCapture = captureAction(type);
   const fromDraft = pending[action.pendingKey];
   const labels = {
-    add: ['Send a note', state.local ?
+    add: ['Send a note', !preview.directFallback() ?
       'Sending saves your note and attempts to capture only the visible website preview.' :
       'Send your note as is, or attach a cropped image of the page.', 'Send note'],
     fixed: [note?.status === 'fixed' ? 'Attach after snapshot' : 'Mark fixed',
@@ -51,7 +51,7 @@ async function openAction(type, note, opener, { automatic = false, text } = {}) 
   $('decision-preview').hidden = type !== 'approved';
   $('reviewer-name-field').hidden = type !== 'approved' || state.role !== 'guest';
   $('reviewer-name').removeAttribute('aria-invalid');
-  $('reviewer-name').value = fromDraft?.reviewerName || '';
+  $('reviewer-name').value = fromDraft?.reviewerName || (state.role === 'guest' ? identity() : '');
   if (!$('reviewer-name').value && !$('reviewer-name-field').hidden) {
     try { $('reviewer-name').value = localStorage.getItem('sitenote.reviewer.' + state.draftId) || ''; } catch {}
   }
@@ -61,7 +61,7 @@ async function openAction(type, note, opener, { automatic = false, text } = {}) 
   $('feedback').value = fromDraft?.feedback || '';
   $('feedback').removeAttribute('aria-invalid');
   showActionError('');
-  $('capture-hint').textContent = state.local ?
+  $('capture-hint').textContent = !preview.directFallback() ?
     'You can also choose and crop an existing screenshot.' : 'Choose an existing screenshot and crop it here.';
   $('confirm-crop').checked = false;
   resetFile();
@@ -109,7 +109,7 @@ function updateConfirm() {
   }
   confirm.disabled = saving || !action || action.stale || action.restoring ||
     (captureAction(action.type) && (candidate ? !$('confirm-crop').checked :
-      action.type === 'fixed' && !state.local && !action.retryDraft));
+      action.type === 'fixed' && preview.directFallback() && !action.retryDraft));
 }
 $('confirm-crop').onchange = updateConfirm;
 $('feedback').oninput = () => {
@@ -147,7 +147,7 @@ function captureContext(type = action.type, viewport = preview.viewport()) {
 function primeBeforeSnapshot() {
   beforeCapture = undefined;
   const viewport = preview.viewport();
-  if (state.local && preview.isReady() && viewport.width && viewport.height) {
+  if (preview.hookConnected() && preview.isReady() && viewport.width && viewport.height) {
     beforeCapture = { generation: preview.generation(), context: captureContext('add', viewport), image: preview.takeSnapshot() };
   }
 }
@@ -289,7 +289,7 @@ async function submitAction() {
     let image = candidate?.image;
     if (captureAction(type)) {
       context ??= action.retryDraft ?? captureContext();
-      if (!image && !action.retryDraft && !action.allowMissingSnapshot && state.local) {
+      if (!image && !action.retryDraft && !action.allowMissingSnapshot && !preview.directFallback()) {
         ({ image, context } = await automaticEvidence(type, context));
       }
       if (terminated) return;
@@ -303,8 +303,7 @@ async function submitAction() {
         action.allowMissingSnapshot = true;
         action.automatic = false;
         if (!noteDialog.open) noteDialog.showModal();
-        showActionError(state.local ? 'The preview could not be captured. Choose an image or send the note without one.' :
-          'This site opens in a separate origin. Choose an image or send the note without one.');
+        showActionError('The preview could not be captured. Choose an image or send the note without one.');
         return;
       }
       details.viewport = context.viewport;

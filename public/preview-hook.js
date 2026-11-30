@@ -1,8 +1,20 @@
 import { captureDomContext } from './dom-context';
 
-(() => {
+export function projectAnchor(witness, rect, width, height) {
+  const pixels = [rect.left + rect.width * witness.offset[0] / 100, rect.top + rect.height * witness.offset[1] / 100];
+  return {
+    pixels,
+    point: [pixels[0] / width * 100, pixels[1] / height * 100],
+    scale: [rect.width / witness.size[0] * witness.viewport.width / width,
+      rect.height / witness.size[1] * witness.viewport.height / height]
+  };
+}
+
+if (typeof window !== 'undefined') (() => {
   const prefix = /^\/preview\/[\w-]+/.exec(location.pathname)?.[0];
-  const original = document.currentScript?.src && new URL(document.currentScript.src).searchParams.get('anchor');
+  const script = document.currentScript;
+  const original = script?.src && new URL(script.src).searchParams.get('anchor');
+  const proxyOrigin = script?.getAttribute('data-sitenote-origin') || location.origin;
   if (prefix) {
     // Sandboxed documents can use temporary preferences without accessing notebook storage.
     for (const name of ['localStorage', 'sessionStorage']) {
@@ -88,13 +100,26 @@ import { captureDomContext } from './dom-context';
 
   const parentWindow = window.parent;
   if (document.documentElement.hasAttribute('data-preview-error')) {
-    parentWindow.postMessage({ type: 'scopeshield:upstream-error' }, location.origin);
+    if (document.documentElement.getAttribute('data-preview-error') === 'live') {
+      window.addEventListener('message', event => {
+        if (event.source === parentWindow && event.origin === proxyOrigin && event.data?.type === 'scopeshield:watch-page') {
+          parentWindow.postMessage({ type: 'scopeshield:live-upstream-error', generation: event.data.generation }, proxyOrigin);
+        }
+      });
+    } else parentWindow.postMessage({ type: 'scopeshield:upstream-error' }, proxyOrigin);
     return;
   }
   const anchors = new Map();
   let notebookOrigin;
   let liveChecks, liveResult, lastCheck = 0;
-  let pageWatch, reportedPage, pendingFocus;
+  let pageWatch, reportedPage, pendingFocus, watchScroll, snapshotModule;
+
+  function loadSnapshot() {
+    return snapshotModule ??= import(proxyOrigin + prefix + '/__sitenote/dom-snapshot.js').catch(error => {
+      snapshotModule = undefined;
+      throw error;
+    });
+  }
 
   const rounded = value => Math.round(value * 100) / 100;
 
@@ -151,8 +176,7 @@ import { captureDomContext } from './dom-context';
     return true;
   }
 
-  function targetWitness(target, rect, px, py) {
-    if (!rect.width || !rect.height) return;
+  function targetWitness(target, geometry) {
     const path = [];
     for (let node = target; node.parentElement; node = node.parentElement) {
       path.unshift(Array.prototype.indexOf.call(node.parentElement.children, node));
@@ -162,10 +186,7 @@ import { captureDomContext } from './dom-context';
     return {
       path, key: targetKey(target), context: targetContext(target), page: currentPage(),
       ...(dom_context ? { dom_context } : {}),
-      point: [px / innerWidth * 100, py / innerHeight * 100].map(rounded),
-      offset: [(px - rect.left) / rect.width * 100, (py - rect.top) / rect.height * 100].map(rounded),
-      size: [rect.width, rect.height].map(rounded),
-      viewport: { width: innerWidth, height: innerHeight }
+      ...geometry
     };
   }
 
@@ -213,17 +234,18 @@ import { captureDomContext } from './dom-context';
   }
 
   window.addEventListener('message', event => {
-    if (event.source !== parentWindow || !event.data) return;
+    if (event.source !== parentWindow || event.origin !== proxyOrigin || !event.data) return;
     if (notebookOrigin && event.origin !== notebookOrigin) return;
     if (event.data.type === 'scopeshield:snapshot') {
-      if (event.origin !== location.origin || typeof event.data.id !== 'string') return;
+      if (typeof event.data.id !== 'string') return;
       const { id } = event.data;
-      import(location.origin + prefix + '/__sitenote/dom-snapshot.js')
-        .then(module => module.viewportSnapshot())
+      loadSnapshot()
+        .then(module => module.viewportSnapshot(undefined, { preserveScroll: watchScroll && event.data.preserve === true }))
         .catch(() => null)
         .then(image => parentWindow.postMessage({ type: 'scopeshield:snapshot-result', id, image }, event.origin));
       return;
     }
+    if (event.data.type === 'scopeshield:scroll-now') { if (watchScroll) reportScroll(); return; }
     if (event.data.type === 'scopeshield:clear-selection') {
       window.getSelection()?.removeAllRanges();
       return;
@@ -231,7 +253,10 @@ import { captureDomContext } from './dom-context';
     if (event.data.type === 'scopeshield:watch-page') {
       notebookOrigin = event.origin;
       pageWatch = event.data.generation;
+      watchScroll = event.data.watchScroll === true;
+      if (watchScroll) void loadSnapshot().catch(() => {});
       reportedPage = undefined;
+      if (watchScroll) reportScroll();
       return;
     }
     if (event.data.type === 'scopeshield:focus-target' || event.data.type === 'scopeshield:focus-route') {
@@ -247,12 +272,10 @@ import { captureDomContext } from './dom-context';
     }
     if (event.data.type === 'scopeshield:restore-anchor') {
       const { target } = event.data;
-      if (!validTarget(target)) return;
-      const [x, y] = target.point;
-      const [width, height] = target.size;
-      const point = { x: width * target.offset[0] / 100, y: height * target.offset[1] / 100 };
-      anchors.set(target.id, { witness: target, point,
-        left: x * target.viewport.width / 100 - point.x, top: y * target.viewport.height / 100 - point.y });
+      if (!validTarget(target) || !Array.isArray(target.point) || target.point.length !== 2 || !target.point.every(Number.isFinite) ||
+          !Array.isArray(target.size) || target.size.length !== 2 || !target.size.every(value => Number.isFinite(value) && value > 0) ||
+          !target.viewport?.width || !target.viewport?.height) return;
+      anchors.set(target.id, { witness: target, geometry: target, checkVisibility: true });
       return;
     }
     if (event.data.type === 'scopeshield:check-live') {
@@ -284,17 +307,38 @@ import { captureDomContext } from './dom-context';
         break;
       }
     }
-    const point = checkVisibility === true ? { x: px - rect.left, y: py - rect.top } : null;
-    const witness = targetWitness(target, rect, px, py);
-    const anchor = { target, left: rect.left, top: rect.top, point, witness };
-    anchors.set(id, anchor);
+    const size = [rect.width, rect.height].map(rounded);
+    if (!size.every(value => value > 0)) return;
+    const geometry = {
+      point: [x * 100, y * 100].map(rounded),
+      offset: [(px - rect.left) / rect.width * 100, (py - rect.top) / rect.height * 100].map(rounded),
+      size, viewport: { width: innerWidth, height: innerHeight }
+    };
+    const witness = targetWitness(target, geometry);
+    anchors.set(id, { target, geometry, witness, checkVisibility: checkVisibility === true });
     parentWindow.postMessage({ type: 'scopeshield:anchor-ready', id, visible: isVisibleAt(target, px, py),
       witness }, notebookOrigin);
   });
 
+  let scrollFrame;
+  function reportScroll() {
+    if (!notebookOrigin || pageWatch === undefined) return;
+    parentWindow.postMessage({ type: 'sitenote:scroll', generation: pageWatch,
+      scrollX: window.scrollX, scrollY: window.scrollY,
+      docWidth: document.documentElement.scrollWidth, docHeight: document.documentElement.scrollHeight,
+      viewportWidth: innerWidth, viewportHeight: innerHeight }, notebookOrigin);
+  }
+  function scheduleScroll() {
+    if (!watchScroll || scrollFrame) return;
+    scrollFrame = requestAnimationFrame(() => { scrollFrame = undefined; reportScroll(); });
+  }
   window.addEventListener('scroll', () => {
     if (liveChecks?.targets.length) lastCheck = 0;
+    scheduleScroll();
   }, { capture: true, passive: true });
+  window.addEventListener('resize', scheduleScroll, { passive: true });
+  window.addEventListener('pointerdown', () => { if (watchScroll) reportScroll(); }, { capture: true, passive: true });
+  new ResizeObserver(scheduleScroll).observe(document.documentElement);
 
   function updateAnchors(now) {
     const check = now - lastCheck >= 65;
@@ -323,7 +367,7 @@ import { captureDomContext } from './dom-context';
         parentWindow.postMessage({ type: 'scopeshield:focus-result', id: witness.id, found: !!found }, notebookOrigin);
       }
     }
-    if (notebookOrigin && anchors.size) {
+    if (notebookOrigin && anchors.size && innerWidth && innerHeight) {
       const changes = [];
       for (const [id, anchor] of anchors) {
         const witness = anchor.witness;
@@ -338,16 +382,23 @@ import { captureDomContext } from './dom-context';
           continue;
         }
         const rect = anchor.target.getBoundingClientRect();
-        const x = (rect.left - anchor.left) / window.innerWidth;
-        const y = (rect.top - anchor.top) / window.innerHeight;
-        const visible = (check || x !== anchor.x || y !== anchor.y) && anchor.point
-          ? isVisibleAt(anchor.target, rect.left + anchor.point.x, rect.top + anchor.point.y) : anchor.visible;
-        if (anchor.missing || x !== anchor.x || y !== anchor.y || visible !== anchor.visible) {
+        const { pixels, point, scale } = projectAnchor(anchor.geometry, rect, innerWidth, innerHeight);
+        const x = (point[0] - anchor.geometry.point[0]) / 100;
+        const y = (point[1] - anchor.geometry.point[1]) / 100;
+        const size = [rect.width, rect.height].map(rounded);
+        const viewport = { width: innerWidth, height: innerHeight };
+        const moved = x !== anchor.x || y !== anchor.y || scale[0] !== anchor.scale?.[0] || scale[1] !== anchor.scale?.[1] ||
+          viewport.width !== anchor.viewport?.width || viewport.height !== anchor.viewport?.height;
+        const visible = (check || moved) && anchor.checkVisibility
+          ? size.every(value => value > 0) && isVisibleAt(anchor.target, ...pixels) : anchor.visible;
+        if (anchor.missing || moved || visible !== anchor.visible) {
           anchor.missing = false;
           anchor.x = x;
           anchor.y = y;
+          anchor.scale = scale;
+          anchor.viewport = viewport;
           anchor.visible = visible;
-          changes.push({ id, x, y, visible });
+          changes.push({ id, x, y, visible, scale, point, size, viewport });
         }
       }
       if (changes.length) parentWindow.postMessage({ type: 'scopeshield:anchor-move', changes }, notebookOrigin);
@@ -363,4 +414,5 @@ import { captureDomContext } from './dom-context';
     requestAnimationFrame(updateAnchors);
   }
   requestAnimationFrame(updateAnchors);
+  parentWindow.postMessage({ type: 'scopeshield:preview-ready' }, proxyOrigin);
 })();

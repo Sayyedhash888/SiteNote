@@ -1,26 +1,42 @@
 const { WebSocket } = require('ws');
 const { init, parse } = require('es-module-lexer');
+const { selectSource, hostSource, decodePreviewPath } = require('./bridge-host');
 
-const [port, key, backend] = process.argv.slice(1);
 const maxResponse = 16 * 1024 * 1024;
 
 async function main() {
   await init();
-  if (!/^\d+$/.test(port) || Number(port) < 1 || Number(port) > 65535 || !key || !backend) {
+  // The downloaded bridge runs as a script or through the existing node -e launcher.
+  const [mode, ...args] = process.argv.slice(process.argv[1] === __filename ? 2 : 1);
+  const takesPath = mode === '--file' || mode === '--dir';
+  const hosted = takesPath || mode === '--pick';
+  const [target, key, backend] = takesPath ? args : [undefined, ...args];
+  const validPort = /^\d+$/.test(mode) && Number(mode) >= 1 && Number(mode) <= 65535;
+  if ((!hosted && !validPort) || (takesPath && !target) || !key || !backend) {
     throw new Error('Copy a new bridge command from the review notebook.');
   }
-  const local = new URL('http://127.0.0.1:' + port);
   const origin = new URL(backend);
   if (origin.protocol !== 'https:' && !(origin.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(origin.hostname))) {
     throw new Error('Use HTTPS for a hosted notebook.');
   }
+  const source = hosted ? await selectSource(mode, target) : null;
   const session = await fetch(new URL('/api/session/' + encodeURIComponent(key), origin), { signal: AbortSignal.timeout(10000) });
   if (!session.ok) throw new Error('Could not open the review session (HTTP ' + session.status + ').');
   const { role, previewId } = await session.json();
   if (role !== 'owner' || !previewId) throw new Error('Use the developer link for a local review to connect a bridge.');
   const endpoint = new URL('/relay/' + previewId, origin);
   endpoint.protocol = origin.protocol === 'https:' ? 'wss:' : 'ws:';
-  const socket = new WebSocket(endpoint, { headers: { Authorization: 'Bearer ' + key }, handshakeTimeout: 10000, maxPayload: 8 * 1024 * 1024 });
+  const server = source && await hostSource(source);
+  const port = server ? server.address().port : mode;
+  const local = new URL('http://127.0.0.1:' + port);
+  function closeServer() {
+    server?.close();
+    server?.closeAllConnections();
+  }
+  let socket;
+  try {
+    socket = new WebSocket(endpoint, { headers: { Authorization: 'Bearer ' + key }, handshakeTimeout: 10000, maxPayload: 8 * 1024 * 1024 });
+  } catch (error) { closeServer(); throw error; }
   const requests = new Map();
 
   function rebase(value, prefix) {
@@ -81,6 +97,7 @@ async function main() {
 
   async function forward(message, signal) {
     const prefix = '/preview/' + (/^(?:[\w-]{24,32}|[\w-]{56})$/.test(message.previewAccessId ?? '') ? message.previewAccessId : previewId);
+    if (hosted && !decodePreviewPath(message.path)) return { status: 403, headers: {}, body: '' };
     const url = new URL(message.path, local);
     if (url.origin !== local.origin || !/^\/(?![\/\\])/.test(message.path)) throw new Error('Invalid local preview path.');
     const options = {
@@ -94,7 +111,7 @@ async function main() {
     try {
       response = await fetch(url, options);
     } catch (error) {
-      if (error.cause?.code !== 'ECONNREFUSED') throw error;
+      if (hosted || error.cause?.code !== 'ECONNREFUSED') throw error;
       const ipv6 = new URL(url);
       ipv6.hostname = '[::1]';
       response = await fetch(ipv6, options);
@@ -178,16 +195,26 @@ async function main() {
     alive = false;
     socket.ping();
   }, 15000).unref();
-  socket.on('error', error => { console.error('Bridge connection failed: ' + error.message); process.exitCode = 1; });
+  let closing = false;
+  socket.on('error', error => {
+    if (closing) return;
+    console.error('Bridge connection failed: ' + error.message);
+    process.exitCode = 1;
+  });
   socket.on('close', (code, reason) => {
+    closeServer();
     clearInterval(heartbeat);
     for (const request of requests.values()) request.abort();
-    if (code !== 1000) {
+    if (!closing && code !== 1000) {
       console.error('Bridge disconnected. Run the same command to reconnect.');
       process.exitCode = 1;
     } else if (reason.length) console.log(reason.toString());
   });
-  const close = () => socket.close(1000);
+  const close = () => {
+    closing = true;
+    closeServer();
+    socket.close(1000);
+  };
   for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, close);
   if (process.send) {
     process.once('disconnect', close);

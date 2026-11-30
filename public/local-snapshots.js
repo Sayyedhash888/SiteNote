@@ -1,3 +1,4 @@
+import { roomSnapshotKey } from './snapshot-keys.mjs';
 import { webpDataUrl } from './snapshot-encoding.js';
 
 let connection;
@@ -66,4 +67,22 @@ export function downloadSnapshot(blob, id) {
   link.download = 'sitenote-' + id + '.webp';
   link.click();
   setTimeout(() => URL.revokeObjectURL(url), 10000);
+}
+
+export async function clearRoomSnapshots(roomId) {
+  const db = await database();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction('webp', 'readwrite');
+    const request = tx.objectStore('webp').openCursor();
+    let count = 0;
+    request.onsuccess = () => {
+      const cursor = request.result;
+      if (!cursor) return;
+      if (roomSnapshotKey(cursor.key, roomId)) { cursor.delete(); count++; }
+      cursor.continue();
+    };
+    tx.oncomplete = () => resolve(count);
+    tx.onabort = () => reject(tx.error || Error('Snapshot storage was interrupted.'));
+    tx.onerror = () => reject(tx.error || Error('Snapshot storage is unavailable.'));
+  });
 }

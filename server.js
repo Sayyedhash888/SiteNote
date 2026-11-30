@@ -1,6 +1,6 @@
 const express = require('express');
 const { createRelay } = require('./relay');
-const { openStore, publicNote, ReviewError, readLiveDraft, packetVersion } = require('./review-store');
+const { openStore, publicNote, ReviewError, readLiveDraft, packetVersion, livePreviewPath } = require('./review-store');
 const { StreamableHTTPServerTransport } = require('@modelcontextprotocol/sdk/server/streamableHttp.js');
 const { createReviewMcp } = require('./review-mcp');
 const { developerReview, mcpCredential } = require('./review-developer');
@@ -17,11 +17,15 @@ const file = process.env.DATA_FILE || path.join(__dirname, 'data.json');
 const store = openStore(file);
 const publicDir = path.join(__dirname, 'public');
 const notebookPrefixes = ['/__sitenote_notebook', '/__scopeshield_notebook'];
-const livePaths = ['/live', ...notebookPrefixes.map(prefix => prefix + '/live')];
+function stripNotebookPrefix(url) {
+  const prefix = notebookPrefixes.find(value => url.startsWith(value + '/'));
+  return prefix ? url.slice(prefix.length) : url;
+}
 const wss = new WebSocketServer({ noServer: true, maxPayload: 128 * 1024 });
 const relay = createRelay({ findPreview: store.findPreview, findPreviewAccess: store.findPreviewAccess, viewChanged: broadcast });
 const presence = new Map();
 const packetTransfers = new Set();
+const aiHandoffs = new Map();
 
 function sendLive(client, message) {
   if (client.readyState !== WebSocket.OPEN) return;
@@ -36,6 +40,14 @@ function broadcast(session, message = '{"type":"changed"}', role) {
       continue;
     }
     if (client.reviewId === session.owner && (!role || client.role === role)) sendLive(client, message);
+  }
+}
+
+function clearGuestDrafts(session) {
+  for (const client of wss.clients) {
+    if (client.reviewId !== session.owner || client.role !== 'guest' || !client.liveDraft) continue;
+    client.liveDraft = null;
+    broadcast(session, JSON.stringify({ type: 'draft', id: client.draftId, draft: null }), 'owner');
   }
 }
 
@@ -74,8 +86,10 @@ function subscribe(client, session, role) {
   clearTimeout(visit.timer);
   visit.pending = undefined;
   visit.clients++;
+  broadcast(session, undefined, 'owner');
 
   const id = randomUUID();
+  client.draftId = id;
   const draftMessage = draft => JSON.stringify({ type: 'draft', id, draft });
   // Drafts belong to this connection and disappear when it closes.
   let windowStart = 0, updates = 0;
@@ -97,7 +111,9 @@ function subscribe(client, session, role) {
   });
   client.on('close', () => {
     if (client.liveDraft) broadcast(session, draftMessage(null), 'owner');
-    if (--visit.clients) return;
+    --visit.clients;
+    broadcast(session, undefined, 'owner');
+    if (visit.clients) return;
     visit.timer = setTimeout(() => {
       const current = store.find(session.owner);
       visit.pending = true;
@@ -117,11 +133,12 @@ function view(session, role) {
     url: session.local ? (relay.online(session.previewId) ? '/preview/' +
       ((role === 'guest' && session.guestPreviewId) || session.previewAccessId || session.previewId) + '/' : '') : session.url,
     local: session.local,
+    previewUrl: session.local ? undefined : livePreviewPath(session, role),
     mode: session.mode ?? 'client',
     notes: session.notes.map(publicNote),
     role,
     draftId: createHash('sha256').update(session[role]).digest('hex').slice(0, 32),
-    ...(role === 'owner' ? { guest: session.guest ?? null, guestExpiresAt: session.guestExpiresAt,
+    ...(role === 'owner' ? { guestOnline: !!presence.get(session.owner)?.clients, guest: session.guest ?? null, guestExpiresAt: session.guestExpiresAt,
       port: session.port, previewId: session.previewId, widgetId: session.local ? undefined : widgetId(session) } : {})
   };
 }
@@ -145,7 +162,8 @@ function developer(req, _res, next) {
 const developerApi = owner => developerReview(store, owner, relay.online, broadcast);
 
 app.disable('x-powered-by');
-app.use((_req, res, next) => {
+app.use((req, res, next) => {
+  req.url = stripNotebookPrefix(req.url);
   res.set('Referrer-Policy', 'no-referrer');
   res.set('X-Content-Type-Options', 'nosniff');
   next();
@@ -160,7 +178,7 @@ app.get(['/preview/:id/__sitenote/preview-hook.js', '/preview/:id/__scopeshield/
   res.set('Cache-Control', 'no-store');
   const session = store.findPreviewAccess(req.params.id);
   if (!session) return res.sendStatus(404);
-  if (!relay.online(session.previewId)) return res.sendStatus(503);
+  if (session.local && !relay.online(session.previewId)) return res.sendStatus(503);
   if (req.get('Origin') === 'null') res.set('Access-Control-Allow-Origin', 'null');
   res.type('js').send(previewHook);
 });
@@ -172,8 +190,14 @@ const previewHook = browserBuild('preview-hook.js', 'iife');
 const widgetBundle = browserBuild('sitenote-widget.js', 'iife');
 app.get('/sitenote-widget.js', (_req, res) => res.type('js').send(widgetBundle));
 app.get('/preview/:id/__sitenote/dom-snapshot.js', (req, res) => {
-  if (!store.findPreviewAccess(req.params.id) || req.get('Origin') !== 'null') return res.sendStatus(404);
-  res.set('Access-Control-Allow-Origin', 'null').set('Cache-Control', 'no-store').type('js').send(domSnapshot);
+  const session = store.findPreviewAccess(req.params.id);
+  const opaque = req.get('Origin') === 'null';
+  res.set('Cache-Control', 'no-store');
+  if (opaque) res.set('Access-Control-Allow-Origin', 'null');
+  if (!session) return res.sendStatus(404);
+  if (session.local && !relay.online(session.previewId)) return res.sendStatus(503);
+  if (!opaque) return res.sendStatus(404);
+  res.type('js').send(domSnapshot);
 });
 app.all(['/preview/:id/*path', '/preview/:id/'], relay.admit,
   express.raw({ type: () => true, limit: '4mb', inflate: false }), relay.preview);
@@ -197,12 +221,12 @@ app.post('/api/widget/:id/notes', (req, res, next) => {
 }, express.json({ limit: '1200kb' }), (req, res) => {
   if (!req.body || Array.isArray(req.body)) throw new ReviewError(400, 'Send a valid JSON request.');
   if (store.find(req.review.guest) !== req.review) throw new ReviewError(409, 'The review changed. Try again.');
-  respond(res, store.add(req.review, 'guest', req.body, { widget: true }));
+  const result = store.add(req.review, 'guest', req.body, { widget: true });
+  if (result.session) clearGuestDrafts(req.review);
+  respond(res, result);
 });
 
 app.use((req, res, next) => {
-  const prefix = notebookPrefixes.find(value => req.url.startsWith(value + '/'));
-  if (prefix) req.url = req.url.slice(prefix.length);
   res.set('Content-Security-Policy', "default-src 'self'; style-src 'self'; img-src 'self' blob: data:; media-src 'self' blob:; frame-src 'self' https:; frame-ancestors 'none'; base-uri 'none'; object-src 'none'; form-action 'self'");
   res.set('Cache-Control', 'no-store');
   if (req.method === 'POST' || req.method === 'DELETE') {
@@ -217,7 +241,8 @@ function sameHost(origin, request) {
 }
 
 const bridgeBundle = require('esbuild').buildSync({
-  entryPoints: [path.join(publicDir, 'bridge.js')], bundle: true, platform: 'node', format: 'cjs', write: false
+  entryPoints: [path.join(publicDir, 'bridge.js')], bundle: true, platform: 'node', format: 'cjs', write: false,
+  define: require('./scripts/bridge-defines.cjs').bridgeDefines()
 }).outputFiles[0].text;
 app.get('/bridge.js', (_req, res) => res.type('js').send(bridgeBundle));
 
@@ -270,30 +295,37 @@ function respond(res, result) {
 }
 async function respondAi(req, res, result) {
   if (result.session) broadcast(result.session);
-  let { note } = result;
-  const delivery = result.replayed ? (note.aiAcceptedAt ? 'accepted' : 'queued') :
-    await notifyOpenCode(req.review.owner, note.id);
-  if (!result.replayed && delivery === 'accepted') {
-    const accepted = store.acceptAi(req.review.owner, note.id, note.aiRequestId);
-    if (!accepted.note) throw new ReviewError(404, 'This review note was deleted.');
-    note = accepted.note;
-    if (accepted.session) broadcast(accepted.session);
+  const { owner } = req.review;
+  const { note } = result;
+  const key = JSON.stringify([owner, note.id, note.aiRequestId]);
+  let pending = aiHandoffs.get(key);
+  if (!pending && !result.replayed) {
+    pending = notifyOpenCode(owner, note.id).then(delivery => {
+      if (delivery !== 'accepted') return { delivery, note };
+      const accepted = store.acceptAi(owner, note.id, note.aiRequestId);
+      if (!accepted.note) throw new ReviewError(404, 'This review note was deleted.');
+      if (accepted.session) broadcast(accepted.session);
+      return { delivery, note: accepted.note };
+    }).finally(() => aiHandoffs.delete(key));
+    aiHandoffs.set(key, pending);
   }
-  res.json({ note: publicNote(note), replayed: !!result.replayed, delivery });
+  const handoff = pending ? await pending : { note, delivery: note.aiAcceptedAt ? 'accepted' : 'queued' };
+  res.json({ note: publicNote(handoff.note), replayed: !!result.replayed, delivery: handoff.delivery });
 }
 app.post('/api/session/:key/notes', review, (req, res) => {
   const result = store.add(req.review, req.role, req.body);
+  if (req.role === 'guest' && result.session) clearGuestDrafts(req.review);
   if (req.role === 'owner' && req.body.sendToAi === true) return respondAi(req, res, result);
   respond(res, result);
 });
+app.post('/api/session/:key/notes/:id/replies', review, (req, res) => respond(res, store.addReply(req.review, req.role, req.params.id, req.body)));
 app.post('/api/session/:key/notes/:id/ai', review, (req, res) => {
   if (req.role !== 'owner') throw new ReviewError(403, 'Only the developer can queue a note for AI.');
   return respondAi(req, res, store.requestAi(req.review, req.params.id, req.body));
 });
 app.post('/api/session/:key/notes/:id', review, (req, res) => respond(res, store.transition(req.review, req.role, req.params.id, req.body)));
 app.delete('/api/session/:key/notes/:id', review, (req, res) => {
-  if (req.role !== 'owner') throw new ReviewError(403, 'Only the developer can delete a note.');
-  const next = store.deleteNote(req.review, req.params.id, req.body?.version);
+  const next = store.deleteNote(req.review, req.params.id, req.body?.version, req.role);
   if (next) broadcast(next);
   res.json({ deleted: true });
 });
@@ -367,9 +399,10 @@ server.requestTimeout = 30000;
 server.on('upgrade', (req, socket, head) => {
   let url;
   try { url = new URL(req.url, 'http://localhost'); } catch { return socket.destroy(); }
-  const match = /^\/relay\/([\w-]+)$/.exec(url.pathname);
+  const pathname = stripNotebookPrefix(url.pathname);
+  const match = /^\/relay\/([\w-]+)$/.exec(pathname);
   if (match) return relay.upgrade(req, socket, head, match[1]);
-  if (livePaths.includes(url.pathname)) {
+  if (pathname === '/live') {
     const key = url.searchParams.get('key');
     const session = store.find(key);
     if (!session || (req.headers.origin && !sameHost(req.headers.origin, req))) {

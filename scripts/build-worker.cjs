@@ -1,4 +1,5 @@
 const { build } = require('esbuild');
+const { bridgeDefines } = require('./bridge-defines.cjs');
 
 const jobs = [
   ['public/bridge.js', 'bridge', 'node', 'cjs'],
@@ -9,5 +10,6 @@ const jobs = [
 ];
 Promise.all(jobs.map(([entry, name, platform, format]) => build({
   entryPoints: [entry], outfile: 'src/bundles/' + name + '.bundle.txt',
-  bundle: true, platform, format, minify: true, target: platform === 'node' ? 'node22' : 'es2022'
+  bundle: true, platform, format, minify: true, target: platform === 'node' ? 'node22' : 'es2022',
+  ...(name === 'bridge' ? { define: bridgeDefines() } : {})
 }))).catch(() => { process.exitCode = 1; });

@@ -2,7 +2,7 @@ import { DurableObject } from 'cloudflare:workers';
 import { createHash, randomBytes } from 'node:crypto';
 import { Readable } from 'node:stream';
 import launcher from './bundles/mcp-launcher.bundle.txt';
-import { createStore, packetVersion, publicNote, readLiveDraft, ReviewError, schema, snapshotSchema, snapshotInsert } from '../review-model.js';
+import { createStore, packetVersion, publicNote, readLiveDraft, ReviewError, schema, snapshotSchema, snapshotInsert, livePreviewPath } from '../review-model.js';
 import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js';
 import { developerReview } from '../review-developer.js';
 import { createReviewMcp } from '../review-mcp.js';
@@ -93,6 +93,7 @@ export class ReviewRoomDO extends DurableObject {
       this.offerPacket();
     }
     if (role === 'guest') {
+      this.broadcast(changed, 'owner');
       this.kv.delete('packetDue');
       this.kv.delete('packetPending');
       this.ctx.waitUntil(this.scheduleAlarm());
@@ -130,6 +131,7 @@ export class ReviewRoomDO extends DurableObject {
       this.broadcast();
     }
     if (role !== 'guest') return;
+    this.broadcast(changed, 'owner');
     if (this.kv.delete(draftKey(id))) this.broadcast(JSON.stringify({ type: 'draft', id, draft: null }), 'owner');
     if (this.activeGuests(socket).length) return;
     this.kv.put('packetDue', Date.now() + 10000);
@@ -179,13 +181,21 @@ export class ReviewRoomDO extends DurableObject {
       url: session.local ? (this.relay.bridge ? '/preview/' +
         ((role === 'guest' && session.guestPreviewId) || session.previewAccessId || session.previewId) + '/' : '') : session.url,
       local: session.local,
+      previewUrl: session.local ? undefined : livePreviewPath(session, role),
       mode: session.mode,
       notes: session.notes.map(publicNote),
       role,
       draftId: digest(session[role]),
-      ...(role === 'owner' ? { guest: session.guest ?? null, guestExpiresAt: session.guestExpiresAt,
+      ...(role === 'owner' ? { guestOnline: this.activeGuests().length > 0, guest: session.guest ?? null, guestExpiresAt: session.guestExpiresAt,
         port: session.port, previewId: session.previewId, widgetId: session.local ? undefined : widgetId(session) } : {})
     };
+  }
+
+  clearGuestDrafts() {
+    for (const socket of this.ctx.getWebSockets('guest')) {
+      const { id } = socket.deserializeAttachment();
+      if (this.kv.delete(draftKey(id))) this.broadcast(JSON.stringify({ type: 'draft', id, draft: null }), 'owner');
+    }
   }
 
   respond(result, delivery) {
@@ -230,7 +240,7 @@ export class ReviewRoomDO extends DurableObject {
           throw new ReviewError(403, 'Use the current widget invitation on the configured staging site.');
         }
         const result = this.store.add(session, 'guest', body, { widget: true });
-        if (result.session) this.broadcast();
+        if (result.session) { this.clearGuestDrafts(); this.broadcast(); }
         return json({ note: publicNote(result.note), replayed: !!result.replayed }, 200, cors);
       }
 
@@ -269,16 +279,17 @@ export class ReviewRoomDO extends DurableObject {
       if (resource !== 'notes') throw invalidLink();
       if (method === 'POST' && !noteId) {
         const result = this.store.add(session, role, body);
+        if (role === 'guest' && result.session) this.clearGuestDrafts();
         return this.respond(result, role === 'owner' && body.sendToAi === true ? 'queued' : undefined);
       }
+      if (method === 'POST' && noteId && action === 'replies') return this.respond(this.store.addReply(session, role, noteId, body));
       if (method === 'POST' && action === 'ai') {
         if (role !== 'owner') throw new ReviewError(403, 'Only the developer can queue a note for AI.');
         return this.respond(this.store.requestAi(session, noteId, body), 'queued');
       }
       if (method === 'POST' && noteId && !action) return this.respond(this.store.transition(session, role, noteId, body));
       if (method === 'DELETE' && noteId && !action) {
-        if (role !== 'owner') throw new ReviewError(403, 'Only the developer can delete a note.');
-        if (this.store.deleteNote(session, noteId, body.version)) this.broadcast();
+        if (this.store.deleteNote(session, noteId, body.version, role)) this.broadcast();
         return json({ deleted: true });
       }
       throw invalidLink();

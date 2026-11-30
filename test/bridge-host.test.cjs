@@ -1,0 +1,116 @@
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const { spawnSync } = require('node:child_process');
+const { request } = require('node:http');
+const { mkdtemp, mkdir, writeFile, rm, symlink } = require('node:fs/promises');
+const { join } = require('node:path');
+const { tmpdir } = require('node:os');
+const { hostSource, selectSource } = require('../public/bridge-host');
+
+async function temporary(t) {
+  const root = await mkdtemp(join(tmpdir(), 'sitenote-bridge-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  return root;
+}
+
+async function start(t, mode, path) {
+  const server = await hostSource(await selectSource(mode, path));
+  t.after(() => new Promise(resolve => {
+    server.close(resolve);
+    server.closeAllConnections();
+  }));
+  const { address, port } = server.address();
+  assert.equal(address, '127.0.0.1');
+  assert.ok(port > 0);
+  return { port, get: (route, options) => fetch(`http://127.0.0.1:${port}${route}`, options) };
+}
+
+// Node's raw HTTP path preserves dot segments that a browser URL can normalize.
+function rawGet(port, path) {
+  return new Promise((resolve, reject) => {
+    const req = request({ hostname: '127.0.0.1', port, path }, response => {
+      response.resume();
+      resolve(response.statusCode);
+    });
+    req.once('error', reject);
+    req.end();
+  });
+}
+
+test('bridge CLI rejects unsupported formats before connecting', () => {
+  for (const suffix of ['fig', 'pptx']) {
+    const { status, stderr } = spawnSync(process.execPath,
+      ['public/bridge.js', '--file', `design.${suffix}`, 'owner-key', 'http://127.0.0.1:1'], { encoding: 'utf8', timeout: 6000 });
+    assert.equal(status, 1);
+    assert.match(stderr, /Unsupported format\. Export PPT, Doc, or Figma files as PDF first for pixel-exact rendering\./);
+  }
+});
+
+test('folder mode serves the index and assets on ephemeral loopback', async t => {
+  const root = await temporary(t);
+  await mkdir(join(root, 'assets'));
+  await writeFile(join(root, 'index.html'), '<link rel="stylesheet" href="/assets/site.css"><h1>Static preview</h1>');
+  await writeFile(join(root, 'assets', 'site.css'), 'body { color: black; }');
+  await writeFile(join(root, 'assets', 'site.mjs'), 'export const ready = true;');
+  const { get } = await start(t, '--dir', root);
+  const index = await get('/');
+  assert.match(index.headers.get('content-type'), /^text\/html\b/);
+  assert.match(await index.text(), /Static preview/);
+  const css = await get('/assets/site.css');
+  assert.match(css.headers.get('content-type'), /^text\/css\b/);
+  assert.equal(await css.text(), 'body { color: black; }');
+  const js = await get('/assets/site.mjs', { method: 'HEAD' });
+  assert.equal(js.status, 200);
+  assert.match(js.headers.get('content-type'), /^application\/javascript\b/);
+  assert.equal(await js.text(), '');
+  assert.equal((await get('/', { method: 'POST' })).status, 405);
+});
+
+test('folder mode blocks traversal, encoded separators, and symlinks outside the root', async t => {
+  const fixture = await temporary(t);
+  const root = join(fixture, 'site');
+  const outside = join(fixture, 'outside');
+  await mkdir(root);
+  await mkdir(outside);
+  await writeFile(join(fixture, 'secret.txt'), 'fixture secret');
+  await writeFile(join(outside, 'secret.txt'), 'outside the shared folder');
+  await symlink(outside, join(root, 'linked'), process.platform === 'win32' ? 'junction' : 'dir');
+  const { port } = await start(t, '--dir', root);
+  for (const route of ['/../secret.txt', '/%2e%2e/secret.txt', '/%2e%2e%2fsecret.txt', '/%2e%2e%5csecret.txt', '/linked/secret.txt']) {
+    assert.ok([403, 404].includes(await rawGet(port, route)), route);
+  }
+});
+
+test('file mode wraps PDFs and images, preserves bytes, and excludes neighbors', async t => {
+  const root = await temporary(t);
+  await writeFile(join(root, 'neighbor.html'), '<h1>Private neighbor</h1>');
+  for (const [extension, type, title, content] of [
+    ['pdf', 'application/pdf', 'PDF preview', Buffer.from('%PDF-1.7\nfixture')],
+    ['png', 'image/png', 'Image preview', Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])]
+  ]) {
+    const file = join(root, 'selected.' + extension);
+    await writeFile(file, content);
+    const { get } = await start(t, '--file', file);
+    const page = await get('/');
+    assert.match(page.headers.get('content-type'), /^text\/html\b/);
+    assert.match(await page.text(), new RegExp(title));
+    const viewer = await get('/__sitenote_viewer.js');
+    assert.equal(viewer.status, 200);
+    assert.match(await viewer.text(), /canvas/);
+    const bytes = await get('/__file');
+    assert.equal(bytes.headers.get('content-type'), type);
+    assert.deepEqual(Buffer.from(await bytes.arrayBuffer()), content);
+    assert.equal((await get('/neighbor.html')).status, 404);
+    if (extension === 'pdf') {
+      const range = await get('/__file', { headers: { Range: 'bytes=0-3' } });
+      assert.equal(range.status, 206);
+      assert.equal(range.headers.get('content-range'), `bytes 0-3/${content.length}`);
+      assert.equal(await range.text(), '%PDF');
+      const worker = await get('/__sitenote_pdf/build/pdf.worker.min.mjs', { method: 'HEAD' });
+      assert.equal(worker.status, 200);
+      assert.match(worker.headers.get('content-type'), /^application\/javascript\b/);
+    } else {
+      assert.equal((await get('/__sitenote_pdf/build/pdf.worker.min.mjs')).status, 404);
+    }
+  }
+});

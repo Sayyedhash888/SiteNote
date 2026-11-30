@@ -3,6 +3,10 @@ const assert = require('node:assert/strict');
 const { once } = require('node:events');
 const { setTimeout: delay } = require('node:timers/promises');
 const { randomUUID } = require('node:crypto');
+const { spawn } = require('node:child_process');
+const { mkdtemp, rm, writeFile } = require('node:fs/promises');
+const { tmpdir } = require('node:os');
+const { join } = require('node:path');
 const { unstable_dev } = require('wrangler');
 const { WebSocket } = require('ws');
 
@@ -33,6 +37,7 @@ test('Worker keeps review writes, snapshot WebPs and hibernating sockets in thei
   assert.deepEqual(await read(post('/api/sessions', creation)), session);
   await read(post('/api/sessions', { ...creation, name: 'Conflicting create' }), 409);
   const outside = await read(post('/api/sessions', operation({ name: 'Other room', port: 3210 })));
+  const { previewId } = await read(get('/api/session/' + outside.owner));
   const owner = '/api/session/' + session.owner;
   const guest = '/api/session/' + session.guest;
   assert.equal((await read(get(guest))).url, 'https://example.com/');
@@ -174,4 +179,36 @@ test('Worker keeps review writes, snapshot WebPs and hibernating sockets in thei
     body: JSON.stringify({ version: 5 }) }));
   assert.equal((await getSnapshot(snapshot.id, session.owner)).status, 404);
   assert.equal((await getSnapshot(winner.after.id, session.owner)).status, 404);
+  const preview = await fetch(`${base}/preview/${previewId}/`, { headers: { Origin: 'null' } });
+  assert.equal(preview.status, 503);
+  assert.equal(preview.headers.get('Access-Control-Allow-Origin'), 'null');
+  assert.equal(preview.headers.get('Access-Control-Allow-Credentials'), null);
+
+  const files = await mkdtemp(join(tmpdir(), 'sitenote-worker-preview-'));
+  const selected = join(files, 'selected.pdf');
+  const contents = '%PDF-1.7\nfixture';
+  await writeFile(selected, contents);
+  const launcher = "fetch(process.argv.at(-1)+'/bridge.js').then(r=>r.text()).then(eval)";
+  const bridge = spawn(process.execPath, ['-e', launcher, '--', '--file', selected, outside.owner, base], {
+    cwd: files, stdio: ['ignore', 'pipe', 'inherit']
+  });
+  const exited = once(bridge, 'exit');
+  t.after(async () => {
+    if (bridge.exitCode === null && bridge.signalCode === null) bridge.kill();
+    await exited;
+    await rm(files, { recursive: true, force: true });
+  });
+  await Promise.race([once(bridge.stdout, 'data'), exited.then(() => { throw Error('Worker bridge startup failed'); })]);
+  const { url: filePreview } = await read(get('/api/session/' + outside.guest));
+  assert.match(await (await get(filePreview)).text(), /PDF preview/);
+  const pdf = await fetch(base + filePreview + '__file', { headers: { Range: 'bytes=0-3', Origin: 'null' } });
+  assert.equal(pdf.status, 206);
+  assert.equal(pdf.headers.get('Content-Type'), 'application/pdf');
+  assert.equal(await pdf.text(), '%PDF');
+  const pdfModule = await fetch(base + filePreview + '__sitenote_pdf/build/pdf.min.mjs', { headers: { Origin: 'null' } });
+  assert.equal(pdfModule.status, 200);
+  assert.match(pdfModule.headers.get('Content-Type'), /^application\/javascript\b/);
+  assert.match(await pdfModule.text(), /PDFDataRangeTransport/);
+  bridge.kill();
+  await exited;
 });

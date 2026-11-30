@@ -2,11 +2,20 @@ const { createHash, randomBytes } = require('node:crypto');
 
 const id = () => randomBytes(18).toString('base64url');
 const hash = value => createHash('sha256').update(value).digest('hex');
+const livePreviewAccess = (session, role) => session[role] &&
+  (session.owner.length === 56 ? session.owner.slice(0, 32) : '') +
+  hash('live-preview:' + session[role]).slice(0, 24);
+function livePreviewPath(session, role) {
+  if (!session.url) return '';
+  const { pathname, search, hash } = new URL(session.url);
+  return '/preview/' + livePreviewAccess(session, role) + pathname + search + hash;
+}
 const maxSnapshotEdge = 1600;
 const maxNotes = 200;
 const maxTransitions = 50;
 const maxSessionMetadata = 2 * 1024 * 1024;
 const maxStoreMetadata = 32 * 1024 * 1024;
+const maxProjectedPercent = 1e7;
 
 class ReviewError extends Error {
   constructor(status, message, note) {
@@ -22,50 +31,62 @@ function readViewport(value) {
   return { width: value.width, height: value.height };
 }
 
-function isPosition(point) {
-  return Array.isArray(point) && point.length === 2 && point.every(n => Number.isFinite(n) && n >= 0 && n <= 100);
+function isPosition(point, offscreen = false) {
+  return Array.isArray(point) && point.length === 2 && point.every(n => Number.isFinite(n) &&
+    (offscreen ? Math.abs(n) <= maxProjectedPercent : n >= 0 && n <= 100));
 }
 
-function readTextAnnotations(value) {
+function readScroll(value) {
+  if (!value || ![value.x, value.y].every(n => Number.isFinite(n) && Math.abs(n) <= 10000000) ||
+      typeof value.page !== 'string' || value.page.length > 1024 || !/^\/(?!\/)[^?\s]*$/.test(value.page)) return;
+  const scroll = { x: value.x, y: value.y, page: value.page };
+  if (value.viewport && [value.viewport.width, value.viewport.height].every(n => Number.isInteger(n) && n > 0 && n <= 10000) &&
+      Array.isArray(value.tile) && value.tile.length === 4 && value.tile.every(n => Number.isFinite(n) && n >= 0 && n <= 10000) &&
+      value.tile[2] > 0 && value.tile[3] > 0) Object.assign(scroll, { viewport: value.viewport, tile: value.tile });
+  return scroll;
+}
+
+function readTextAnnotations(value, { anchors, offscreen } = {}) {
   if (value === undefined) return;
   if (!Array.isArray(value) || value.length > 20) throw new ReviewError(400, 'Use up to 20 text labels per note.');
   return value.map(label => {
     const text = typeof label?.text === 'string' ? label.text.trim() : '';
-    if (!text || text.length > 500 || !isPosition(label.position)) {
+    const witness = anchors && readWitness(label?.witness, offscreen);
+    if (!text || text.length > 500 || !isPosition(label.position, offscreen && witness)) {
       throw new ReviewError(400, 'Each text label needs up to 500 characters and a position within the preview.');
     }
-    return { text, position: label.position };
+    const scroll = anchors && readScroll(label.scroll);
+    return { text, position: label.position, ...(witness ? { witness } : {}), ...(scroll ? { scroll } : {}) };
   });
 }
 
-function readStrokes(value) {
+function readStrokes(value, { anchors, offscreen } = {}) {
   if (!Array.isArray(value) || value.length > 48) throw new ReviewError(400, 'Use up to 48 strokes per note.');
   let count = 0;
   return value.map(stroke => {
     const { points, size } = stroke ?? {};
+    const witness = anchors && readWitness(stroke?.witness, offscreen);
     if (!Array.isArray(points) || !points.length || (count += points.length) > 3000 ||
-        !points.every(isPosition) ||
+        !points.every(point => isPosition(point, offscreen && witness)) ||
         ![0.25, 0.5, 0.9].includes(size)) {
       throw new ReviewError(400, 'The drawing is too large or contains invalid coordinates.');
     }
-    return { size, points };
+    const scroll = anchors && readScroll(stroke.scroll);
+    return { size, points, ...(witness ? { witness } : {}), ...(scroll ? { scroll } : {}) };
   });
 }
 
-function withWitness(items, source) {
-  return items.map((item, index) => {
-    const witness = source[index]?.witness;
-    if (!witness) return item;
-    const { point, offset, path, key, size, viewport, page, context, dom_context } = witness;
-    if (!isPosition(point) || !isPosition(offset) || typeof key !== 'string' || !/^[0-9a-f]{8}$/.test(key) ||
-        !Array.isArray(path) || path.length > 32 || !path.every(n => Number.isSafeInteger(n) && n >= 0 && n <= 100000) ||
-        !Array.isArray(size) || size.length !== 2 || !size.every(n => Number.isFinite(n) && n > 0 && n <= 100000) ||
-        !viewport || ![viewport.width, viewport.height].every(n => Number.isInteger(n) && n >= 1 && n <= 10000)) return item;
-    const route = typeof page === 'string' && page.length <= 1024 && /^\/(?!\/)[^#?\\\s]*(?:#!?\/[^#?\\\s]*)?$/.test(page) ? { page } : {};
-    const identity = typeof context === 'string' && /^[0-9a-f]{8}$/.test(context) ? { context } : {};
-    const dom = readDomContext(dom_context);
-    return { ...item, witness: { point, offset, path, key, size, viewport: readViewport(viewport), ...route, ...identity, ...(dom ? { dom_context: dom } : {}) } };
-  });
+function readWitness(witness, offscreen) {
+  if (!witness) return;
+  const { point, offset, path, key, size, viewport, page, context, dom_context } = witness;
+  if (!isPosition(point, offscreen) || !isPosition(offset) || typeof key !== 'string' || !/^[0-9a-f]{8}$/.test(key) ||
+      !Array.isArray(path) || path.length > 32 || !path.every(n => Number.isSafeInteger(n) && n >= 0 && n <= 100000) ||
+      !Array.isArray(size) || size.length !== 2 || !size.every(n => Number.isFinite(n) && n > 0 && n <= 100000) ||
+      !viewport || ![viewport.width, viewport.height].every(n => Number.isInteger(n) && n >= 1 && n <= 10000)) return;
+  const route = typeof page === 'string' && page.length <= 1024 && /^\/(?!\/)[^#?\\\s]*(?:#!?\/[^#?\\\s]*)?$/.test(page) ? { page } : {};
+  const identity = typeof context === 'string' && /^[0-9a-f]{8}$/.test(context) ? { context } : {};
+  const dom = readDomContext(dom_context);
+  return { point, offset, path, key, size, viewport: readViewport(viewport), ...route, ...identity, ...(dom ? { dom_context: dom } : {}) };
 }
 
 function readDomContext(value) {
@@ -98,8 +119,8 @@ function readLiveDraft(value) {
   if (value === null) return null;
   const { viewport, strokes, textAnnotations, text } = value ?? {};
   if (typeof text !== 'string' || text.length > 500) throw new ReviewError(400, 'Invalid live draft.');
-  const draft = { viewport: readViewport(viewport), strokes: withWitness(readStrokes(strokes), strokes),
-    textAnnotations: withWitness(readTextAnnotations(textAnnotations) || [], textAnnotations || []), text: text.trim() };
+  const draft = { viewport: readViewport(viewport), strokes: readStrokes(strokes, { anchors: true }),
+    textAnnotations: readTextAnnotations(textAnnotations, { anchors: true }) || [], text: text.trim() };
   return draft.strokes.length || draft.textAnnotations.length || draft.text ? draft : null;
 }
 
@@ -177,6 +198,10 @@ function packetVersion(session) {
   if (session.notes.length) return hash(JSON.stringify(session.notes.map(note => [note.id, note.version])));
 }
 
+function authorName(value, role) {
+  return (typeof value === 'string' ? value.replace(/[\x00-\x1f\x7f-\x9f]/g, '').trim().slice(0, 60).trim() : '') || (role === 'owner' ? 'Dev' : 'Client');
+}
+
 function normalize(session) {
   if (session.local === undefined) {
     let hostname = '';
@@ -189,6 +214,7 @@ function normalize(session) {
   }
   session.notes ||= [];
   for (const note of session.notes) {
+    if (!Array.isArray(note.replies)) note.replies = [];
     if (note.version !== undefined) continue;
     const legacyStatus = note.status;
     note.status = legacyStatus === 'closed' ? 'approved' : 'open';
@@ -211,7 +237,7 @@ function normalize(session) {
 
 function publicNote(note) {
   const { operation, history, aiRequestId, ...fields } = note;
-  return { ...fields, history: history.map(({ operation, ...event }) => event) };
+  return { ...fields, replies: (note.replies || []).map(({ operation, ...reply }) => reply), history: history.map(({ operation, ...event }) => event) };
 }
 
 const snapshotSchema = 'CREATE TABLE IF NOT EXISTS snapshots (id TEXT PRIMARY KEY, note_id TEXT NOT NULL, ' +
@@ -236,6 +262,9 @@ function createStore(storage, credential = id) {
       byPreview.set(session.previewId, session);
       byPreviewAccess.set(session.previewAccessId ?? session.previewId, session);
       if (session.guestPreviewId) byPreviewAccess.set(session.guestPreviewId, session);
+    } else if (!session.local && session.url) {
+      byPreviewAccess.set(livePreviewAccess(session, 'owner'), session);
+      if (session.guest) byPreviewAccess.set(livePreviewAccess(session, 'guest'), session);
     }
   }
   for (const session of Object.values(sessions)) {
@@ -267,7 +296,10 @@ function createStore(storage, credential = id) {
       throw new ReviewError(503, 'The notebook could not save this change. Try again in a moment.');
     }
     metadataSize += changeSize;
-    if (previous?.guest && previous.guest !== session.guest) byKey.delete(previous.guest);
+    if (previous?.guest && previous.guest !== session.guest) {
+      byKey.delete(previous.guest);
+      if (!previous.local) byPreviewAccess.delete(livePreviewAccess(previous, 'guest'));
+    }
     if (previous?.guestPreviewId && previous.guestPreviewId !== session.guestPreviewId) byPreviewAccess.delete(previous.guestPreviewId);
     if (session.previewAccessId && session.previewAccessId !== (previous?.previewAccessId ?? previous?.previewId)) {
       byPreviewAccess.delete(previous?.previewAccessId ?? previous?.previewId);
@@ -330,17 +362,16 @@ function createStore(storage, credential = id) {
     const text = typeof data.text === 'string' ? data.text.trim() : '';
     if (!text || text.length > 500) throw new ReviewError(400, 'Enter a note between 1 and 500 characters.');
     const viewport = readViewport(data.viewport);
-    let strokes = readStrokes(data.strokes);
+    const coordinates = { anchors: session.local, offscreen: session.local };
+    const strokes = readStrokes(data.strokes, coordinates);
     const { textPosition } = data;
-    let textAnnotations = readTextAnnotations(data.textAnnotations);
-    if (session.local) {
-      strokes = withWitness(strokes, data.strokes);
-      if (textAnnotations) textAnnotations = withWitness(textAnnotations, data.textAnnotations);
-    }
+    const textAnnotations = readTextAnnotations(data.textAnnotations, coordinates);
     if (textPosition !== undefined && (!isPosition(textPosition) || textAnnotations !== undefined)) {
       throw new ReviewError(400, 'Place the text within the preview using coordinates from 0 to 100.');
     }
+    const author = authorName(data.author, role);
     const contents = [text, viewport, strokes, data.snapshot];
+    if (data.author !== undefined) contents.push(author);
     if (textPosition || textAnnotations) contents.push(textPosition || textAnnotations);
     const sendToAi = role === 'owner' && data.sendToAi === true;
     if (sendToAi) contents.push(true);
@@ -363,12 +394,35 @@ function createStore(storage, credential = id) {
     const noteId = id();
     const before = data.snapshot === undefined ? undefined :
       readSnapshot(data.snapshot, viewport, strokes.length > 0 || !!textPosition || !!textAnnotations?.length, noteId, 'before');
-    const note = { id: noteId, text, strokes, textPosition, textAnnotations, anchor, viewport, before: before?.meta, status: 'open', author: role, version: 1,
+    const note = { id: noteId, text, strokes, textPosition, textAnnotations, anchor, viewport, before: before?.meta, status: 'open', author, role, replies: [], version: 1,
       created: new Date().toISOString(), history: [], operation: op };
     if (sendToAi) Object.assign(note, { aiRequestedAt: note.created, aiRequestId: op.id });
     const next = { ...session, notes: [...session.notes, note] };
+    if (next.liveDraft && (role === 'guest' || next.liveDraft.role === role)) next.liveDraft = null;
     commit(next, before?.image);
     return { note, session: next };
+  }
+
+  function addReply(session, role, noteId, data) {
+    if (role === 'guest' && expired(session)) throw new ReviewError(404, 'This review link is invalid or is no longer available.');
+    if (role === 'guest' && session.mode === 'solo') throw new ReviewError(403, 'Client replies are unavailable in this review.');
+    const note = session.notes.find(item => item.id === noteId);
+    if (!note) throw new ReviewError(404, 'This note is no longer available.');
+    const text = typeof data?.text === 'string' ? data.text.trim() : '';
+    if (!text || text.length > 1000) throw new ReviewError(400, 'Enter a reply between 1 and 1000 characters.');
+    const author = authorName(data.author, role);
+    const op = data.operationId === undefined ? undefined : operation(data, role);
+    if (op) {
+      op.hash = hash(JSON.stringify([text, author]));
+      const previous = (note.replies || []).find(reply => reply.operation?.id === op.id && reply.operation.role === role);
+      if (previous && replay(previous.operation, op, note)) return { note, replayed: true };
+    }
+    if ((note.replies || []).length >= 50) throw new ReviewError(409, 'This note has reached its limit of 50 replies.');
+    const reply = { id: id(), author, role, text, createdAt: new Date().toISOString(), ...(op ? { operation: op } : {}) };
+    const updated = { ...note, replies: [...(note.replies || []), reply] };
+    const next = { ...session, notes: session.notes.map(item => item === note ? updated : item) };
+    commit(next);
+    return { note: updated, session: next };
   }
 
   function transition(session, role, noteId, data, { agent = false } = {}) {
@@ -414,7 +468,7 @@ function createStore(storage, credential = id) {
       agent && data.viewport === undefined ? undefined : readViewport(data.viewport), false, noteId, 'after') : undefined;
     const event = { by: role, from: current.status, to: status, at: new Date().toISOString(), operation: op };
     if (after) event.snapshot = after.meta;
-    if (agent) event.summary = summary;
+    if (agent) { event.summary = summary; event.agent = true; }
     if (addingEvidence) event.evidence = true;
     if (status === 'approved') {
       event.snapshotId = current.after.id;
@@ -459,9 +513,10 @@ function createStore(storage, credential = id) {
     return { note: accepted, session: next };
   }
 
-  function deleteNote(session, noteId, version) {
+  function deleteNote(session, noteId, version, role = 'owner') {
     const note = session.notes.find(item => item.id === noteId);
     if (!note) return;
+    if (role !== 'owner' && (role !== 'guest' || note.role !== 'guest')) throw new ReviewError(403, 'Clients can only delete client notes.');
     if (note.version !== version) throw new ReviewError(409, 'This note changed. Review the latest version before deleting it.');
     const next = { ...session, notes: session.notes.filter(item => item !== note) };
     commit(next, undefined, noteId);
@@ -480,9 +535,10 @@ function createStore(storage, credential = id) {
     return session && (key === session.owner || !expired(session)) ? session : undefined;
   }, findPreview: id => byPreview.get(id), findPreviewAccess: id => {
     const session = byPreviewAccess.get(id);
-    return session && (id !== session.guestPreviewId || !expired(session)) ? session : undefined;
+    const guestAccess = session && (session.local ? session.guestPreviewId : livePreviewAccess(session, 'guest'));
+    return session && (id !== guestAccess || !expired(session)) ? session : undefined;
   },
-    create, add, transition, requestAi, acceptAi, deleteNote, snapshotBytes, recordPacket, setClientAccess };
+    create, add, addReply, transition, requestAi, acceptAi, deleteNote, snapshotBytes, recordPacket, setClientAccess };
 }
 
-module.exports = { createStore, schema, snapshotSchema, snapshotInsert, ReviewError, publicNote, readLiveDraft, packetVersion };
+module.exports = { createStore, schema, snapshotSchema, snapshotInsert, ReviewError, publicNote, readLiveDraft, packetVersion, livePreviewPath };

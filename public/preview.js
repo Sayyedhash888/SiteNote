@@ -1,4 +1,4 @@
-function createPreview({ changed, moved, resized, notify, health, editingText, liveChanged }) {
+function createPreview({ changed, moved, resized, notify, health, editingText, liveChanged, clientMark, clientBrowse }) {
   const canvas = document.getElementById('canvas');
   const frame = document.getElementById('preview');
   const wrap = document.getElementById('preview-wrap');
@@ -8,7 +8,7 @@ function createPreview({ changed, moved, resized, notify, health, editingText, l
   const strokes = () => annotations.filter(annotation => annotation.type === 'stroke');
   const normalized = ([x, y]) => ({ x: x / 100, y: y / 100 });
   const coordinates = ({ x, y }) => [x * 100, y * 100];
-  let active, mode = 'browse', local = false, url = '', generation = 0;
+  let active, mode = 'browse', relayed = false, source = '', sourceRelayed = false, url = '', fallback = '', generation = 0;
   let scale = 1;
   let ready = false;
   let upstreamError = false;
@@ -16,8 +16,11 @@ function createPreview({ changed, moved, resized, notify, health, editingText, l
   let page = '', focus, watchGeneration = 0;
   let shownNote, cleared, undoTimer;
   let canvasNotes = [], hiddenNotes = new Set(), offscreenNotes = false;
+  let client = false, hookConnected = false, scrollRevision = 0, scroll = { x: 0, y: 0 };
   const pct = value => Math.round(Math.max(0, Math.min(100, value)) * 100) / 100;
-  const text = createTextAnnotations({ annotations, locate, viewport, pct, notify, moved, tell, changed: () => { update(); changed(); } });
+  const text = createTextAnnotations({ annotations, locate, viewport, pct, notify, moved, tell,
+    marked: id => { const mark = annotations.find(item => item.id === id); if (mark) { mark.scroll = { ...scroll }; mark.viewport = viewport(); } if (client) clientMark(id); },
+    currentScroll: () => hookConnected ? scroll : undefined, changed: () => { update(); changed(); } });
 
   function viewport() {
     const { width, height } = canvas.getBoundingClientRect();
@@ -25,20 +28,20 @@ function createPreview({ changed, moved, resized, notify, health, editingText, l
   }
 
   function tell(type, fields) {
-    if (local && url) frame.contentWindow.postMessage({ type: 'scopeshield:' + type, ...fields }, '*');
+    if (relayed && url) frame.contentWindow.postMessage({ type: 'scopeshield:' + type, ...fields }, '*');
   }
 
   function available() { return !!url && ready && !upstreamError; }
 
-  function takeSnapshot() {
-    if (!local || !available()) return Promise.resolve(null);
+  function takeSnapshot({ preserve = false } = {}) {
+    if (!hookConnected || !available()) return Promise.resolve(null);
     const id = crypto.randomUUID();
     const current = generation;
     return new Promise(resolve => {
       const finish = image => {
         clearTimeout(timer);
         window.removeEventListener('message', receive);
-        resolve(generation === current ? image : null);
+        resolve(preserve || generation === current ? image : null);
       };
       const timer = setTimeout(() => finish(null), 5000);
       function receive(event) {
@@ -51,17 +54,17 @@ function createPreview({ changed, moved, resized, notify, health, editingText, l
           image.width > 0 && image.height > 0 && Math.max(image.width, image.height) <= 1280 ? image : null);
       }
       window.addEventListener('message', receive);
-      tell('snapshot', { id });
+      tell('snapshot', { id, preserve });
     });
   }
   function canDraw() { return available() && !!context; }
 
   function visibleStrokes() {
-    return available() ? strokes().filter(stroke => !stroke.stale && !stroke.missing && !stroke.occluded) : [];
+    return available() && (hookConnected || mode !== 'browse') ? strokes().filter(stroke => !stroke.stale && !stroke.missing && !stroke.occluded) : [];
   }
 
   function checkLiveTargets(targets) {
-    if (!local || !available()) return new Map();
+    if (!relayed || !available()) return new Map();
     targets = targets.filter(target => !target.page || target.page === page).slice(0, 136);
     const signature = JSON.stringify(targets);
     if (signature !== checkSignature) {
@@ -84,10 +87,12 @@ function createPreview({ changed, moved, resized, notify, health, editingText, l
   }
 
   function focusTarget(witness) {
-    if (!local || !available() || !witness?.page) return false;
+    if (!hookConnected || !available() || !witness?.page?.startsWith('/')) return false;
     const base = new URL(url, location.href);
-    const destination = new URL(base.pathname.replace(/\/$/, '') + witness.page, base);
-    if (destination.origin !== base.origin || !destination.pathname.startsWith(base.pathname)) return false;
+    const prefix = /^\/preview\/[\w-]+\//.exec(base.pathname)?.[0];
+    if (!prefix) return false;
+    const destination = new URL(prefix.slice(0, -1) + witness.page, base);
+    if (destination.origin !== base.origin || !destination.pathname.startsWith(prefix)) return false;
     if (focus) clearTimeout(focus.timer);
     focus = { target: { ...witness, id: crypto.randomUUID() }, timer: setTimeout(() => finishFocus(false), 8000) };
     frame.scrollIntoView({ block: 'nearest', inline: 'nearest' });
@@ -97,7 +102,7 @@ function createPreview({ changed, moved, resized, notify, health, editingText, l
     } else {
       ready = false;
       invalidate();
-      frame.src = destination.href;
+      frame.setAttribute('src', destination.href);
     }
     return true;
   }
@@ -116,7 +121,13 @@ function createPreview({ changed, moved, resized, notify, health, editingText, l
     controls('browse').setAttribute('aria-pressed', String(mode === 'browse'));
     controls('text-mode').setAttribute('aria-pressed', String(textMode));
     controls('text-mode').disabled = !available();
-    text.update(textMode, available());
+    if (client) {
+      for (const [id, selected] of [['client-browse', mode === 'browse'], ['client-mark', marker], ['client-text', textMode]]) {
+        controls(id).setAttribute('aria-pressed', String(selected));
+      }
+      controls('client-mark').disabled = controls('client-text').disabled = !available();
+    }
+    text.update(textMode, available() && (hookConnected || mode !== 'browse'));
     const hasText = text.read().length > 0;
     controls('quick-attach').hidden = !hasText;
     controls('focus-note').hidden = hasText;
@@ -156,13 +167,16 @@ function createPreview({ changed, moved, resized, notify, health, editingText, l
     context.lineCap = 'round';
     context.lineJoin = 'round';
     for (const stroke of visibleStrokes()) {
-      const x = point => (point.x + (stroke.x || 0) / 100) * canvas.width;
-      const y = point => (point.y + (stroke.y || 0) / 100) * canvas.height;
+      const pixelPoint = point => {
+        const [x, y] = strokePoint(stroke, point);
+        return [x * canvas.width / 100, y * canvas.height / 100];
+      };
       context.beginPath();
       const first = stroke.points[0];
-      context.moveTo(x(first), y(first));
-      for (const point of stroke.points.slice(1)) context.lineTo(x(point), y(point));
-      if (stroke.points.length === 1) context.lineTo(x(first) + .01, y(first));
+      const [x, y] = pixelPoint(first);
+      context.moveTo(x, y);
+      for (const point of stroke.points.slice(1)) context.lineTo(...pixelPoint(point));
+      if (stroke.points.length === 1) context.lineTo(x + .01, y);
       const line = Math.max(.8, (stroke.width / 100) * Math.min(canvas.width, canvas.height));
       context.strokeStyle = '#fff';
       context.lineWidth = line + 2 * scale;
@@ -194,7 +208,7 @@ function createPreview({ changed, moved, resized, notify, health, editingText, l
   }
 
   function anchorLoop(stroke) {
-    if (!local || stroke.points.length < 8) return;
+    if (!relayed || stroke.points.length < 8) return;
     const points = stroke.points.map(coordinates);
     const xs = points.map(point => point[0]), ys = points.map(point => point[1]);
     const left = Math.min(...xs), top = Math.min(...ys);
@@ -203,9 +217,10 @@ function createPreview({ changed, moved, resized, notify, health, editingText, l
     if (width < 2 || height < 2 || Math.hypot(last[0] - first[0], last[1] - first[1]) > Math.hypot(width, height) * .4) return;
     const dx = stroke.x || 0, dy = stroke.y || 0;
     tell('remove-anchor', { id: stroke.id });
-    stroke.id = crypto.randomUUID();
+    if (!client) stroke.id = crypto.randomUUID();
     stroke.points = points.map(([x, y]) => normalized([pct(x + dx), pct(y + dy)]));
-    Object.assign(stroke, { x: 0, y: 0, tracked: false, missing: false, occluded: false, witness: undefined });
+    Object.assign(stroke, { x: 0, y: 0, tracked: false, missing: false, occluded: false, witness: undefined,
+      scroll: { ...scroll }, viewport: viewport() });
     anchorStroke(stroke, pct(left + width / 2 + dx), pct(top + height / 2 + dy), { width, height });
     return true;
   }
@@ -223,6 +238,8 @@ function createPreview({ changed, moved, resized, notify, health, editingText, l
       width: Number(controls('marker-size').value), color: '#121212', points: [normalized([x, y])] };
     active = { pointer: event.pointerId, stroke, count: strokes().reduce((sum, item) => sum + item.points.length, 1) };
     annotations.push(stroke);
+    stroke.scroll = { ...scroll };
+    if (client) clientMark(stroke.id);
     update();
     changed();
   });
@@ -255,7 +272,27 @@ function createPreview({ changed, moved, resized, notify, health, editingText, l
     finishStroke();
   });
   window.addEventListener('message', event => {
-    if (!local || !url || event.source !== frame.contentWindow || event.origin !== 'null' || !event.data) return;
+    if (!relayed || !url || event.source !== frame.contentWindow || event.origin !== 'null' || !event.data) return;
+    if (event.data.type === 'scopeshield:preview-ready') {
+      watchPage();
+      return;
+    }
+    if (event.data.type === 'sitenote:scroll' && event.data.generation === watchGeneration) {
+      const { scrollX, scrollY, viewportWidth, viewportHeight } = event.data;
+      if (![scrollX, scrollY, viewportWidth, viewportHeight].every(Number.isFinite) || viewportWidth <= 0 || viewportHeight <= 0) return;
+      const changedScroll = scroll.x !== scrollX || scroll.y !== scrollY;
+      hookConnected = true;
+      scroll = { x: scrollX, y: scrollY };
+      if (changedScroll) {
+        scrollRevision++;
+        matched = new Map();
+        checkSignature = undefined;
+      }
+      update();
+      moved();
+      liveChanged();
+      return;
+    }
     if (event.data.type === 'scopeshield:preview-page') {
       if (event.data.generation !== watchGeneration || typeof event.data.page !== 'string') return;
       if (page && page !== event.data.page) {
@@ -286,6 +323,11 @@ function createPreview({ changed, moved, resized, notify, health, editingText, l
       liveChanged();
       return;
     }
+    if (event.data.type === 'scopeshield:live-upstream-error' && fallback &&
+        event.data.generation === watchGeneration) {
+      navigate(fallback, false);
+      return;
+    }
     if (event.data.type === 'scopeshield:upstream-error') {
       upstreamError = true;
       health();
@@ -310,9 +352,12 @@ function createPreview({ changed, moved, resized, notify, health, editingText, l
     if (event.data.type !== 'scopeshield:anchor-move' || !Array.isArray(event.data.changes)) return;
     for (const entry of event.data.changes.slice(0, 68)) {
       if (typeof entry?.id !== 'string') continue;
+      const projection = [entry.point, entry.scale, entry.size].every(pair =>
+        Array.isArray(pair) && pair.length === 2 && pair.every(Number.isFinite)) &&
+        Number.isInteger(entry.viewport?.width) && Number.isInteger(entry.viewport?.height) ? entry : undefined;
       const stroke = strokes().find(item => item.id === entry.id);
       if (!stroke) {
-        text.anchorMove(entry);
+        text.anchorMove(entry, projection);
         continue;
       }
       stroke.missing = entry.missing === true;
@@ -320,6 +365,7 @@ function createPreview({ changed, moved, resized, notify, health, editingText, l
       if (Number.isFinite(entry.x) && Number.isFinite(entry.y)) {
         stroke.x = entry.x * 100;
         stroke.y = entry.y * 100;
+        stroke.projection = projection;
       }
     }
     update();
@@ -341,6 +387,7 @@ function createPreview({ changed, moved, resized, notify, health, editingText, l
     finishStroke();
     if (next !== 'text') text.finish();
     if (next === 'marker' && mode !== 'marker') tell('clear-selection');
+    if (client && !relayed && next === 'browse' && mode !== 'browse') clientBrowse();
     mode = next;
     update();
     moved();
@@ -359,6 +406,8 @@ function createPreview({ changed, moved, resized, notify, health, editingText, l
     text.finish();
     text.resetAnchors();
     page = '';
+    hookConnected = false;
+    scroll = { x: 0, y: 0 };
     watchGeneration++;
     checkSignature = undefined;
     matched = new Map();
@@ -370,21 +419,32 @@ function createPreview({ changed, moved, resized, notify, health, editingText, l
     liveChanged();
   }
 
-  function load() {
+  function watchPage() {
+    tell('watch-page', { generation: watchGeneration, watchScroll: true });
+  }
+
+  function navigate(next, isRelayed) {
     if (focus) finishFocus(true);
+    url = next;
+    relayed = isRelayed;
     ready = false;
     upstreamError = false;
     invalidate();
     health();
-    if (url) frame.src = url;
+    if (url) {
+      frame.setAttribute('sandbox', 'allow-scripts allow-forms');
+      frame.setAttribute('src', url);
+    }
   }
+
+  function load() { navigate(source, sourceRelayed); }
 
   frame.addEventListener('load', () => {
     if (!url || frame.hidden) return;
     const navigation = ready;
     ready = true;
     if (navigation) invalidate();
-    tell('watch-page', { generation: watchGeneration });
+    watchPage();
     restoreAnchors();
     health();
     update();
@@ -415,7 +475,6 @@ function createPreview({ changed, moved, resized, notify, health, editingText, l
       return;
     }
     const previous = { strokes: strokes(), labels: text.draft(), shownNote, generation, hiddenNotes };
-    hiddenNotes = new Set([...hiddenNotes, ...canvasNotes]);
     canvasNotes = [];
     shownNote = undefined;
     clear();
@@ -432,6 +491,8 @@ function createPreview({ changed, moved, resized, notify, health, editingText, l
     text.clear(text.draft().filter(label => !labels.has(label.id)).map(label => label.id));
     controls('note').focus({ preventScroll: true });
   };
+  wrap.addEventListener('pointerdown', () => tell('scroll-now'));
+  wrap.addEventListener('wheel', event => { if (client && !relayed && mode !== 'browse') event.preventDefault(); }, { passive: false });
   controls('marker-cancel').onclick = () => { setMode('browse'); controls('browse').focus(); };
   controls('marker').onclick = () => setMode('marker');
   controls('browse').onclick = () => setMode('browse');
@@ -440,34 +501,50 @@ function createPreview({ changed, moved, resized, notify, health, editingText, l
     setMode('text');
     text.focus();
   };
+  controls('client-browse').onclick = controls('browse').onclick;
+  controls('client-mark').onclick = controls('marker').onclick;
+  controls('client-text').onclick = controls('text-mode').onclick;
   controls('refresh').onclick = load;
   controls('viewport-size').onchange = event => {
     wrap.classList.toggle('mobile', event.target.value === 'mobile');
     resize();
   };
 
-  function setSource(next, isLocal) {
-    if (url === next && local === isLocal) return;
-    url = next;
-    local = isLocal;
-    frame.hidden = !url;
-    if (url) {
-      frame.sandbox.value = local ? 'allow-scripts allow-forms' : 'allow-scripts allow-forms allow-same-origin';
-      load();
-    } else {
-      frame.removeAttribute('src');
-      ready = false;
-      invalidate();
+  function setSource(next, isRelayed, direct = '') {
+    if (source === next && sourceRelayed === isRelayed && fallback === direct) return;
+    source = next;
+    sourceRelayed = isRelayed;
+    fallback = direct;
+    frame.hidden = !source;
+    if (!source) frame.removeAttribute('src');
+    load();
+  }
+
+  function strokePoint(stroke, point) {
+    const original = coordinates(point);
+    const { witness, projection } = stroke;
+    if (witness && projection) return original.map((value, index) =>
+      projection.point[index] + (value - witness.point[index]) * projection.scale[index]);
+    if (hookConnected && stroke.scroll && stroke.viewport) {
+      const view = viewport();
+      return original.map((value, index) => {
+        const axis = index ? 'y' : 'x', edge = index ? 'height' : 'width';
+        return (value * stroke.viewport[edge] / 100 + stroke.scroll[axis] - scroll[axis]) / view[edge] * 100;
+      });
     }
+    return [original[0] + (stroke.x || 0), original[1] + (stroke.y || 0)];
   }
 
   function drawing(visible = visibleStrokes(), withWitness = false) {
-    return visible.map(stroke => ({
-      size: stroke.width,
-      points: stroke.points.map(({ x, y }) => [pct(x * 100 + (stroke.x || 0)), pct(y * 100 + (stroke.y || 0))]),
-      ...(withWitness && stroke.witness ? { witness: { ...stroke.witness,
-        point: [pct(stroke.witness.point[0] + (stroke.x || 0)), pct(stroke.witness.point[1] + (stroke.y || 0))] } } : {})
-    }));
+    return visible.map(stroke => {
+      const witness = withWitness && stroke.witness;
+      return {
+        size: stroke.width,
+        points: stroke.points.map(point => strokePoint(stroke, point).map(witness ? roundPosition : pct)),
+        ...(witness ? { witness: captureWitness(witness, stroke.projection, [stroke.x || 0, stroke.y || 0]) } : {}),
+        ...(withWitness && relayed && page ? { scroll: { ...scroll, page } } : {})
+      };
+    });
   }
 
   function restoreAnchors() {
@@ -480,6 +557,7 @@ function createPreview({ changed, moved, resized, notify, health, editingText, l
   function liveStrokes() {
     const visible = new Set(visibleStrokes());
     return strokes().flatMap(stroke => {
+      if (stroke.frozen) return [];
       if (stroke !== active?.stroke && stroke.witness?.context && !stroke.stale) {
         return [{ size: stroke.width, points: stroke.points.map(coordinates), witness: stroke.witness }];
       }
@@ -488,6 +566,22 @@ function createPreview({ changed, moved, resized, notify, health, editingText, l
   }
 
   return { frame, viewport, setSource, setMode, drawing, takeSnapshot, generation: () => generation,
+    enableClient() { client = true; setMode('browse'); },
+    clientView() {
+      const view = viewport();
+      return { key: `${generation}:${scrollRevision}:${view.width}:${view.height}`, viewport: view, scroll: relayed ? { ...scroll, page } : undefined };
+    },
+    currentScroll: () => ({ ...scroll, page }),
+    hookConnected: () => hookConnected,
+    directFallback: () => !!fallback && url === fallback && ready && !hookConnected,
+    inputActive: () => !!active || text.inputActive(),
+    hasMark: id => annotations.some(mark => mark.id === id),
+    freeze(ids) {
+      if (ids.has(active?.stroke.id)) finishStroke();
+      for (const stroke of strokes()) if (ids.has(stroke.id)) stroke.frozen = true;
+      text.freeze(ids);
+      update();
+    },
     isReady: available, error: () => upstreamError,
     shownNote: () => shownNote,
     showNote(id) { shownNote = id; if (id) hiddenNotes.delete(id); changed(); },
@@ -499,14 +593,15 @@ function createPreview({ changed, moved, resized, notify, health, editingText, l
       offscreenNotes = offscreen;
       update();
     },
-    textAnnotations: text.read,
+    textAnnotations: (live, withWitness) => text.read(live, withWitness).map(label =>
+      withWitness && relayed && page ? { ...label, scroll: { ...scroll, page } } : label),
     captureIds: () => ({ strokes: visibleStrokes().map(stroke => stroke.id), labels: text.visibleIds() }),
     clearCaptured({ strokes, labels }) { clear(strokes); text.clear(labels); },
     liveStrokes,
     checkLiveTargets, focusTarget, localPage: () => page,
     hasDraft: () => annotations.some(mark => mark.type === 'stroke' || mark.text.trim()),
-    draftAnnotations: () => annotations.flatMap(({ type, id, color, width, points, viewport, text, x, y, witness, stale }) => {
-      const common = { type, id, color, witness, stale };
+    draftAnnotations: () => annotations.flatMap(({ type, id, color, width, points, viewport, text, x, y, witness, stale, scroll }) => {
+      const common = { type, id, color, witness, stale, scroll, viewport };
       if (type === 'stroke') return [{ ...common, width, points, viewport }];
       return text.trim() ? [{ ...common, x, y, text: text.trim() }] : [];
     }),

@@ -7,6 +7,37 @@ const os = require('node:os');
 const path = require('node:path');
 const fs = require('node:fs');
 const { WebSocket } = require('ws');
+const express = require('express');
+const { createRelay } = require('../relay');
+
+test('Node relay rejects malformed preview paths and omits opaque-origin credentials', async t => {
+  const session = { previewId: 'test-preview', owner: 'test-owner' };
+  const relay = createRelay({ findPreview: () => session, findPreviewAccess: () => session, viewChanged() {} });
+  const app = express();
+  app.all('/preview/:id/*path', relay.admit, relay.preview);
+  const server = app.listen(0, '127.0.0.1');
+  t.after(() => server.close());
+  server.on('upgrade', (req, socket, head) => relay.upgrade(req, socket, head, session.previewId));
+  await once(server, 'listening');
+  const host = '127.0.0.1:' + server.address().port;
+  const bridge = new WebSocket('ws://' + host, { headers: { Authorization: 'Bearer ' + session.owner } });
+  t.after(() => bridge.terminate());
+  await once(bridge, 'message');
+  const forwarded = [];
+  bridge.on('message', data => {
+    const { id, path } = JSON.parse(data);
+    forwarded.push(path);
+    bridge.send(JSON.stringify({ id, status: 200, body: '' }));
+  });
+  const preview = 'http://' + host + '/preview/' + session.previewId;
+  const valid = await fetch(preview + '/asset?version=1', { headers: { Origin: 'null' } });
+  const invalid = await fetch(preview + '//evil.com', { headers: { Origin: 'null' } });
+  assert.deepEqual([valid.status, invalid.status], [200, 400]);
+  assert.deepEqual(forwarded, ['/asset?version=1']);
+  assert.equal(valid.headers.get('Access-Control-Allow-Origin'), 'null');
+  assert.equal(valid.headers.get('Access-Control-Allow-Credentials'), null);
+  assert.equal(invalid.headers.get('Access-Control-Allow-Credentials'), null);
+});
 
 test('bundled bridge relays isolated HTTP previews with binary assets and request bodies', { timeout: 25000 }, async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'scope-relay-'));
@@ -111,14 +142,20 @@ test('bundled bridge relays isolated HTTP previews with binary assets and reques
     assert.match(error.message, /401/);
 
     const script = "fetch('" + base + "/bridge.js').then(r=>r.text()).then(eval)";
-    async function connect(ownerKey, websitePort = website.address().port) {
-      const processHandle = spawn(process.execPath, ['-e', script, '--', String(websitePort), ownerKey, base], {
-        cwd: dir, stdio: ['ignore', 'pipe', 'inherit']
+    async function connect(ownerKey, source = website.address().port) {
+      const hosted = Array.isArray(source);
+      const args = hosted ? source : [String(source)];
+      const processHandle = spawn(process.execPath, ['-e', script, '--', ...args, ownerKey, base], {
+        cwd: dir, stdio: hosted ? ['ignore', 'pipe', 'inherit', 'ipc'] : ['ignore', 'pipe', 'inherit']
       });
       const exited = once(processHandle, 'exit');
       bridges.push({ processHandle, exited });
       await Promise.race([once(processHandle.stdout, 'data'), exited.then(() => { throw new Error('Bridge exited'); })]);
-      return async () => { processHandle.kill(); await exited; };
+      return async () => {
+        if (hosted) processHandle.disconnect();
+        else processHandle.kill();
+        return exited;
+      };
     }
     const disconnect = await connect(owner);
 
@@ -211,6 +248,24 @@ test('bundled bridge relays isolated HTTP previews with binary assets and reques
     } finally {
       await new Promise(resolve => ipv6Site.close(resolve));
     }
+
+    const shared = path.join(dir, 'static site');
+    fs.mkdirSync(shared);
+    fs.writeFileSync(path.join(shared, 'index.html'), '<html><head><link rel="stylesheet" href="/theme.css"></head><body>Folder preview</body></html>');
+    fs.writeFileSync(path.join(shared, 'theme.css'), 'body{color:black}');
+    const folder = await session();
+    const closeFolder = await connect(folder.owner, ['--dir', shared]);
+    const folderView = await (await fetch(base + '/api/session/' + folder.guest)).json();
+    const folderPage = await fetch(base + folderView.url);
+    assert.equal(folderPage.status, 200);
+    const folderHtml = await folderPage.text();
+    assert.ok(folderHtml.includes(folderView.url + 'theme.css'));
+    assert.match(folderHtml, /__sitenote\/preview-hook\.js/);
+    const stylesheet = await fetch(base + folderView.url + 'theme.css');
+    assert.match(stylesheet.headers.get('content-type'), /^text\/css\b/);
+    assert.equal(await stylesheet.text(), 'body{color:black}');
+    assert.deepEqual(await closeFolder(), [0, null]);
+    assert.equal((await fetch(base + folderView.url)).status, 503);
   } finally {
     for (const { processHandle, exited } of bridges) {
       if (processHandle.exitCode === null && processHandle.signalCode === null) processHandle.kill();

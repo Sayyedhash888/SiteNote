@@ -10,6 +10,8 @@ const fs = require('node:fs');
 const { WebSocket } = require('ws');
 const { Client } = require('@modelcontextprotocol/sdk/client/index.js');
 const { StdioClientTransport } = require('@modelcontextprotocol/sdk/client/stdio.js');
+const { InMemoryTransport } = require('@modelcontextprotocol/sdk/inMemory.js');
+const { createReviewMcp } = require('../review-mcp');
 const yauzl = require('yauzl');
 const { setTimeout: delay } = require('node:timers/promises');
 const { DatabaseSync } = require('node:sqlite');
@@ -67,6 +69,53 @@ async function json(response, status = 200) {
   return response.json();
 }
 
+test('concurrent AI retries share the in-flight OpenCode handoff', { timeout: 10000 }, async t => {
+  let handoffs = 0;
+  const opencode = http.createServer((req, res) => {
+    handoffs++;
+    req.resume();
+    delay(400).then(() => res.writeHead(204).end());
+  }).listen(0, '127.0.0.1');
+  t.after(() => opencode.close());
+  await once(opencode, 'listening');
+  const env = {};
+  const { post, restart } = await notebook(t, undefined, undefined, env);
+  const { owner } = await json(await post('/api/sessions', { name: 'Concurrent handoff', port: 3210 }));
+  const route = `/api/session/${owner}/notes`;
+  const { note } = await json(await post(route, request({ text: 'Check the hero', viewport, strokes: [] })));
+  Object.assign(env, { SITENOTE_OPENCODE_OWNER: owner, SITENOTE_OPENCODE_PORT: String(opencode.address().port), SITENOTE_OPENCODE_SESSION: 'ses_test' });
+  await restart();
+  const input = request({});
+  const path = `${route}/${note.id}/ai`;
+  const started = once(opencode, 'request');
+  const initial = post(path, input).then(json);
+  await started;
+  const [first, retry] = await Promise.all([initial, post(path, input).then(json)]);
+  assert.equal(first.delivery, 'accepted');
+  assert.equal(retry.delivery, first.delivery);
+  assert.deepEqual(retry.note, first.note);
+  assert.equal(first.replayed, false);
+  assert.equal(retry.replayed, true);
+  assert.equal(handoffs, 1);
+});
+
+test('AI inbox skips notes deleted after listing', async t => {
+  const existing = { id: 'existing', status: 'open', aiRequestedAt: '2026-01-01T00:00:00.000Z' };
+  const deleted = { ...existing, id: 'deleted', aiRequestedAt: '2026-01-01T00:00:01.000Z' };
+  const server = createReviewMcp({ review: () => ({ notes: [existing, deleted] }), note: id => {
+    if (id === deleted.id) throw Object.assign(new Error('This review item could not be found.'), { status: 404 });
+    return existing;
+  } });
+  const client = new Client({ name: 'test-client', version: '1.0.0' });
+  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+  t.after(() => Promise.all([client.close(), server.close()]));
+  await server.connect(serverTransport);
+  await client.connect(clientTransport);
+  const result = await client.callTool({ name: 'get_ai_inbox', arguments: {} });
+  assert.equal(!!result.isError, false);
+  assert.deepEqual(result.structuredContent.notes.map(item => item.id), [existing.id]);
+});
+
 test('OpenCode acceptance survives retries and restart, and only the owner can delete the note and its evidence metadata', async t => {
   let handoffs = 0;
   const opencode = http.createServer((req, res) => {
@@ -104,6 +153,46 @@ test('OpenCode acceptance survives retries and restart, and only the owner can d
   const db = new DatabaseSync(file + '.sqlite', { readOnly: true });
   try { assert.equal(db.prepare('SELECT count(*) AS count FROM sqlite_schema WHERE name = ?').get('snapshots').count, 0); }
   finally { db.close(); }
+});
+
+test('Node routes notebook-prefixed widget and preview traffic', { timeout: 10000 }, async t => {
+  const { base, get, post } = await notebook(t);
+  const { owner } = await json(await post('/api/sessions', { name: 'Prefixed preview', port: 3210 }));
+  const { previewId } = await json(await get('/api/session/' + owner));
+  const prefix = '/__sitenote_notebook';
+  const preview = `/preview/${previewId}`;
+  const snapshot = url => fetch(base + url + '/__sitenote/dom-snapshot.js', { headers: { Origin: 'null' } });
+  await t.test('serves the widget bundle and its cross-origin preflight', async () => {
+    const widget = await get(prefix + '/sitenote-widget.js');
+    assert.equal(widget.status, 200);
+    assert.equal(await widget.text(), await (await get('/sitenote-widget.js')).text());
+    const staging = await json(await post('/api/sessions', { name: 'Staging', url: 'https://example.com/' }));
+    const { widgetId } = await json(await get('/api/session/' + staging.owner));
+    const preflight = await fetch(`${base}${prefix}/api/widget/${widgetId}/notes`, {
+      method: 'OPTIONS', headers: { Origin: 'https://example.com', 'Access-Control-Request-Method': 'POST' }
+    });
+    assert.equal(preflight.status, 204);
+    assert.equal(preflight.headers.get('Access-Control-Allow-Origin'), 'https://example.com');
+  });
+  await t.test('requires an online bridge for the snapshot helper', async () => {
+    assert.equal((await snapshot(preview)).status, 503);
+  });
+  await t.test('upgrades a prefixed relay and forwards the canonical preview path', async () => {
+    assert.equal((await get(prefix + preview + '/')).status, 503);
+    const bridge = new WebSocket(base.replace(/^http/, 'ws') + prefix + '/relay/' + previewId, {
+      headers: { Authorization: 'Bearer ' + owner }
+    });
+    t.after(() => bridge.terminate());
+    assert.equal(JSON.parse((await once(bridge, 'message'))[0]).type, 'ready');
+    bridge.on('message', data => {
+      const { id, path } = JSON.parse(data);
+      bridge.send(JSON.stringify({ id, status: 200, body: Buffer.from(path).toString('base64') }));
+    });
+    const response = await get(prefix + preview + '/asset?version=1');
+    assert.equal(response.status, 200);
+    assert.equal(await response.text(), '/asset?version=1');
+    assert.equal((await snapshot(prefix + preview)).status, 200);
+  });
 });
 
 async function readySocket(t, ws, key) {
@@ -284,16 +373,18 @@ test('downloaded MCP launcher reads review metadata and sends versioned fixes to
   assert.equal(image.content[0].type, 'image');
   assert.equal(image.content[0].data, legacyWebp);
   assert.equal((await call('get_annotation_snapshot', { annotation_id: note.id, type: 'before' })).isError, true);
-  assert.deepEqual((await call('get_ai_inbox')).structuredContent, { note: null });
+  assert.deepEqual((await call('get_ai_inbox')).structuredContent, { note: null, notes: [] });
   const handoff = request({});
   await json(await post(`/api/session/${guest}/notes/${note.id}/ai`, handoff), 403);
   const queuedEvents = [ownerSocket, guestSocket].map(socket => once(socket, 'message'));
   const queued = await json(await post(`/api/session/${owner}/notes/${note.id}/ai`, handoff));
   assert.equal(queued.delivery, 'queued');
   await Promise.all(queuedEvents);
+  await json(await post(`/api/session/${owner}/notes/${imageNote.id}/ai`, request({})));
   assert.equal((await json(await post(`/api/session/${owner}/notes/${note.id}/ai`, handoff))).replayed, true);
   const inbox = await call('get_ai_inbox');
-  assert.equal(inbox.structuredContent.id, note.id);
+  assert.deepEqual(inbox.structuredContent.notes?.map(item => item.id), [note.id, imageNote.id]);
+  assert.equal(inbox.structuredContent.id, imageNote.id);
   assert.equal(inbox.content.some(item => item.type === 'image'), false);
 
   const waiting = [ownerSocket, guestSocket].map(socket => once(socket, 'message'));
@@ -301,6 +392,7 @@ test('downloaded MCP launcher reads review metadata and sends versioned fixes to
   const fixed = (await call('mark_fix_ready', fix)).structuredContent;
   assert.deepEqual(fixed, { id: note.id, status: 'fixed', version: 2, replayed: false, hasAfterSnapshot: false, awaitingEvidence: true });
   for (const [message] of await Promise.all(waiting)) assert.deepEqual(JSON.parse(message), { type: 'changed' });
+  assert.deepEqual((await call('get_ai_inbox')).structuredContent.notes.map(item => item.id), [imageNote.id]);
   assert.equal((await call('mark_fix_ready', fix)).structuredContent.replayed, true);
   const stale = await call('mark_fix_ready', { ...fix, fixSummary: 'A different update' });
   assert.equal(stale.isError, true);
@@ -462,6 +554,18 @@ test('local markup remains attached to the shared note after restart', async t =
   }
   const replay = await json(await post('/api/session/' + guest + '/notes', body));
   assert.equal(replay.replayed, true);
+  const offscreenWitness = { ...witness, point: [-5, 30] };
+  const offscreen = request({ text: 'Partly scrolled', viewport,
+    strokes: [{ ...stroke, points: [[-5, 30], [10, 40]], witness: offscreenWitness }],
+    textAnnotations: [{ text: 'Partly visible', position: [-5, 30], witness: offscreenWitness }] });
+  const guestNotes = '/api/session/' + guest + '/notes';
+  await json(await post(guestNotes, { ...offscreen, strokes: [{ ...offscreen.strokes[0], witness: undefined }] }), 400);
+  await json(await post(guestNotes, { ...offscreen, textAnnotations: [{ ...offscreen.textAnnotations[0], witness: { ...offscreenWitness, key: 'invalid' } }] }), 400);
+  const saved = await json(await post(guestNotes, offscreen));
+  await restart();
+  const reloaded = (await json(await get('/api/session/' + owner))).notes.find(item => item.id === saved.note.id);
+  assert.deepEqual(reloaded.strokes, offscreen.strokes);
+  assert.deepEqual(reloaded.textAnnotations, offscreen.textAnnotations);
 });
 
 test('only the developer can end and reissue client access without losing saved notes', { timeout: 12000 }, async t => {
@@ -532,7 +636,7 @@ test('versioned reviews commit evidence, replay retries, reject conflicts, and r
   assert.equal(current.notes[0].id, note.id);
   assert.deepEqual(note.strokes, [stroke]);
   assert.deepEqual(note.textPosition, noteData.textPosition);
-  assert.equal(note.author, 'guest');
+  assert.equal(note.author, 'Client');
   assert.equal(note.status, 'open');
   assert.equal(note.version, 1);
   assert.equal(note.operation, undefined);

@@ -1,7 +1,7 @@
 import { encodeSnapshot, webpDataUrl } from './snapshot-encoding';
 import { createContext, destroyContext, domToCanvas } from 'modern-screenshot';
 
-export async function viewportSnapshot(excluded) {
+export async function viewportSnapshot(excluded, { preserveScroll = false } = {}) {
   const root = document.documentElement;
   const { innerWidth: width, innerHeight: height, scrollX, scrollY } = window;
   if (!width || !height || Math.max(width, height) > 10000 || root.querySelectorAll('*').length > 12000) {
@@ -24,7 +24,8 @@ export async function viewportSnapshot(excluded) {
   let canvas;
   try { canvas = await domToCanvas(context); }
   finally { destroyContext(context); }
-  if (scrollX !== window.scrollX || scrollY !== window.scrollY || width !== innerWidth || height !== innerHeight) throw Error('Viewport changed');
+  if (width !== innerWidth || height !== innerHeight ||
+      (!preserveScroll && (scrollX !== window.scrollX || scrollY !== window.scrollY))) throw Error('Viewport changed');
   const image = await encodeSnapshot(canvas, { x: 0, y: 0, width: canvas.width, height: canvas.height });
   return { url: await webpDataUrl(image.blob), width: image.width, height: image.height };
 }

@@ -1,10 +1,18 @@
 function positionNoteLabel(element, [x, y]) {
   element.style.left = x + '%';
   element.style.top = y + '%';
-  element.style.translate = `-${x}% -${y}%`;
+  element.style.translate = `${-x}% ${-y}%`;
 }
 
-function createTextAnnotations({ annotations, locate, viewport, pct, changed, moved, notify, tell }) {
+const roundPosition = value => Math.round(value * 100) / 100;
+
+function captureWitness(witness, projection, shift) {
+  if (!projection) return { ...witness, point: witness.point.map((value, index) => roundPosition(value + shift[index])) };
+  const { point, size, viewport } = projection;
+  return { ...witness, point: point.map(roundPosition), size, viewport };
+}
+
+function createTextAnnotations({ annotations, locate, viewport, pct, changed, moved, notify, tell, marked, currentScroll }) {
   const layer = document.getElementById('text-layer');
   const template = document.getElementById('text-shape-template');
   const place = document.getElementById('place-text');
@@ -22,13 +30,28 @@ function createTextAnnotations({ annotations, locate, viewport, pct, changed, mo
 
   function position(label) {
     const x = label.x * 100, y = label.y * 100;
-    if (!label.shift) return [x, y];
+    const shift = label.shift;
+    const scroll = currentScroll();
+    if (!shift && scroll && label.scroll && label.viewport) {
+      const area = travel(label);
+      const oldX = Math.max(label.viewport.width - label.shape.offsetWidth, 1);
+      const oldY = Math.max(label.viewport.height - label.shape.offsetHeight, 1);
+      return [(x * oldX / 100 + label.scroll.x - scroll.x) / area.x * 100,
+        (y * oldY / 100 + label.scroll.y - scroll.y) / area.y * 100];
+    }
+    if (!shift) return [x, y];
     const area = travel(label);
-    return [x + label.shift[0] * area.width / area.x, y + label.shift[1] * area.height / area.y];
+    return [x + shift[0] * area.width / area.x, y + shift[1] * area.height / area.y];
   }
 
-  function fits(point) { return point.every(n => n >= -.01 && n <= 100.01); }
-  function shown(label, point) { return !label.stale && !label.occluded && fits(point); }
+  function shown(label, point) {
+    if (label.stale || label.occluded) return false;
+    if (point.every(n => n >= -.01 && n <= 100.01)) return true;
+    if (!label.witness) return false;
+    const { width, height, x, y } = travel(label);
+    const left = point[0] * x / 100, top = point[1] * y / 100;
+    return left < width && left + label.shape.offsetWidth > 0 && top < height && top + label.shape.offsetHeight > 0;
+  }
 
   function update(enabled, visible) {
     interactive = enabled;
@@ -43,7 +66,7 @@ function createTextAnnotations({ annotations, locate, viewport, pct, changed, mo
       const onScreen = shown(label, point);
       positionNoteLabel(label.shape, point);
       label.shape.classList.toggle('out-of-view', !onScreen);
-      label.shape.inert = !onScreen;
+      label.shape.inert = !onScreen || !!label.frozen;
       label.shape.classList.toggle('selected', enabled && label === selected);
       label.shape.classList.toggle('editing', enabled && label === editing);
       label.editor.hidden = !enabled || label !== editing;
@@ -56,6 +79,8 @@ function createTextAnnotations({ annotations, locate, viewport, pct, changed, mo
     label.anchorId = null;
     label.tracked = false;
     label.shift = null;
+    label.scrollShift = undefined;
+    label.projection = undefined;
     label.occluded = false;
     label.witness = undefined;
   }
@@ -64,6 +89,7 @@ function createTextAnnotations({ annotations, locate, viewport, pct, changed, mo
     untrack(label);
     label.anchorId = crypto.randomUUID();
     tell('anchor', { id: label.anchorId, x: label.x, y: label.y, checkVisibility: true });
+    marked(label.id);
   }
 
   function move(label, x, y) {
@@ -218,17 +244,22 @@ function createTextAnnotations({ annotations, locate, viewport, pct, changed, mo
 
   return {
     update, finish,
+    inputActive: () => !!editing,
+    freeze(ids) {
+      for (const label of labels()) if (ids.has(label.id)) label.frozen = true;
+      if (editing?.frozen) finish();
+    },
     focus: () => place.focus({ preventScroll: true }),
     read(live = false, withWitness = false) {
       return labels().flatMap(label => {
         const point = position(label);
         const text = label.text.trim();
-        if (label.stale) return [];
+        if (label.stale || (live && label.frozen)) return [];
         if (live && text && label.witness?.context) return [{ text, position: [label.x * 100, label.y * 100], witness: label.witness }];
         if (!text || !shown(label, point)) return [];
-        const witness = label.witness;
-        return [{ text, position: point.map(pct), ...(withWitness && witness ? {
-          witness: { ...witness, point: witness.point.map((value, index) => pct(value + (label.shift?.[index] || 0))) }
+        const witness = withWitness && label.witness;
+        return [{ text, position: point.map(witness ? roundPosition : pct), ...(witness ? {
+          witness: captureWitness(witness, label.projection, label.shift ?? [0, 0])
         } : {}) }];
       });
     },
@@ -244,7 +275,7 @@ function createTextAnnotations({ annotations, locate, viewport, pct, changed, mo
       }
       return !!label;
     },
-    anchorMove(entry) {
+    anchorMove(entry, projection) {
       const label = labels().find(item => item.anchorId === entry.id);
       if (!label) return;
       if (entry.missing === true) {
@@ -252,7 +283,9 @@ function createTextAnnotations({ annotations, locate, viewport, pct, changed, mo
         else untrack(label);
       } else if (Number.isFinite(entry.x) && Number.isFinite(entry.y)) {
         label.tracked = true;
+        label.scrollShift = undefined;
         label.shift = [entry.x * 100, entry.y * 100];
+        label.projection = projection;
         label.occluded = entry.visible === false;
       }
     },
@@ -277,9 +310,9 @@ function createTextAnnotations({ annotations, locate, viewport, pct, changed, mo
       for (const label of [...labels()]) if (!ids || ids.includes(label.id)) remove(label);
     },
     restore(saved, sameView = true) {
-      for (const { id, text, position, witness, stale } of saved.slice(0, 20)) {
+      for (const { id, text, position, witness, stale, scroll, viewport } of saved.slice(0, 20)) {
         const label = add(text, position);
-        Object.assign(label, { id: id ?? label.id, witness, stale: stale || (!witness?.context && !sameView),
+        Object.assign(label, { id: id ?? label.id, witness, scroll, viewport, stale: stale || (!witness?.context && !sameView),
           occluded: !!witness?.context, anchorId: crypto.randomUUID() });
       }
       changed();
