@@ -52,9 +52,17 @@ async function selectSource(mode, target) {
     mode = '--file';
   }
   const kind = path.extname(target).slice(1).toLowerCase();
+  if (mode === '--file' && kind === 'designcraft') throw Error('The .designcraft format is not supported. Export it as HTML, PDF, or an image, then select the exported file.');
   if (mode === '--file' && !extensions.includes(kind)) throw Error(unsupported);
-  const root = await fs.realpath(path.resolve(target)).catch(() => null);
-  const info = root && await fs.stat(root).catch(() => null);
+  const inaccessible = error => {
+    if (['EPERM', 'EACCES'].includes(error.code)) {
+      throw Error('Cannot access the selected path (' + error.code + '). Check file permissions; on macOS, allow your terminal access to Desktop or Documents in System Settings → Privacy & Security → Files and Folders.');
+    }
+    if (error.code === 'ENOENT' || error.code === 'ENOTDIR') return null;
+    throw error;
+  };
+  const root = await fs.realpath(path.resolve(target)).catch(inaccessible);
+  const info = root && await fs.stat(root).catch(inaccessible);
   if (mode === '--file' ? !info?.isFile() : !info?.isDirectory()) {
     throw Error(mode === '--file' ? 'Choose an existing local file.' : 'Choose an existing local folder.');
   }

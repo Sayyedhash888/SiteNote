@@ -39,7 +39,9 @@ Use **Invite client → End client access** to close every active client tab and
 1. Start the website you want to review and keep it running.
 2. In the developer review, select **Show bridge setup** when the preview is offline. You can also open **Notes** → **Connect your local project**.
 3. Check **Local port**, select **Copy command**, and paste the command into a separate terminal on the computer running the website. Leave that terminal open while reviewing.
-4. Wait for **Bridge connected**. If the bridge stops, rerun the same command to reconnect using the existing review links. Saved notes remain available while the preview is offline.
+4. Wait for **Bridge connected**. The bridge retries after a network interruption. If the process stops, rerun the same command using the existing review links. Saved notes remain available while the preview is offline.
+
+The file preview supports HTML, PDF, PNG, JPEG, WebP, and SVG. `.designcraft` files are not supported; export to one of these formats first. On macOS, allow the terminal access to Desktop or Documents in **System Settings → Privacy & Security → Files and Folders** if access is denied.
 
 For a quick local test, start SiteNote and a website on port 3210, then run `node demo.js 3210`. The script creates the review, starts the bridge, and prints both review links.
 

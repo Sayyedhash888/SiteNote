@@ -736,7 +736,7 @@ function updateCommand() {
   const port = $('bridge-port').valueAsNumber;
   const filePath = $('bridge-path').value;
   const valid = fileMode ? picker || !!filePath.trim() : Number.isInteger(port) && port >= 1 && port <= 65535;
-  const fetchBridge = "fetch(process.argv.at(-1)+'/bridge.js').then(r=>{if(!r.ok)throw Error('Bridge download failed');return r.text()}).then(eval).catch(e=>{console.error(e.message);process.exitCode=1})";
+  const fetchBridge = "if(Number(process.versions.node.split('.')[0])<22||typeof fetch!=='function'){console.error('SiteNote requires Node.js 22 or newer. Install it and retry.');process.exit(1)}fetch(process.argv.at(-1)+'/bridge.js').then(r=>{if(!r.ok)throw Error('HTTP '+r.status);return r.text()}).then(eval).catch(e=>{console.error('Bridge download failed: '+e.message+'. Check the notebook URL and network, then retry.');process.exitCode=1})";
   // Keep path text out of shell syntax on Windows, macOS, and Linux.
   const encoded = fileMode && !picker ? btoa(Array.from(new TextEncoder().encode(filePath), byte => String.fromCharCode(byte)).join('')) : '';
   const decode = encoded ? "process.argv[2]=Buffer.from(process.argv[2],'base64').toString();" : '';

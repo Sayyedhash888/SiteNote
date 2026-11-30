@@ -5,6 +5,9 @@ const { selectSource, hostSource, decodePreviewPath } = require('./bridge-host')
 const maxResponse = 16 * 1024 * 1024;
 
 async function main() {
+  if (Number(process.versions.node.split('.')[0]) < 22 || typeof fetch !== 'function') {
+    throw new Error('SiteNote requires Node.js 22 or newer. Install it and retry.');
+  }
   await init();
   // The downloaded bridge runs as a script or through the existing node -e launcher.
   const [mode, ...args] = process.argv.slice(process.argv[1] === __filename ? 2 : 1);
@@ -15,7 +18,9 @@ async function main() {
   if ((!hosted && !validPort) || (takesPath && !target) || !key || !backend) {
     throw new Error('Copy a new bridge command from the review notebook.');
   }
-  const origin = new URL(backend);
+  let origin;
+  try { origin = new URL(backend); }
+  catch { throw new Error('Invalid notebook URL. Copy the command again and use https:// without a backslash.'); }
   if (origin.protocol !== 'https:' && !(origin.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(origin.hostname))) {
     throw new Error('Use HTTPS for a hosted notebook.');
   }
@@ -33,10 +38,8 @@ async function main() {
     server?.close();
     server?.closeAllConnections();
   }
-  let socket;
-  try {
-    socket = new WebSocket(endpoint, { headers: { Authorization: 'Bearer ' + key }, handshakeTimeout: 10000, maxPayload: 8 * 1024 * 1024 });
-  } catch (error) { closeServer(); throw error; }
+  let socket, retry;
+  let closing = false;
   const requests = new Map();
 
   function rebase(value, prefix) {
@@ -160,66 +163,74 @@ async function main() {
     return { status: response.status, headers, body: body.toString('base64') };
   }
 
-  socket.on('message', async raw => {
-    const message = JSON.parse(raw);
-    if (message.type === 'ready') {
-      console.log('Preview connected. Keep this terminal open during the review.');
-      return;
-    }
-    if (message.type === 'cancel') {
-      requests.get(message.id)?.abort();
-      return;
-    }
-    if (message.type !== 'request') return;
-    const controller = new AbortController();
-    requests.set(message.id, controller);
-    let reply;
-    try {
-      reply = await forward(message, controller.signal);
-    } catch (error) {
-      const text = error.cause?.code === 'ECONNREFUSED'
-        ? 'No local website responded on port ' + port + '.' : 'Local preview failed: ' + error.message;
-      reply = { status: 502, upstreamError: true, headers: { 'content-type': 'text/plain; charset=utf-8' }, body: Buffer.from(text).toString('base64') };
-    } finally {
-      requests.delete(message.id);
-    }
-    if (socket.readyState === WebSocket.OPEN && !controller.signal.aborted) {
-      socket.send(JSON.stringify({ id: message.id, ...reply }), error => { if (error) socket.terminate(); });
-    }
-  });
-  let alive = true;
-  socket.on('pong', () => { alive = true; });
-  const heartbeat = setInterval(() => {
-    if (socket.readyState !== WebSocket.OPEN) return;
-    if (!alive) return socket.terminate();
-    alive = false;
-    socket.ping();
-  }, 15000).unref();
-  let closing = false;
-  socket.on('error', error => {
-    if (closing) return;
-    console.error('Bridge connection failed: ' + error.message);
-    process.exitCode = 1;
-  });
-  socket.on('close', (code, reason) => {
-    closeServer();
-    clearInterval(heartbeat);
-    for (const request of requests.values()) request.abort();
-    if (!closing && code !== 1000) {
-      console.error('Bridge disconnected. Run the same command to reconnect.');
-      process.exitCode = 1;
-    } else if (reason.length) console.log(reason.toString());
-  });
+  function connect() {
+    let rejected = false;
+    socket = new WebSocket(endpoint, { headers: { Authorization: 'Bearer ' + key }, handshakeTimeout: 10000, maxPayload: 8 * 1024 * 1024 });
+    socket.on('message', async raw => {
+      const message = JSON.parse(raw);
+      if (message.type === 'ready') {
+        console.log('Preview connected. Keep this terminal open during the review.');
+        return;
+      }
+      if (message.type === 'cancel') {
+        requests.get(message.id)?.abort();
+        return;
+      }
+      if (message.type !== 'request') return;
+      const controller = new AbortController();
+      requests.set(message.id, controller);
+      let reply;
+      try {
+        reply = await forward(message, controller.signal);
+      } catch (error) {
+        const text = error.cause?.code === 'ECONNREFUSED'
+          ? 'No local website responded on port ' + port + '.' : 'Local preview failed: ' + error.message;
+        reply = { status: 502, upstreamError: true, headers: { 'content-type': 'text/plain; charset=utf-8' }, body: Buffer.from(text).toString('base64') };
+      } finally {
+        requests.delete(message.id);
+      }
+      if (socket.readyState === WebSocket.OPEN && !controller.signal.aborted) {
+        socket.send(JSON.stringify({ id: message.id, ...reply }), error => { if (error) socket.terminate(); });
+      }
+    });
+    let alive = true;
+    socket.on('pong', () => { alive = true; });
+    const heartbeat = setInterval(() => {
+      if (socket.readyState !== WebSocket.OPEN) return;
+      if (!alive) return socket.terminate();
+      alive = false;
+      socket.ping();
+    }, 15000).unref();
+    socket.on('error', error => {
+      if (closing) return;
+      rejected = /Unexpected server response: (401|403)/.test(error.message);
+      console.error('Bridge connection failed: ' + error.message);
+    });
+    socket.on('close', (code, reason) => {
+      clearInterval(heartbeat);
+      for (const request of requests.values()) request.abort();
+      requests.clear();
+      if (!closing && code !== 1000 && !rejected) {
+        console.error('Bridge disconnected. Retrying in 2 seconds.');
+        retry = setTimeout(connect, 2000);
+      } else {
+        closeServer();
+        if (rejected) process.exitCode = 1;
+        if (reason.length) console.log(reason.toString());
+        if (process.connected) process.disconnect();
+      }
+    });
+  }
   const close = () => {
     closing = true;
+    clearTimeout(retry);
     closeServer();
-    socket.close(1000);
+    if (socket?.readyState === WebSocket.CONNECTING) socket.terminate();
+    else if (socket?.readyState === WebSocket.OPEN) socket.close(1000);
   };
   for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, close);
-  if (process.send) {
-    process.once('disconnect', close);
-    socket.once('close', () => { if (process.connected) process.disconnect(); });
-  }
+  if (process.send) process.once('disconnect', close);
+  connect();
 }
 
 main().catch(error => { console.error('Bridge failed: ' + error.message); process.exitCode = 1; });
