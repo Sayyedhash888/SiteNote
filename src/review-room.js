@@ -1,4 +1,5 @@
 import { DurableObject } from 'cloudflare:workers';
+import { version as siteNoteVersion } from '../package.json';
 import { createHash, randomBytes } from 'node:crypto';
 import { Readable } from 'node:stream';
 import launcher from './bundles/mcp-launcher.bundle.txt';
@@ -186,7 +187,7 @@ export class ReviewRoomDO extends DurableObject {
       notes: session.notes.map(publicNote),
       role,
       draftId: digest(session[role]),
-      ...(role === 'owner' ? { guestOnline: this.activeGuests().length > 0, guest: session.guest ?? null, guestExpiresAt: session.guestExpiresAt,
+      ...(role === 'owner' ? { siteNoteVersion, guestOnline: this.activeGuests().length > 0, guest: session.guest ?? null, guestExpiresAt: session.guestExpiresAt,
         port: session.port, previewId: session.previewId, widgetId: session.local ? undefined : widgetId(session) } : {})
     };
   }

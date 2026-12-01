@@ -270,46 +270,91 @@ body.preview-fullscreen .preview-panel { border: 0; border-radius: 0; }
 body.preview-fullscreen .preview-stage { flex: 1; height: auto; }
 
 body:not(.client-review) .client-only { display: none; }
-body.client-review { overflow: hidden; }
+body.client-review {
+  overflow: hidden;
+  overscroll-behavior: none;
+  --client-left: max(10px, env(safe-area-inset-left));
+  --client-right: max(10px, env(safe-area-inset-right));
+  --client-top: max(8px, env(safe-area-inset-top), var(--client-keyboard-top, 0px));
+  --client-bottom: max(env(safe-area-inset-bottom), var(--client-keyboard-bottom, 0px));
+}
 .client-review :is(.top, .skip-link, .preview-toolbar, .preview-tools, #note-form) { display: none; }
-.client-review .workspace { position: fixed; inset: 0 auto auto 0; width: 100%; height: 100dvh; min-height: 0; max-width: none; margin: 0; padding: 0; }
+.client-review .workspace { position: fixed; inset: 0 auto auto 0; width: 100%; height: 100vh; height: 100dvh; min-height: 0; max-width: none; margin: 0; padding: 0; }
 .client-review .preview-panel { border: 0; border-radius: 0; }
 .client-review .preview-stage { flex: 1; height: auto; }
 .client-review .client-controls {
-  position: absolute; z-index: 2; inset: auto 0 0; display: grid; justify-items: center; gap: 6px;
-  padding: 0 max(8px, env(safe-area-inset-right)) calc(10px + env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left));
+  position: absolute; z-index: 2; inset: auto 0 var(--client-bottom); display: grid; justify-items: center; gap: 6px;
+  padding: 0 var(--client-right) 10px var(--client-left);
   pointer-events: none;
 }
-.client-tools, .client-batch {
+.client-tools, .client-batch, .client-connection {
   display: flex; align-items: center; max-width: 100%; gap: 2px; padding: 3px;
   border: 1px solid var(--control); border-radius: 24px; background: var(--paper); box-shadow: 0 2px 8px #0002;
   pointer-events: auto;
 }
-.client-controls .button { min-width: 44px; min-height: 44px; padding: 4px 9px; border-color: transparent; border-radius: 20px; }
+.client-tools { flex-wrap: wrap; justify-content: center; }
+.client-controls .button {
+  min-width: 44px; min-height: 44px; padding: 4px 10px; border-color: transparent;
+  border-radius: 20px; white-space: nowrap; touch-action: manipulation;
+}
+.client-controls .button:focus-visible { outline-offset: -3px; }
+.client-controls .button[aria-pressed="true"]:focus-visible,
+.client-controls .button[aria-expanded="true"]:focus-visible { outline-color: var(--paper); }
 .client-controls .button[aria-pressed="true"], .client-controls .button[aria-expanded="true"] { background: var(--ink); color: var(--paper); }
 .client-controls .button svg { width: 14px; height: 14px; }
 .client-batch { gap: 6px; min-height: 44px; padding-inline: 11px 3px; }
 #client-batch-message { padding-right: 8px; font-size: .82rem; font-variant-numeric: tabular-nums; }
 .client-batch .button { background: var(--desk); }
-.client-review .marker-notice { bottom: calc(120px + env(safe-area-inset-bottom)); }
+.client-connection { padding: 5px 12px; font-size: .8rem; color: var(--muted); text-align: center; pointer-events: none; }
+.client-notes-backdrop { position: absolute; z-index: 3; inset: 0; background: #0005; }
+.client-review .text-placement-hint { top: calc(12px + var(--client-top)); left: var(--client-left); }
+.client-review .marker-notice { bottom: calc(120px + var(--client-bottom)); }
 .client-review .review-panel {
-  inset: max(8px, env(safe-area-inset-top)) max(8px, env(safe-area-inset-right)) calc(8px + env(safe-area-inset-bottom)) auto;
-  width: min(390px, calc(100% - 16px));
+  z-index: 4;
+  inset: var(--client-top) var(--client-right) calc(66px + var(--client-bottom)) auto;
+  width: min(390px, calc(100% - var(--client-left) - var(--client-right)));
+  scroll-padding-block: 66px 16px;
 }
 .client-review .notes { max-height: none; overflow: visible; }
 .client-review #client-open-preview { margin-top: 9px; }
 .client-review :is(.review-panel, dialog) :is(button, a.button, summary, input:not([type="checkbox"], [type="radio"])) { min-height: 44px; min-width: 44px; }
 .client-review :is(.canvas-note-value, .canvas-note-editor) { min-width: 44px; min-height: 44px; }
-.client-review .canvas-note-editor { font-size: max(16px, 1rem); }
-.client-review #toast { bottom: calc(120px + env(safe-area-inset-bottom)); }
-
-@media (width < 900px) {
-  .client-review .review-panel {
-    inset: auto 0 0; width: 100%; max-height: 72dvh; border-radius: 16px 16px 0 0;
-    padding-bottom: env(safe-area-inset-bottom);
-  }
+.client-review :is(input:not([type="checkbox"], [type="radio"], [type="range"]), textarea) { font-size: max(16px, 1rem); }
+.client-review .note-card > p { font-size: .94rem; }
+.client-review #toast {
+  right: var(--client-right); bottom: calc(120px + var(--client-bottom));
+  pointer-events: none;
 }
-@media (max-width: 365px) {
+.client-review dialog {
+  position: fixed; inset: var(--client-top) var(--client-right) var(--client-bottom) var(--client-left);
+  max-height: min(900px, calc(100dvh - var(--client-top) - var(--client-bottom) - 12px));
+  overscroll-behavior: contain;
+}
+.client-review.client-keyboard .canvas-note-editor {
+  position: fixed; inset: auto var(--client-right) calc(64px + var(--client-bottom)) var(--client-left);
+  z-index: 3; width: min(420px, calc(100% - var(--client-left) - var(--client-right)));
+  height: 52px; margin-inline: auto; padding: 10px 12px;
+  overflow: auto; border: 1px solid var(--ink); border-radius: 8px;
+  background: var(--paper); text-shadow: none;
+}
+
+@media (max-width: 479px), (max-width: 767px) and (orientation: portrait) {
+  .client-review .review-panel {
+    inset: auto 0 var(--client-keyboard-bottom, 0px); width: 100%;
+    max-height: 76vh;
+    max-height: min(76dvh, calc(100dvh - var(--client-top) - var(--client-bottom) - 12px));
+    border-radius: 16px 16px 0 0; border-bottom: 0;
+    padding-inline: env(safe-area-inset-left) env(safe-area-inset-right);
+  }
+  .client-review .dialog-card .dialog-actions { flex-wrap: wrap; }
+}
+@media (max-width: 480px) {
+  .client-tools .button { padding-inline: 8px; gap: 4px; }
+  .client-tools .identity-chip { width: 44px; padding: 0; }
+  #identity-name { display: none; }
+}
+@media (max-width: 360px) {
+  .client-tools .button { padding-inline: 6px; }
   .client-tools .button svg { display: none; }
 }
 

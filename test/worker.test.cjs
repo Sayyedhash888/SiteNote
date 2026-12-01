@@ -41,6 +41,7 @@ test('Worker keeps review writes, snapshot WebPs and hibernating sockets in thei
   const owner = '/api/session/' + session.owner;
   const guest = '/api/session/' + session.guest;
   assert.equal((await read(get(guest))).url, 'https://example.com/');
+  assert.equal((await read(get(owner))).siteNoteVersion, require('../package.json').version);
   assert.equal((await get('/owner/' + session.owner)).status, 200);
 
   async function connect(key) {

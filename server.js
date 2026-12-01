@@ -1,4 +1,5 @@
 const express = require('express');
+const { version: siteNoteVersion } = require('./package.json');
 const { createRelay } = require('./relay');
 const { openStore, publicNote, ReviewError, readLiveDraft, packetVersion, livePreviewPath } = require('./review-store');
 const { StreamableHTTPServerTransport } = require('@modelcontextprotocol/sdk/server/streamableHttp.js');
@@ -138,7 +139,7 @@ function view(session, role) {
     notes: session.notes.map(publicNote),
     role,
     draftId: createHash('sha256').update(session[role]).digest('hex').slice(0, 32),
-    ...(role === 'owner' ? { guestOnline: !!presence.get(session.owner)?.clients, guest: session.guest ?? null, guestExpiresAt: session.guestExpiresAt,
+    ...(role === 'owner' ? { siteNoteVersion, guestOnline: !!presence.get(session.owner)?.clients, guest: session.guest ?? null, guestExpiresAt: session.guestExpiresAt,
       port: session.port, previewId: session.previewId, widgetId: session.local ? undefined : widgetId(session) } : {})
   };
 }

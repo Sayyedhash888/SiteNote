@@ -4,6 +4,11 @@ SiteNote is a shared website review notebook for developers and clients. Share a
 
 Use the hosted notebook at [sitenote.hashira210.workers.dev](https://sitenote.hashira210.workers.dev/).
 
+## Version 0.3.9
+
+- Owner Settings shows the version running on the connected SiteNote server.
+- Client reviews use a compact touch toolbar, a keyboard-aware notes sheet, and visible connection status when offline.
+
 ## Version 0.3.8
 
 - The MCP inbox supports durable claims, expiration, release, and filtering by claim status.

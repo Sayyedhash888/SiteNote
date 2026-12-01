@@ -158,7 +158,8 @@ test('OpenCode acceptance survives retries and restart, and only the owner can d
 test('Node routes notebook-prefixed widget and preview traffic', { timeout: 10000 }, async t => {
   const { base, get, post } = await notebook(t);
   const { owner } = await json(await post('/api/sessions', { name: 'Prefixed preview', port: 3210 }));
-  const { previewId } = await json(await get('/api/session/' + owner));
+  const { previewId, siteNoteVersion } = await json(await get('/api/session/' + owner));
+  assert.equal(siteNoteVersion, require('../package.json').version);
   const prefix = '/__sitenote_notebook';
   const preview = `/preview/${previewId}`;
   const snapshot = url => fetch(base + url + '/__sitenote/dom-snapshot.js', { headers: { Origin: 'null' } });

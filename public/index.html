@@ -161,7 +161,8 @@
               </div>
             </div>
           </div>
-          <aside class="review-panel" id="review-panel" aria-label="Review notes" hidden>
+          <div class="client-notes-backdrop" id="client-notes-backdrop" aria-hidden="true" hidden></div>
+          <aside class="review-panel" id="review-panel" aria-labelledby="notes-title" hidden>
             <div class="review-panel-heading">
               <h1 id="notes-title">Review notes <span class="badge" id="count">0</span></h1>
               <button class="button icon-button" id="close-notes" type="button" aria-label="Close notes"><svg aria-hidden="true"><use href="#i-close"/></svg></button>
@@ -263,6 +264,7 @@
           </div>
         </div>
         <div class="client-only client-controls" id="client-controls">
+          <p class="client-connection" id="client-connection" role="status" hidden></p>
           <div class="client-batch" id="client-batch" hidden>
             <span id="client-batch-message" role="timer"></span>
             <button class="button" id="client-batch-undo" type="button" hidden>Undo</button>
@@ -272,7 +274,7 @@
             <button class="button" id="client-browse" type="button" aria-pressed="true"><svg aria-hidden="true"><use href="#i-cursor"/></svg>Browse</button>
             <button class="button" id="client-mark" type="button" aria-pressed="false" disabled><svg aria-hidden="true"><use href="#i-pen"/></svg>Mark</button>
             <button class="button" id="client-text" type="button" aria-pressed="false" disabled><svg aria-hidden="true"><use href="#i-text"/></svg>Text</button>
-            <button class="button identity-chip" id="identity-chip" type="button" aria-label="Change your name"><span class="avatar" id="identity-initial">C</span><span id="identity-name">Client</span></button><button class="button" id="client-notes" type="button" aria-controls="review-panel" aria-expanded="false">Notes <span>(<span id="client-notes-count">0</span>)</span></button>
+            <button class="button identity-chip" id="identity-chip" type="button" aria-label="Change your name"><span class="avatar" id="identity-initial" aria-hidden="true">C</span><span id="identity-name">Client</span></button><button class="button" id="client-notes" type="button" aria-controls="review-panel" aria-expanded="false">Notes <span>(<span id="client-notes-count">0</span>)</span></button>
           </div>
         </div>
       </section>
@@ -280,7 +282,7 @@
   </main>
 
   <dialog id="owner-settings-dialog" aria-labelledby="owner-settings-title">
-    <div class="settings-header"><div><p class="settings-eyebrow">OWNER WORKSPACE</p><h2 id="owner-settings-title">Settings</h2></div><button class="button icon-button close-dialog" id="owner-settings-close" type="button" aria-label="Close settings"><svg aria-hidden="true"><use href="#i-close"/></svg></button></div>
+    <div class="settings-header"><div><p class="settings-eyebrow">OWNER WORKSPACE</p><h2 id="owner-settings-title">Settings</h2><p class="hint" id="settings-version" hidden></p></div><button class="button icon-button close-dialog" id="owner-settings-close" type="button" aria-label="Close settings"><svg aria-hidden="true"><use href="#i-close"/></svg></button></div>
     <div class="settings-layout">
       <nav class="settings-nav" aria-label="Settings sections">
         <button type="button" data-settings-section="workflow" aria-current="page">Workflow</button><button type="button" data-settings-section="access">Client Access</button><button type="button" data-settings-section="preview">Preview &amp; Local Bridge</button><button type="button" data-settings-section="data">Export &amp; Data</button>

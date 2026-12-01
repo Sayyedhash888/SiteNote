@@ -16,11 +16,23 @@ function renderIdentity(edit = false) {
   $('identity-banner').hidden = !!guestName && !edit;
   $('guest-name').value = guestName;
 }
-$('identity-chip').onclick = () => { setNotesOpen(true); renderIdentity(true); $('guest-name').focus(); };
+$('identity-chip').onclick = event => {
+  setNotesOpen(true, event.currentTarget);
+  renderIdentity(true);
+  $('guest-name').focus({ preventScroll: true });
+};
+$('guest-name').addEventListener('keydown', event => {
+  if (event.key === 'Enter' && !event.isComposing) {
+    event.preventDefault();
+    $('save-guest-name').click();
+  }
+});
 $('save-guest-name').onclick = () => {
   guestName = $('guest-name').value.replace(/[\x00-\x1f\x7f-\x9f]/g, '').trim().slice(0, 60);
   try { localStorage.setItem('sitenote.guestName.v1', guestName); } catch {}
   renderIdentity();
+  statusMessage(guestName ? 'Name saved.' : 'Using the default client name.');
+  if (guestName) $('close-notes').focus({ preventScroll: true });
 };
 let ownerSettingsStorage;
 try { ownerSettingsStorage = window.localStorage; } catch {}
@@ -493,25 +505,72 @@ $('note').addEventListener('input', () => {
   persist();
 });
 
-function setNotesOpen(open) {
-  $('review-panel').hidden = !open;
+let notesOpener, clientSheet;
+function syncClientSheet() {
+  const panel = $('review-panel');
+  const modal = !!clientSheet?.matches && !panel.hidden;
+  $('client-notes-backdrop').hidden = !modal;
+  $('preview-wrap').inert = $('client-controls').inert = modal;
+  if (modal) {
+    panel.setAttribute('role', 'dialog');
+    panel.setAttribute('aria-modal', 'true');
+  } else {
+    panel.removeAttribute('role');
+    panel.removeAttribute('aria-modal');
+  }
+}
+
+function startClientLayout() {
+  clientSheet = matchMedia('(max-width: 479px), (max-width: 767px) and (orientation: portrait)');
+  if (clientSheet.addEventListener) clientSheet.addEventListener('change', syncClientSheet);
+  else clientSheet.addListener(syncClientSheet);
+  const viewport = window.visualViewport;
+  if (!viewport) return;
+  function fitKeyboard() {
+    const { height, offsetTop, scale } = viewport;
+    const keyboard = Math.abs(scale - 1) < .02 && document.documentElement.clientHeight - height > 120;
+    const bottom = keyboard ? Math.max(0, document.documentElement.clientHeight - height - offsetTop) : 0;
+    document.body.classList.toggle('client-keyboard', keyboard);
+    document.body.style.setProperty('--client-keyboard-bottom', Math.round(bottom) + 'px');
+    document.body.style.setProperty('--client-keyboard-top', (keyboard ? Math.max(0, Math.round(offsetTop)) : 0) + 'px');
+  }
+  viewport.addEventListener('resize', fitKeyboard);
+  viewport.addEventListener('scroll', fitKeyboard);
+  fitKeyboard();
+}
+
+function setNotesOpen(open, opener) {
+  const panel = $('review-panel');
+  if (open && panel.hidden) notesOpener = opener;
+  panel.hidden = !open;
+  if (clientSheet) syncClientSheet();
   if (open) { unreadReplies = false; $('client-notes').classList.remove('unread'); }
   $('toggle-notes').setAttribute('aria-expanded', String(open));
   $('client-notes').setAttribute('aria-expanded', String(open));
 }
-$('client-notes').onclick = $('toggle-notes').onclick = () => {
+$('client-notes').onclick = $('toggle-notes').onclick = event => {
   const open = $('review-panel').hidden;
-  setNotesOpen(open);
-  if (open) $('close-notes').focus();
+  setNotesOpen(open, event.currentTarget);
+  if (open) $('close-notes').focus({ preventScroll: true });
 };
 function closeNotes() {
   setNotesOpen(false);
   const addNote = $('quick-attach').hidden ? $('focus-note') : $('quick-attach');
-  (clientReview ? $('client-notes') : previewFullscreen() ? addNote : $('toggle-notes')).focus();
+  (clientReview ? notesOpener || $('client-notes') : previewFullscreen() ? addNote : $('toggle-notes')).focus({ preventScroll: true });
 }
-$('close-notes').onclick = closeNotes;
+$('close-notes').onclick = $('client-notes-backdrop').onclick = closeNotes;
 $('review-panel').addEventListener('keydown', event => {
-  if (event.key === 'Escape') { event.preventDefault(); closeNotes(); }
+  if (event.key === 'Escape' && !event.isComposing) {
+    event.preventDefault();
+    closeNotes();
+  }
+  if (event.key !== 'Tab' || !clientSheet?.matches) return;
+  const controls = [...event.currentTarget.querySelectorAll('button, input, textarea, a[href], summary, [tabindex="0"]')]
+    .filter(control => !control.disabled && control.getClientRects().length);
+  const first = controls[0], last = controls.at(-1);
+  if (event.shiftKey ? document.activeElement !== first : document.activeElement !== last) return;
+  event.preventDefault();
+  (event.shiftKey ? last : first)?.focus();
 });
 $('focus-note').onclick = () => {
   primeBeforeSnapshot();
@@ -869,6 +928,8 @@ function applyOwnerSettings() {
 }
 function updateSettingsContext() {
   if (state?.role !== 'owner') return;
+  $('settings-version').hidden = !state.siteNoteVersion;
+  changeText($('settings-version'), state.siteNoteVersion ? 'SiteNote v' + state.siteNoteVersion : '');
   const shared = state.mode !== 'solo';
   if (shared) renderClientAccess();
   $('settings-session-mode').textContent = shared ? 'Shared review' : 'Solo review';
@@ -970,6 +1031,7 @@ function render(next) {
       document.body.classList.add('client-review');
       renderIdentity();
       document.querySelector('meta[name="viewport"]').content += ', viewport-fit=cover';
+      startClientLayout();
       clientReview = createClientReview({ preview, persist, saved: note => {
         if (note && state && !state.notes.some(item => item.id === note.id)) render({ ...state, notes: [...state.notes, note] });
         void refreshState();
@@ -1046,7 +1108,7 @@ function jumpToMarkup(id, item) {
   const notesWereOpen = !$('review-panel').hidden;
   setNotesOpen(false);
   preview.setMode('browse');
-  if (notesWereOpen && id.startsWith('note:')) $('browse').focus({ preventScroll: true });
+  if (notesWereOpen && id.startsWith('note:')) $(clientReview ? 'client-browse' : 'browse').focus({ preventScroll: true });
   renderLiveDrafts();
 }
 
@@ -1234,6 +1296,9 @@ function connection(text, online = false) {
   $('connection').hidden = false;
   $('connection').dataset.online = String(online);
   changeText($('connection'), text);
+  const clientStatus = $('client-connection');
+  clientStatus.hidden = state?.role !== 'guest' || online;
+  changeText(clientStatus, online ? '' : text === 'Offline' ? 'Offline · feedback stays on this device' : text + '…');
   $('live-sharing').hidden = state?.role !== 'guest';
   changeText($('live-sharing'), online ? 'Developer sees your draft live' : 'Draft stays here while offline');
 }
