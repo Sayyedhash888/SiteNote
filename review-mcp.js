@@ -1,15 +1,17 @@
 const { McpServer } = require('@modelcontextprotocol/sdk/server/mcp.js');
 const { createHash } = require('node:crypto');
 const { z } = require('zod');
+const { agentIdPattern, defaultLeaseSeconds, maxLeaseSeconds } = require('./review-model');
 
 function textResult(data) {
   return { structuredContent: data, content: [{ type: 'text', text: JSON.stringify(data, null, 2) }] };
 }
 
-function createReviewMcp({ review, note, snapshot, fix }) {
+function createReviewMcp({ review, note, snapshot, fix, claim, release }) {
   const server = new McpServer({ name: 'sitenote-dev', version: '1.0.0' });
   const read = (description, inputSchema) => ({ description, inputSchema, annotations: { readOnlyHint: true } });
   const noteId = z.string().min(1).max(80);
+  const agentId = z.string().regex(agentIdPattern);
   const status = z.enum(['all', 'open', 'fixed', 'approved']);
   server.registerTool('get_notebook_overview', read('Get the project, preview mode, bridge status, and counts by note status.', {}), async () => {
     const { notes, ...overview } = await review();
@@ -36,7 +38,8 @@ function createReviewMcp({ review, note, snapshot, fix }) {
       const image = await snapshot(annotation_id, type);
       return { content: [{ type: 'image', mimeType: 'image/webp', data: image.data }] };
     });
-  server.registerTool('get_ai_inbox', read('Read the open notes sent to AI in queue order, including local snapshot metadata.', {}), async () => {
+  server.registerTool('get_ai_inbox', read('Read open notes sent to AI in queue order, including active claims and snapshot metadata.',
+    { claimStatus: z.enum(['all', 'claimed', 'unclaimed']).optional() }), async ({ claimStatus = 'all' }) => {
     const { notes } = await review();
     const queued = notes.filter(item => item.status === 'open' && item.aiRequestedAt)
       .sort((a, b) => a.aiRequestedAt.localeCompare(b.aiRequestedAt));
@@ -44,7 +47,8 @@ function createReviewMcp({ review, note, snapshot, fix }) {
     for (const { id } of queued) {
       try {
         const item = await note(id);
-        if (item.status === 'open') inbox.push(snapshotFlags(item));
+        if (item.status === 'open' &&
+            (claimStatus === 'all' || (claimStatus === 'claimed') === !!item.claimedBy)) inbox.push(snapshotFlags(item));
       } catch (error) {
         // The stdio launcher forwards the HTTP error message without its status.
         if (error.status !== 404 && error.message !== 'This review item could not be found.') throw error;
@@ -52,13 +56,23 @@ function createReviewMcp({ review, note, snapshot, fix }) {
     }
     return textResult({ ...(inbox.at(-1) ?? { note: null }), notes: inbox });
   });
+  server.registerTool('claim_note', {
+    description: 'Acquire an exclusive lease on an open note queued for AI. Retrying as the same agent returns the current lease.',
+    inputSchema: { noteId, agentId, ttlSeconds: z.number().int().min(1).max(maxLeaseSeconds).default(defaultLeaseSeconds) }
+  }, async ({ noteId, ...body }) => textResult(await claim(noteId, body)));
+  server.registerTool('release_note', {
+    description: 'Release your active lease. The developer can override lease ownership with force.',
+    inputSchema: { noteId, agentId, force: z.boolean().optional() }
+  }, async ({ noteId, ...body }) => textResult(await release(noteId, body)));
   server.registerPrompt('review_ai_inbox', { description: 'Review the notes and evidence sent from SiteNote.' }, () => ({
     messages: [{ role: 'user', content: { type: 'text', text: 'Call get_ai_inbox on the SiteNote MCP server. Review each note in the notes array in order, along with its evidence, and report what you see.' } }]
   }));
-  const completeFix = async ({ noteId, version, fixSummary }) => {
-    const operationId = createHash('sha256').update(JSON.stringify([noteId, version, fixSummary])).digest('hex');
+  const completeFix = async ({ noteId, version, fixSummary, agentId }) => {
+    const inputs = [noteId, version, fixSummary];
+    if (agentId !== undefined) inputs.push(agentId);
+    const operationId = createHash('sha256').update(JSON.stringify(inputs)).digest('hex');
     try {
-      const { note, replayed } = await fix(noteId, { version, fixSummary, operationId });
+      const { note, replayed } = await fix(noteId, { version, fixSummary, operationId, agentId });
       return textResult({ id: note.id, status: note.status, version: note.version, replayed,
         hasAfterSnapshot: !!note.after, awaitingEvidence: note.status === 'fixed' && !note.after });
     } catch (error) {
@@ -69,7 +83,7 @@ function createReviewMcp({ review, note, snapshot, fix }) {
   };
   const fixTool = {
     description: 'Mark a note fixed with a summary. Attach an after snapshot from the notebook browser before approval.',
-    inputSchema: { noteId, version: z.number().int().nonnegative(), fixSummary: z.string().trim().min(1).max(500) },
+    inputSchema: { noteId, version: z.number().int().nonnegative(), fixSummary: z.string().trim().min(1).max(500), agentId: agentId.optional() },
     annotations: { destructiveHint: false, idempotentHint: true }
   };
   server.registerTool('mark_fix_ready', fixTool, completeFix);

@@ -235,8 +235,18 @@ function normalize(session) {
   return session;
 }
 
+const defaultLeaseSeconds = 300;
+const maxLeaseSeconds = 3600;
+const agentIdPattern = /^[\w.-]{1,80}$/;
+const validAgentId = agentId => typeof agentId === 'string' && agentIdPattern.test(agentId);
+
+function activeAiClaim(note, now = Date.now()) {
+  const claim = note.aiClaim;
+  if (note.status === 'open' && claim && Date.parse(claim.leaseExpiresAt) > now) return claim;
+}
+
 function publicNote(note) {
-  const { operation, history, aiRequestId, ...fields } = note;
+  const { operation, history, aiRequestId, aiClaim, ...fields } = note;
   return { ...fields, replies: (note.replies || []).map(({ operation, ...reply }) => reply), history: history.map(({ operation, ...event }) => event) };
 }
 
@@ -443,11 +453,22 @@ function createStore(storage, credential = id) {
     if (agent && (!summary || summary.length > 500)) throw new ReviewError(400, 'Enter a fix summary of up to 500 characters.');
     const contents = [status, version, feedback, data.viewport, data.snapshot];
     if (reviewerName && status === 'approved' && role === 'guest') contents.push(reviewerName);
-    if (agent) contents.push(summary);
+    if (agent) {
+      contents.push(summary);
+      if (data.agentId !== undefined) {
+        if (!validAgentId(data.agentId)) throw new ReviewError(400, 'Provide a valid agent ID.');
+        contents.push(data.agentId);
+      }
+    }
     op.hash = hash(JSON.stringify(contents));
     if (current.history.some(event => replay(event.operation, op, current))) return { note: current, replayed: true };
     if (version !== current.version) {
       throw new ReviewError(409, 'This item changed in another review. Check the latest version and try again.', publicNote(current));
+    }
+    if (agent) {
+      const claim = activeAiClaim(current);
+      if (claim && claim.claimedBy !== data.agentId) throw new ReviewError(409, 'This note is already claimed by another agent.');
+      if (!claim && data.agentId !== undefined) throw new ReviewError(409, 'This note has no active lease. Claim it again before submitting a fix.');
     }
     const requiredState = status === 'fixed' ? 'open' : 'fixed';
     const addingEvidence = status === 'fixed' && current.status === 'fixed' && !current.after && data.snapshot !== undefined;
@@ -478,7 +499,7 @@ function createStore(storage, credential = id) {
       event.feedback = feedback;
       event.snapshotId = current.after?.id;
     }
-    const note = { ...current, status, version: version + 1, after: status === 'fixed' ? after?.meta : current.after,
+    const note = { ...current, aiClaim: undefined, status, version: version + 1, after: status === 'fixed' ? after?.meta : current.after,
       history: [...current.history, event] };
     const next = { ...session, notes: session.notes.map(item => item === current ? note : item) };
     commit(next, after?.image);
@@ -501,6 +522,33 @@ function createStore(storage, credential = id) {
     const next = { ...session, notes: session.notes.map(item => item === note ? queued : item) };
     commit(next);
     return { note: queued, session: next };
+  }
+
+  function updateAiClaim(session, noteId, action, data) {
+    const { agentId, ttlSeconds = defaultLeaseSeconds, force = false } = data ?? {};
+    if (!validAgentId(agentId)) throw new ReviewError(400, 'Provide a valid agent ID.');
+    if (action === 'claim' && (!Number.isInteger(ttlSeconds) || ttlSeconds < 1 || ttlSeconds > maxLeaseSeconds)) {
+      throw new ReviewError(400, 'Provide a lease duration between 1 and 3600 seconds.');
+    }
+    if (action === 'release' && typeof force !== 'boolean') throw new ReviewError(400, 'Force must be a boolean.');
+    const note = session.notes.find(item => item.id === noteId);
+    if (!note) throw new ReviewError(404, 'This review item could not be found.');
+    const now = Date.now();
+    const active = activeAiClaim(note, now);
+    let claim;
+    if (action === 'claim') {
+      if (note.status !== 'open' || !note.aiRequestedAt) throw new ReviewError(409, 'This open note is not queued for AI.');
+      if (active?.claimedBy === agentId) return { noteId, ...active };
+      if (active) throw new ReviewError(409, 'This note is already claimed by another agent.');
+      claim = { claimedBy: agentId, claimedAt: new Date(now).toISOString(),
+        leaseExpiresAt: new Date(now + ttlSeconds * 1000).toISOString() };
+    } else {
+      if (!active) return { noteId, released: false };
+      if (!force && active.claimedBy !== agentId) throw new ReviewError(409, 'This lease belongs to another agent.');
+    }
+    const updated = { ...note, aiClaim: claim };
+    commit({ ...session, notes: session.notes.map(item => item === note ? updated : item) });
+    return claim ? { noteId, ...claim } : { noteId, released: true };
   }
 
   function acceptAi(owner, noteId, requestId) {
@@ -538,7 +586,7 @@ function createStore(storage, credential = id) {
     const guestAccess = session && (session.local ? session.guestPreviewId : livePreviewAccess(session, 'guest'));
     return session && (id !== guestAccess || !expired(session)) ? session : undefined;
   },
-    create, add, addReply, transition, requestAi, acceptAi, deleteNote, snapshotBytes, recordPacket, setClientAccess };
+    create, add, addReply, transition, requestAi, updateAiClaim, acceptAi, deleteNote, snapshotBytes, recordPacket, setClientAccess };
 }
 
-module.exports = { createStore, schema, snapshotSchema, snapshotInsert, ReviewError, publicNote, readLiveDraft, packetVersion, livePreviewPath };
+module.exports = { activeAiClaim, defaultLeaseSeconds, maxLeaseSeconds, agentIdPattern, createStore, schema, snapshotSchema, snapshotInsert, ReviewError, publicNote, readLiveDraft, packetVersion, livePreviewPath };

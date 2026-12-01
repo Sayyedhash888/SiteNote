@@ -43,7 +43,8 @@ function createPreview({ changed, moved, resized, notify, health, editingText, l
         window.removeEventListener('message', receive);
         resolve(preserve || generation === current ? image : null);
       };
-      const timer = setTimeout(() => finish(null), 5000);
+      // Cold renders of long pages can take longer than a relay asset fetch.
+      const timer = setTimeout(() => finish(null), 12000);
       function receive(event) {
         if (event.source !== frame.contentWindow || event.origin !== 'null' ||
             event.data?.type !== 'scopeshield:snapshot-result' || event.data.id !== id) return;

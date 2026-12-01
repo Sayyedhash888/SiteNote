@@ -2,9 +2,10 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { spawnSync } = require('node:child_process');
 const { request } = require('node:http');
-const { mkdtemp, mkdir, writeFile, rm, symlink } = require('node:fs/promises');
+const { mkdtemp, mkdir, writeFile, rm, symlink, realpath } = require('node:fs/promises');
 const { join } = require('node:path');
 const { tmpdir } = require('node:os');
+const { pathToFileURL } = require('node:url');
 const { hostSource, selectSource } = require('../public/bridge-host');
 
 async function temporary(t) {
@@ -43,6 +44,61 @@ test('bridge CLI rejects unsupported formats before connecting', () => {
       ['public/bridge.js', '--file', `design.${suffix}`, 'owner-key', 'http://127.0.0.1:1'], { encoding: 'utf8', timeout: 6000 });
     assert.equal(status, 1);
     assert.match(stderr, /Unsupported format\. Export PPT, Doc, or Figma files as PDF first for pixel-exact rendering\./);
+  }
+});
+
+test('file and folder modes resolve quoted paths with spaces and apostrophes', async t => {
+  const root = await temporary(t);
+  const folder = join(root, "Hashir's Site");
+  await mkdir(folder);
+  const file = join(folder, 'index.html');
+  await writeFile(file, '<h1>Quoted path</h1>');
+  const { get: getFile } = await start(t, '--file', '  "' + file + '"  ');
+  assert.match(await (await getFile('/')).text(), /Quoted path/);
+  const { get: getFolder } = await start(t, '--dir', "  \"' " + folder + " '\"  ");
+  assert.match(await (await getFolder('/')).text(), /Quoted path/);
+});
+
+test('bridge resolves local file URLs and expands tilde against the runtime home', async t => {
+  const home = await temporary(t);
+  const folder = join(home, 'Desktop', 'demo site');
+  await mkdir(folder, { recursive: true });
+  const file = join(folder, 'index.html');
+  await writeFile(file, '<h1>Home fixture</h1>');
+  const { get } = await start(t, '--file', pathToFileURL(file).href);
+  assert.match(await (await get('/')).text(), /Home fixture/);
+
+  for (const [mode, input, expected] of [
+    ['--file', String.raw`~/Desktop/demo\ site/index.html`, file],
+    ['--dir', '~', home]
+  ]) {
+    const child = spawnSync(process.execPath, ['-e',
+      "require('./public/bridge-host').selectSource(process.argv[1], process.argv[2]).then(source => console.log(source.root)).catch(error => { console.error(error.message); process.exitCode = 1; })",
+      '--', mode, input], { encoding: 'utf8', env: { ...process.env, HOME: home, USERPROFILE: home } });
+    assert.equal(child.status, 0, child.stderr);
+    assert.equal(child.stdout.trim(), await realpath(expected));
+  }
+});
+
+test('canonical folder aliases work and Finder metadata stays private', async t => {
+  const fixture = await temporary(t);
+  const real = join(fixture, 'real');
+  const alias = join(fixture, 'alias');
+  const outside = join(fixture, 'outside');
+  await mkdir(real);
+  await mkdir(outside);
+  await writeFile(join(real, 'index.html'), '<h1>Inside</h1>');
+  await writeFile(join(real, '.DS_Store'), 'metadata');
+  await writeFile(join(real, '._index.html'), 'metadata');
+  await writeFile(join(outside, 'index.html'), 'private');
+  const linkType = process.platform === 'win32' ? 'junction' : 'dir';
+  await symlink(real, alias, linkType);
+  await symlink(outside, join(real, 'escape'), linkType);
+  const { get } = await start(t, '--dir', alias);
+  assert.match(await (await get('/')).text(), /Inside/);
+  assert.equal((await get('/escape/index.html')).status, 403);
+  for (const route of ['/.DS_Store', '/%2eDS_Store', '/._index.html']) {
+    assert.equal((await get(route)).status, 404);
   }
 });
 

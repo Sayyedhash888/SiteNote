@@ -1,17 +1,35 @@
 import { encodeSnapshot, webpDataUrl } from './snapshot-encoding';
 import { createContext, destroyContext, domToCanvas } from 'modern-screenshot';
 
+const blankImage = 'data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 width=%221%22 height=%221%22/%3E';
+
 export async function viewportSnapshot(excluded, { preserveScroll = false } = {}) {
   const root = document.documentElement;
   const { innerWidth: width, innerHeight: height, scrollX, scrollY } = window;
   if (!width || !height || Math.max(width, height) > 10000 || root.querySelectorAll('*').length > 12000) {
     throw Error('Preview is too large to capture');
   }
+  // The renderer makes lazy images eager. Keep offscreen layout boxes, but don't fetch
+  // their image sources just to crop them out of the result.
+  const visibleSources = new Set();
+  for (const image of document.images) {
+    const { left, right, top, bottom } = image.getBoundingClientRect();
+    if (right > 0 && left < width && bottom > 0 && top < height) {
+      visibleSources.add(image.currentSrc || image.src);
+    }
+  }
   const context = await createContext(root, {
     width, height, scale: Math.min(1, 1280 / Math.max(width, height)),
     timeout: 2200, fetch: { requestInit: { credentials: 'omit' } },
     filter: node => node !== excluded && !node.matches?.('script, iframe, object, embed, input, textarea, select, [contenteditable], [data-sitenote-private]'),
+    onCloneEachNode(clone) {
+      if (clone.localName === 'img' && !visibleSources.has(clone.src)) {
+        clone.removeAttribute('srcset');
+        clone.src = blankImage;
+      }
+    },
     onCloneNode(clone) {
+      for (const source of clone.querySelectorAll('picture source')) source.removeAttribute('srcset');
       clone.style.setProperty('position', 'relative', 'important');
       clone.style.setProperty('left', -scrollX + 'px', 'important');
       clone.style.setProperty('top', -scrollY + 'px', 'important');

@@ -153,7 +153,7 @@ test('Worker keeps review writes, snapshot WebPs and hibernating sockets in thei
   assert.equal((await rpc(endpoint, 'notifications/initialized', {}, { notification: true })).status, 202);
   const listed = await read(rpc(endpoint, 'tools/list'));
   assert.deepEqual(listed.result.tools.map(tool => tool.name).sort(),
-    ['get_ai_inbox', 'get_annotation_snapshot', 'get_note_context', 'get_notebook_overview', 'list_notes', 'mark_fix_ready', 'respond_to_note']);
+    ['claim_note', 'get_ai_inbox', 'get_annotation_snapshot', 'get_note_context', 'get_notebook_overview', 'list_notes', 'mark_fix_ready', 'release_note', 'respond_to_note']);
   const call = async (name, args, url = endpoint) =>
     (await read(rpc(url, 'tools/call', { name, arguments: args }))).result;
   const context = (await call('get_note_context', { noteId: note.id })).structuredContent;
@@ -169,7 +169,21 @@ test('Worker keeps review writes, snapshot WebPs and hibernating sockets in thei
   const handoff = await read(post(owner + '/notes', operation({ ...draft, sendToAi: true })));
   await handoffEvent;
   assert.equal((await call('get_ai_inbox', {})).structuredContent.id, handoff.note.id);
-  const fixArgs = { noteId: handoff.note.id, version: 1, fixSummary: 'Changed the spacing' };
+  const claimArgs = { noteId: handoff.note.id, agentId: 'worker-agent' };
+  const claim = (await call('claim_note', claimArgs)).structuredContent;
+  assert.equal(claim.claimedBy, claimArgs.agentId);
+  const conflict = await call('claim_note', { ...claimArgs, agentId: 'other-agent' });
+  assert.equal(conflict.isError, true);
+  assert.match(conflict.content[0].text, /already claimed/);
+  assert.equal((await call('get_ai_inbox', { claimStatus: 'claimed' })).structuredContent.leaseExpiresAt, claim.leaseExpiresAt);
+  const releaseUrl = base + '/__sitenote_notebook/api/dev/notes/' + handoff.note.id + '/release';
+  const release = token => fetch(releaseUrl, { method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token }, body: JSON.stringify(claimArgs) });
+  await read(release(session.guest), 403);
+  assert.equal((await read(release(session.owner))).released, true);
+  assert.equal((await call('get_ai_inbox', { claimStatus: 'claimed' })).structuredContent.notes.length, 0);
+  assert.equal((await call('claim_note', claimArgs)).structuredContent.claimedBy, claimArgs.agentId);
+  const fixArgs = { ...claimArgs, version: 1, fixSummary: 'Changed the spacing' };
   const mcpChanged = once(developer, 'message');
   const mcpFix = (await call('mark_fix_ready', fixArgs)).structuredContent;
   assert.equal(mcpFix.status, 'fixed');

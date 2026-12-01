@@ -25,6 +25,7 @@ Exercise both connection paths with a real embeddable site and the self-hosted r
 ## Capture, staging widget, and storage
 
 - Commit bounded WebPs with the note or fix and cache them in IndexedDB. Keep manual cropping and show markup when an image is unavailable.
+- The MCP inbox supports durable per-note claims, TTL expiry, explicit release, and filtering by active claim status. Node and Workers share the same lease rules.
 - Keep the MCP fix summary path. Attach evidence from the notebook browser before approval.
 - Support the HTTPS staging widget, optional client invite expiry, and self-reported approval names.
 

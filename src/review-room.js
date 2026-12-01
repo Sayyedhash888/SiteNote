@@ -305,7 +305,7 @@ export class ReviewRoomDO extends DurableObject {
     if (method === 'GET' && resource === 'notes' && action === 'snapshot' && extra) return json(api.snapshot(id, extra));
     if (method === 'GET' && resource === 'review' && !id) return json(api.review());
     if (resource === 'notes' && !extra) {
-      if (method === 'POST' && action === 'fix') return json(api.fix(id, body));
+      if (method === 'POST' && ['fix', 'claim', 'release'].includes(action)) return json(api[action](id, body));
       if (method === 'GET' && !action) return json(api.note(id));
     }
     throw new ReviewError(404, 'This review item could not be found.');

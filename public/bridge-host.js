@@ -1,5 +1,6 @@
 const http = require('node:http');
 const path = require('node:path');
+const { homedir } = require('node:os');
 const fs = require('node:fs/promises');
 const { constants } = require('node:fs');
 const { createRequire } = require('node:module');
@@ -9,6 +10,7 @@ const { promisify } = require('node:util');
 const { createInterface } = require('node:readline');
 const mime = require('mime-types');
 const { viewerPage, viewerScript } = require('./bridge-viewer');
+const { normalizeBridgePath } = require('./bridge-path');
 
 const extensions = ['html', 'htm', 'pdf', 'png', 'jpg', 'jpeg', 'webp', 'svg'];
 const unsupported = 'Unsupported format. Export PPT, Doc, or Figma files as PDF first for pixel-exact rendering.';
@@ -39,7 +41,8 @@ async function pickFile() {
   prompt.prompt();
   try {
     for await (const answer of prompt) {
-      if (answer.trim()) return answer.trim().replace(/^(["'])(.*)\1$/, '$2');
+      const target = normalizeBridgePath(answer);
+      if (target) return target;
       break;
     }
   } finally { prompt.close(); }
@@ -50,7 +53,12 @@ async function selectSource(mode, target) {
   if (mode === '--pick') {
     target = await pickFile();
     mode = '--file';
+  } else {
+    target = normalizeBridgePath(target ?? '');
+    if (target === '~') target = homedir();
+    else if (target.startsWith('~/')) target = path.join(homedir(), target.slice(2));
   }
+  if (!target) throw Error(mode === '--file' ? 'Choose an existing local file.' : 'Choose an existing local folder.');
   const kind = path.extname(target).slice(1).toLowerCase();
   if (mode === '--file' && kind === 'designcraft') throw Error('The .designcraft format is not supported. Export it as HTML, PDF, or an image, then select the exported file.');
   if (mode === '--file' && !extensions.includes(kind)) throw Error(unsupported);
@@ -80,6 +88,10 @@ function decodePreviewPath(url) {
 function within(root, file) {
   const relative = path.relative(root, file);
   return relative !== '..' && !relative.startsWith('..' + path.sep) && !path.isAbsolute(relative);
+}
+
+function finderMetadata(pathname) {
+  return pathname.split(/[\\/]/).some(name => /^\.DS_Store$/i.test(name) || name.startsWith('._'));
 }
 
 function contentType(file) {
@@ -113,6 +125,7 @@ async function hostSource({ root, kind, folder }) {
     if (!['GET', 'HEAD'].includes(req.method)) return res.writeHead(405, { Allow: 'GET, HEAD' }).end();
     const route = decodePreviewPath(req.url);
     if (!route) return fail(403);
+    if (folder && finderMetadata(route)) return fail(404);
     const wrapper = !folder && kind !== 'html' && kind !== 'htm';
     const send = (body, type) => res.writeHead(200, { 'Content-Type': type, 'X-Content-Type-Options': 'nosniff' }).end(req.method === 'HEAD' ? undefined : body);
     let handle;
@@ -134,6 +147,7 @@ async function hostSource({ root, kind, folder }) {
         file = await fs.realpath(path.join(file, 'index.html'));
         if (!within(root, file)) return fail(403);
       }
+      if (folder && finderMetadata(path.relative(root, file))) return fail(404);
       if (!(await fs.stat(file)).isFile()) return fail(404);
       handle = await fs.open(file, constants.O_RDONLY | (constants.O_NOFOLLOW || 0) | (constants.O_NONBLOCK || 0));
       const opened = await handle.stat();

@@ -346,6 +346,10 @@ app.get('/api/dev/review', developer, (req, res) => res.json(developerApi(req.re
 app.get('/api/dev/notes/:id', developer, (req, res) => res.json(developerApi(req.review.owner).note(req.params.id)));
 app.get('/api/dev/notes/:id/snapshot/:type', developer, (req, res) => res.json(developerApi(req.review.owner).snapshot(req.params.id, req.params.type)));
 app.post('/api/dev/notes/:id/fix', developer, (req, res) => res.json(developerApi(req.review.owner).fix(req.params.id, req.body)));
+for (const action of ['claim', 'release']) {
+  app.post('/api/dev/notes/:id/' + action, developer, (req, res) =>
+    res.json(developerApi(req.review.owner)[action](req.params.id, req.body)));
+}
 app.get('/api/session/:key/packet', review, async (req, res) => {
   if (req.role !== 'owner') throw new ReviewError(403, 'Use the developer review link to download a packet.');
   const session = req.review;

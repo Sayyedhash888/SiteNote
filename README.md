@@ -4,6 +4,12 @@ SiteNote is a shared website review notebook for developers and clients. Share a
 
 Use the hosted notebook at [sitenote.hashira210.workers.dev](https://sitenote.hashira210.workers.dev/).
 
+## Version 0.3.8
+
+- The MCP inbox supports durable claims, expiration, release, and filtering by claim status.
+- Local Bridge accepts quoted paths, macOS shell escapes, file URLs, and home-relative paths. Folder previews exclude Finder metadata.
+- Gallery snapshots skip offscreen image assets and give cold captures more time to finish.
+
 ## Version 0.3.7
 
 - Client text editing keeps live draft updates and countdowns lightweight on mobile.
@@ -40,6 +46,8 @@ Use **Invite client → End client access** to close every active client tab and
 2. In the developer review, select **Show bridge setup** when the preview is offline. You can also open **Notes** → **Connect your local project**.
 3. Check **Local port**, select **Copy command**, and paste the command into a separate terminal on the computer running the website. Leave that terminal open while reviewing.
 4. Wait for **Bridge connected**. The bridge retries after a network interruption. If the process stops, rerun the same command using the existing review links. Saved notes remain available while the preview is offline.
+
+For a file or folder, you can paste a quoted path, a shell-escaped macOS path, or a `file://` URL. The bridge expands `~/` on the machine that runs it. Folder previews exclude `.DS_Store` and AppleDouble `._*` files.
 
 The file preview supports HTML, PDF, PNG, JPEG, WebP, and SVG. `.designcraft` files are not supported; export to one of these formats first. On macOS, allow the terminal access to Desktop or Documents in **System Settings → Privacy & Security → Files and Folders** if access is denied.
 
@@ -97,10 +105,11 @@ From a SiteNote checkout with dependencies installed, you can also run `npm run 
 - `list_notes` filters saved notes by `all`, `open`, `fixed`, or `approved` and includes versions, available DOM context, and snapshot availability flags.
 - `get_note_context` returns the note, labels, viewport, captured DOM anchor data, activity history, markers, and snapshot metadata. The notebook renders the before image with the saved vector overlay.
 - `get_annotation_snapshot` retrieves an image on demand. Pass the note ID as `annotation_id` and `type` as `before` or `after`. The other read tools do not return WebP image data.
-- **Send to AI** saves the active draft, attempts the before snapshot automatically, and puts the note in the MCP inbox. `get_ai_inbox` returns the latest handoff and its snapshot metadata. Clients that expose MCP prompts can use `review_ai_inbox` to retrieve it.
+- **Send to AI** saves the active draft, attempts the before snapshot automatically, and puts the note in the MCP inbox. `get_ai_inbox` returns the latest handoff and its snapshot metadata at the top level and all queued Open notes in `notes`. Pass `claimStatus: "unclaimed"` or `"claimed"` to filter both results. Active leases include `claimedBy`, `claimedAt`, and `leaseExpiresAt`. Clients that expose MCP prompts can use `review_ai_inbox` to retrieve it.
 - Developer note cards show **Saved**, **Queued in MCP**, or **Accepted by OpenCode**. Acceptance means the chat API accepted the turn. The **Fixed** status shows when the agent recorded its work.
 - For direct OpenCode delivery on the Node server, run the OpenCode session with a loopback API listener and set `SITENOTE_OPENCODE_PORT`, `SITENOTE_OPENCODE_SESSION` (the exact `ses_…` chat), and `SITENOTE_OPENCODE_OWNER` (the matching notebook owner credential) in the SiteNote server environment. Set `OPENCODE_SERVER_PASSWORD` and optionally `OPENCODE_SERVER_USERNAME` if the API is authenticated. The OpenCode API starts the turn, and MCP supplies the note and snapshot metadata. The inbox remains available if OpenCode is unreachable.
-- `mark_fix_ready` takes a note ID, its current `version`, and a `fixSummary`. Attach after evidence from the notebook browser before approval.
+- `claim_note` takes a `noteId`, a distinct `agentId` (up to 80 letters, digits, underscores, dots, or hyphens), and optional `ttlSeconds` (1–3600, default 300). A repeat from the same agent returns its existing lease. Use `release_note` with the same note and agent ID to release it early, or pass `force: true` to override ownership. Agents coordinate with these IDs under the same developer credential.
+- `mark_fix_ready` takes a note ID, its current `version`, and a `fixSummary`. On a claimed note, include the same `agentId` before the lease expires. A successful fix clears the lease. Attach after evidence from the notebook browser before approval.
 
 ## Review directly on a staging site
 

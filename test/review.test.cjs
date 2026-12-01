@@ -388,7 +388,13 @@ test('downloaded MCP launcher reads review metadata and sends versioned fixes to
   assert.equal(inbox.content.some(item => item.type === 'image'), false);
 
   const waiting = [ownerSocket, guestSocket].map(socket => once(socket, 'message'));
-  const fix = { noteId: note.id, version: 1, fixSummary: 'Adjusted the spacing' };
+  const claimArgs = { noteId: note.id, agentId: 'stdio-agent' };
+  const claim = (await call('claim_note', claimArgs)).structuredContent;
+  assert.equal(claim.claimedBy, claimArgs.agentId);
+  assert.equal((await call('get_ai_inbox', { claimStatus: 'claimed' })).structuredContent.leaseExpiresAt, claim.leaseExpiresAt);
+  assert.equal((await call('release_note', claimArgs)).structuredContent.released, true);
+  assert.equal((await call('claim_note', claimArgs)).structuredContent.claimedBy, claimArgs.agentId);
+  const fix = { ...claimArgs, version: 1, fixSummary: 'Adjusted the spacing' };
   const fixed = (await call('mark_fix_ready', fix)).structuredContent;
   assert.deepEqual(fixed, { id: note.id, status: 'fixed', version: 2, replayed: false, hasAfterSnapshot: false, awaitingEvidence: true });
   for (const [message] of await Promise.all(waiting)) assert.deepEqual(JSON.parse(message), { type: 'changed' });
@@ -406,7 +412,7 @@ test('downloaded MCP launcher reads review metadata and sends versioned fixes to
   assert.equal(ready.content.some(item => item.type === 'image'), false);
   await json(await post(`/api/session/${guest}/notes/${note.id}`, request({ status: 'open', version: 3, feedback: 'Too wide' })));
   assert.equal((await call('get_note_context', { noteId: note.id })).structuredContent.history.at(-1).feedback, 'Too wide');
-  const second = await call('mark_fix_ready', { ...fix, version: 4, fixSummary: 'Narrowed the button' });
+  const second = await call('mark_fix_ready', { noteId: note.id, version: 4, fixSummary: 'Narrowed the button' });
   assert.equal(second.structuredContent.hasAfterSnapshot, false);
 });
 

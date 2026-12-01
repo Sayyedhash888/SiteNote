@@ -17,6 +17,8 @@ This document defines the target V1. Existing demo code predates this specificat
 - Notebook updates use a separate WebSocket. In the Workers runtime, a SQLite-backed Durable Object owns each room’s review metadata and both WebSocket endpoints. In the Node runtime, SQLite persists all review metadata and relay connections are process-local. Bounded WebPs are stored in SQLite and cached by the browser in IndexedDB.
 - The developer’s coding agent can connect to `/mcp` over Streamable HTTP. The endpoint requires an owner credential for each request and uses that room’s review tools. The developer panel generates the remote config and provides a local stdio fallback.
 
+MCP agents can claim queued Open notes for a limited time. The room persists each claim atomically, excludes expired claims from inbox metadata, and accepts a claimed note’s MCP fix only from the current claimant. Claims do not change the note version. The developer credential authorizes claims and forced release.
+
 ## Starting a session
 
 Choose **Client Review** for client feedback and approval, or **Flight Deck** for private developer notes and coding agent handoff. Both modes support either preview source and the developer’s MCP connection. Flight Deck issues no client link. The developer writes notes and takes the approval or reopening actions after checking the agent’s work. Approval requires a recorded after snapshot ID.
