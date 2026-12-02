@@ -36,6 +36,15 @@ test('Worker keeps review writes, snapshot WebPs and hibernating sockets in thei
   const session = await read(post('/api/sessions', creation));
   assert.deepEqual(await read(post('/api/sessions', creation)), session);
   await read(post('/api/sessions', { ...creation, name: 'Conflicting create' }), 409);
+  const fileCreation = operation({ name: 'Static site', source: 'file' });
+  const fileReview = await read(post('/api/sessions', fileCreation));
+  assert.deepEqual(await read(post('/api/sessions', fileCreation)), fileReview);
+  const fileView = await read(get('/api/session/' + fileReview.owner));
+  assert.equal(fileView.source, 'file');
+  assert.equal(fileView.local, true);
+  assert.equal(fileView.port, undefined);
+  assert.ok(fileView.previewId);
+  await read(post('/api/sessions', { ...fileCreation, source: 'local' }), 409);
   const outside = await read(post('/api/sessions', operation({ name: 'Other room', port: 3210 })));
   const { previewId } = await read(get('/api/session/' + outside.owner));
   const owner = '/api/session/' + session.owner;

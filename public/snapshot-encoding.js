@@ -3,7 +3,7 @@ export async function encodeSnapshot(image, source) {
   if (width < 1 || height < 1) throw Error('The crop must contain part of the image.');
   const canvas = document.createElement('canvas');
   let scale = Math.min(1, 1280 / Math.max(width, height));
-  for (const quality of [.75, .66, .57, .48, .4]) {
+  for (const [step, quality] of [.75, .66, .57, .48, .4, .32, .24, .18].entries()) {
     canvas.width = Math.max(1, Math.round(width * scale));
     canvas.height = Math.max(1, Math.round(height * scale));
     const context = canvas.getContext('2d', { alpha: false });
@@ -13,7 +13,7 @@ export async function encodeSnapshot(image, source) {
     const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/webp', quality));
     if (blob?.type !== 'image/webp') throw Error('This browser could not create a WebP. Try an updated Chrome, Edge, Firefox, or Safari.');
     if (blob.size <= 120 * 1024) return { blob, width: canvas.width, height: canvas.height };
-    scale *= .9;
+    scale *= step < 4 ? .9 : .78;
   }
   throw Error('The snapshot is too large. Crop a smaller area and try again.');
 }

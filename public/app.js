@@ -64,11 +64,13 @@ async function api(path, body, method = 'POST', keepalive = false) {
 }
 function newId() { return crypto.randomUUID(); }
 function updateSource() {
-  const live = $('create').elements.source.value === 'url';
-  $('url-fields').hidden = !live;
-  $('local-fields').hidden = live;
-  $('url').required = live;
-  $('port').required = !live;
+  const source = $('create').elements.source.value;
+  $('url-fields').hidden = source !== 'url';
+  $('local-fields').hidden = source !== 'local';
+  $('url').required = source === 'url';
+  $('port').required = source === 'local';
+  $('file-hint').hidden = source !== 'file';
+  for (const id of ['url', 'port']) $(id).removeAttribute('aria-invalid');
   $('create-error').textContent = '';
 }
 function updateCreateButton() {
@@ -78,19 +80,27 @@ $('create').addEventListener('change', event => {
   if (event.target.name === 'source') updateSource();
   if (event.target.name === 'mode' && !$('create-button').disabled) updateCreateButton();
 });
+updateSource();
 updateCreateButton();
 
 function fieldError(id, message, output) {
   $(id).setAttribute('aria-invalid', 'true');
+  $(id).setAttribute('aria-errormessage', output);
   $(output).textContent = message;
   $(id).focus();
 }
-for (const id of ['name', 'url', 'port', 'note', 'feedback']) {
-  $(id).addEventListener('input', event => event.target.removeAttribute('aria-invalid'));
+for (const id of ['name', 'url', 'port', 'note', 'feedback', 'reviewer-name']) {
+  $(id).addEventListener('input', ({ target }) => {
+    if (!target.hasAttribute('aria-invalid')) return;
+    target.removeAttribute('aria-invalid');
+    const output = target.getAttribute('aria-errormessage');
+    if (output) $(output).textContent = '';
+  });
 }
 
 $('create').onsubmit = async event => {
   event.preventDefault();
+  if ($('create-button').disabled) return;
   const source = $('create').elements.source.value;
   const name = $('name').value.trim();
   const url = $('url').value.trim();
@@ -107,7 +117,9 @@ $('create').onsubmit = async event => {
     return fieldError('port', 'Enter a port between 1 and 65535.', 'create-error');
   }
   const mode = $('create').elements.mode.value;
-  const details = { name, source, mode, ...(source === 'url' ? { url } : { port }) };
+  const details = { name, source, mode };
+  if (source === 'url') details.url = url;
+  if (source === 'local') details.port = port;
   const signature = JSON.stringify(details);
   if (createRequest?.signature !== signature) createRequest = { signature, operationId: newId() };
   const button = $('create-button');
@@ -149,7 +161,7 @@ function strokeOverlay(strokes, width, height) {
   }
   return overlay;
 }
-function snapshotFigure(label, snapshot, { strokes = [], text, textPosition, textAnnotations, viewport } = {}) {
+function snapshotFigure(label, snapshot, { strokes = [], text, textPosition, textAnnotations, viewport, thumbnail = false } = {}) {
   const labels = textAnnotations?.length ? textAnnotations : textPosition ? [{ text, position: textPosition }] : [];
   const hasMarkup = strokes.some(stroke => stroke.points?.length) || labels.length > 0;
   if (!snapshot && !hasMarkup) return node('p', 'hint snapshot-notice', 'No snapshot was saved for this view.');
@@ -210,7 +222,7 @@ function snapshotFigure(label, snapshot, { strokes = [], text, textPosition, tex
         if (!figure.isConnected) return;
         container.prepend(image);
         if (!container.isConnected) figure.append(container);
-        if (snapshot.id) {
+        if (snapshot.id && !thumbnail) {
           const download = node('button', 'button', 'Download WebP');
           download.type = 'button';
           download.setAttribute('aria-label', 'Download ' + label.toLowerCase() + ' WebP');
@@ -236,7 +248,7 @@ function comparison(container, note, after = note.after) {
     container.append(node('p', 'hint', 'The snapshots were captured at different viewport sizes.'));
   }
 }
-function statusName(status) { return { open: 'Open', fixed: 'Ready for Check', approved: 'Approved' }[status] || 'Open'; }
+function statusName(status) { return { open: 'Open', fixed: 'Fixed', approved: 'Approved' }[status] || 'Open'; }
 const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 function dateLabel(value) {
   const date = new Date(value);
@@ -244,35 +256,66 @@ function dateLabel(value) {
 }
 const roleName = role => role === 'owner' ? 'Developer' : role === 'guest' ? 'Client' : 'Earlier review';
 
+const replyDrafts = new Map();
+const pendingThumbnails = new WeakMap();
+const thumbnailObserver = typeof IntersectionObserver === 'function' && new IntersectionObserver(entries => {
+  for (const { target, isIntersecting } of entries) {
+    if (!isIntersecting || !target.isConnected) continue;
+    thumbnailObserver.unobserve(target);
+    pendingThumbnails.get(target)?.();
+    pendingThumbnails.delete(target);
+  }
+});
 function renderNotes() {
   const list = $('notes');
+  if (thumbnailObserver) thumbnailObserver.disconnect();
+  const existingThumbs = new Map([...list.querySelectorAll('.snapshot-thumb')].map(thumb => [thumb.closest('article').dataset.id, thumb]));
   const focused = list.contains(document.activeElement) ? document.activeElement : null;
-  const replyDrafts = new Map([...list.querySelectorAll('.reply-input')].map(input => [input.closest('article').dataset.id, input.value]));
-  const openHistory = new Set([...list.querySelectorAll('details[open]')].map(item => item.closest('article').dataset.id));
+  const selection = focused?.matches('.reply-input') ? [focused.selectionStart, focused.selectionEnd, focused.selectionDirection] : null;
+  const noteIds = new Set(state.notes.map(note => note.id));
+  for (const id of replyDrafts.keys()) if (!noteIds.has(id)) replyDrafts.delete(id);
+  const expanded = new Set([...list.querySelectorAll('details[open]')].map(item => item.closest('article').dataset.id + ':' + item.className));
   $('count').textContent = state.notes.length;
   $('notes-count').textContent = state.notes.length;
   $('notes-count').hidden = !state.notes.length;
   $('client-notes-count').textContent = state.notes.length;
-  $('search').hidden = state.notes.length < 5 && !$('search').value;
+  if (!state.notes.length) { filter = 'all'; $('search').value = ''; }
+  $('search').hidden = !state.notes.length;
+  document.querySelector('.filters').hidden = !state.notes.length;
   for (const button of document.querySelectorAll('[data-filter]')) {
     const value = button.dataset.filter;
     button.setAttribute('aria-pressed', String(value === filter));
-    button.textContent = (value === 'all' ? 'All' : statusName(value)) + ' (' + state.notes.filter(note => value === 'all' || note.status === value).length + ')';
+    const count = value === 'all' ? state.notes.length : state.notes.filter(note => note.status === value).length;
+    button.replaceChildren(value === 'all' ? 'All' : statusName(value), node('span', 'filter-count', String(count)));
   }
   const search = $('search').value.trim().toLocaleLowerCase();
   const notes = state.notes.filter(note => (filter === 'all' || filter === note.status) &&
-    (!search || [note.text, ...(note.textAnnotations || []).map(label => label.text),
-      ...note.history.map(event => event.feedback || '')].some(text => text.toLocaleLowerCase().includes(search))));
+    (!search || [note.text, note.author, ...(note.textAnnotations || []).map(label => label.text),
+      ...(note.replies || []).flatMap(reply => [reply.text, reply.author]),
+      ...note.history.flatMap(event => [event.feedback, event.summary, event.reviewerName])].some(text => text?.toLocaleLowerCase().includes(search))));
+  changeText($('result-count'), notes.length + (notes.length === 1 ? ' note' : ' notes') + ' shown');
   const cards = [];
   if (!notes.length) {
     const blank = node('div', 'empty-notes');
     blank.append(node('strong', '', state.notes.length ? 'No matching notes' : 'No notes yet'),
       node('p', '', state.notes.length ? 'Try another status or search.' : 'Browse the preview, then draw a mark or describe what needs to change.'));
+    if (state.notes.length) {
+      const reset = node('button', 'button', 'Show all notes');
+      reset.type = 'button';
+      reset.onclick = () => {
+        filter = 'all';
+        $('search').value = '';
+        renderNotes();
+        $('search').focus();
+      };
+      blank.append(reset);
+    }
     cards.push(blank);
   }
   for (const note of [...notes].reverse()) {
     const card = node('article', 'note-card');
     card.dataset.id = note.id;
+    card.dataset.status = note.status;
     card.classList.toggle('selected-markup', preferredMarkup === 'note:' + note.id);
     card.addEventListener('click', () => {
       preferredMarkup = 'note:' + note.id;
@@ -282,16 +325,13 @@ function renderNotes() {
     const meta = node('div', 'note-meta');
     const timestamp = node('time', '', dateLabel(note.created));
     timestamp.dateTime = note.created || '';
-    const author = node('span', '', (note.author === 'owner' || note.author === 'guest' ? roleName(note.author) : note.author || roleName(note.role)) + ' · ');
-    author.append(timestamp);
-    meta.append(author, node('span', 'badge', statusName(note.status)));
-    card.append(meta, node('p', '', note.text));
-    if (markupTarget(note)) {
-      meta.tabIndex = 0; meta.setAttribute('role', 'button'); meta.setAttribute('aria-label', 'Show note on page');
-      meta.onclick = () => jumpToMarkup('note:' + note.id, note);
-      meta.onkeydown = event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); meta.click(); } };
-    }
-    if (!note.before && !note.legacy) card.append(node('p', 'hint', 'No before snapshot'));
+    const name = note.author === 'owner' || note.author === 'guest' ? roleName(note.author) : note.author || roleName(note.role);
+    const author = node('strong', 'note-author', name);
+    author.title = name;
+    const byline = node('div', 'note-byline');
+    byline.append(author, timestamp);
+    meta.append(byline, node('span', 'badge', statusName(note.status)));
+    card.append(meta, node('p', 'note-description', note.text));
     if (note.anchor && !state.local) {
       const page = new URL(state.url);
       page.pathname = note.anchor.page;
@@ -326,38 +366,52 @@ function renderNotes() {
       dialog.showModal();
       renderLiveDrafts();
     }
-    if (state.role === 'owner' && note.before) {
-      const thumb = node('div', 'snapshot-thumb');
-      thumb.append(snapshotFigure('Before', note.before, note));
-      thumb.onclick = event => { if (event.target.closest('.snapshot-image')) compare('Before snapshot', undefined); };
-      const open = button('Open snapshot', 'snapshot', () => compare('Before snapshot', undefined));
-      thumb.append(open); card.append(thumb);
-    }
     const hasMarkup = note.strokes.length || labels.length || note.textPosition;
-    card.append(button(note.after ? 'Compare snapshots' : note.before ? 'View snapshot' : hasMarkup ? 'View markup' : 'View note', 'view', () => {
-      compare(note.after ? 'Snapshot comparison' : note.before ? 'Before snapshot' : hasMarkup ? 'Saved markup' : 'Review note', note.after);
-    }));
+    if (note.before || note.after || hasMarkup) {
+      const title = note.after ? 'Snapshot comparison' : note.before ? 'Before snapshot' : 'Saved markup';
+      const view = button(note.after ? 'Compare snapshots' : note.before ? 'View snapshot' : 'View markup', 'view',
+        () => compare(title, note.after));
+      if (state.role === 'owner' && note.before) {
+        const thumb = existingThumbs.get(note.id) || node('div', 'snapshot-thumb');
+        if (!thumb.hasChildNodes()) {
+          const load = () => thumb.replaceChildren(snapshotFigure('Before', note.before, { ...note, thumbnail: true }));
+          if (thumbnailObserver) {
+            pendingThumbnails.set(thumb, load);
+            thumbnailObserver.observe(thumb);
+          } else load();
+        }
+        thumb.onclick = () => view.click();
+        card.append(thumb);
+      }
+      card.append(view);
+    }
     if (markupTarget(note)) {
       card.append(button('Show on site', 'jump', () => jumpToMarkup('note:' + note.id, note)));
     }
-    if (state.role === 'guest' && note.role === 'guest') card.append(button('Delete note', 'delete', event => deleteNote(note, event.currentTarget)));
     if (state.role === 'owner') {
-      card.append(button('Send to AI', 'ai', event => queueAiNote(note, event.currentTarget)));
-      card.append(button('Delete note', 'delete', event => deleteNote(note, event.currentTarget)));
-      card.append(node('p', 'hint ai-delivery-status', note.aiAcceptedAt ? 'Accepted by OpenCode' : note.aiRequestedAt ? 'Queued in MCP' : 'Saved'));
+      if (note.status === 'open') card.append(button('Send to AI', 'ai', event => queueAiNote(note, event.currentTarget)));
+      if (note.aiRequestedAt || note.aiAcceptedAt) card.append(node('p', 'hint ai-delivery-status', note.aiAcceptedAt ? 'Accepted by OpenCode' : 'Queued in MCP'));
     }
     if (state.role === 'owner' && (note.status === 'open' || (note.status === 'fixed' && !note.after))) {
-      card.append(button(note.status === 'fixed' ? 'Attach after snapshot' : 'Mark Ready for Check', 'fixed',
+      card.append(button(note.status === 'fixed' ? 'Attach after snapshot' : 'Mark fixed', 'fixed',
         event => openAction('fixed', note, event.currentTarget), true));
     }
     if (note.status === 'fixed' && !note.after) card.append(node('p', 'hint', 'Waiting for an after snapshot before approval.'));
     if ((state.role === 'guest' || state.mode === 'solo') && note.status === 'fixed') {
-      if (note.after) card.append(button('Approve Fix', 'approved', event => openAction('approved', note, event.currentTarget), true));
-      card.append(button('Request Tweaks', 'reply-focus', () => card.querySelector('.reply-input').focus()));
+      if (note.after) card.append(button('Looks good', 'approved', event => openAction('approved', note, event.currentTarget), true));
       card.append(button('Reopen note', 'open', event => openAction('open', note, event.currentTarget)));
     }
     const thread = node('div', 'reply-thread');
-    for (const reply of note.replies || []) {
+    const replies = note.replies || [];
+    const earlier = node('details', 'earlier-replies');
+    if (replies.length > 3) {
+      const summary = node('summary', '', 'Earlier replies (' + (replies.length - 2) + ')');
+      summary.dataset.action = 'earlier-replies';
+      earlier.open = expanded.has(note.id + ':earlier-replies') || !!search;
+      earlier.append(summary);
+      thread.append(earlier);
+    }
+    for (const [index, reply] of replies.entries()) {
       const row = node('div', 'reply-row');
       const avatar = node('span', 'avatar', (reply.author || 'C').charAt(0).toUpperCase());
       const content = node('div', 'reply-content');
@@ -366,38 +420,18 @@ function renderNotes() {
       heading.append(node('strong', '', reply.author), node('span', 'role-pill', reply.role === 'owner' ? 'Dev' : 'Client'),
         node('span', 'hint', when < 1 ? 'Just now' : when < 60 ? when + 'm ago' : when < 1440 ? Math.floor(when / 60) + 'h ago' : Math.floor(when / 1440) + 'd ago'));
       content.append(heading, node('p', '', reply.text));
-      row.append(avatar, content); thread.append(row);
+      row.append(avatar, content);
+      (replies.length > 3 && index < replies.length - 2 ? earlier : thread).append(row);
     }
-    const replyForm = node('form', 'reply-form');
-    const input = node('input', 'reply-input');
-    input.value = replyDrafts.get(note.id) || '';
-    input.maxLength = 1000; input.placeholder = 'Write a reply'; input.setAttribute('aria-label', 'Reply to note');
-    input.dataset.action = 'reply-input';
-    const send = node('button', 'button reply-send', 'Send'); send.type = 'submit';
-    replyForm.append(input, send);
-    let pending;
-    replyForm.onsubmit = async event => {
-      event.preventDefault();
-      const text = input.value.trim(); if (!text || send.disabled) return;
-      if (!pending || pending.text !== text) pending = { text, author: state.role === 'guest' ? identity() : 'Dev', operationId: newId() };
-      send.disabled = true;
-      try { await api(reviewApi + '/notes/' + encodeURIComponent(note.id) + '/replies', pending); pending = null; input.value = ''; await refreshState(); }
-      catch (error) { statusMessage(error.message); }
-      finally { send.disabled = false; }
-    };
-    thread.append(replyForm);
-    if (state.role === 'owner') {
-      const quick = node('div', 'quick-replies');
-      for (const text of ['Fixed, please check', 'Updated on preview', 'Can you clarify?']) {
-        const chip = node('button', 'button', text); chip.type = 'button';
-        chip.onclick = () => { input.value = text; replyForm.requestSubmit(); }; quick.append(chip);
-      }
-      thread.append(quick);
+    if (replies.length >= 50) {
+      thread.append(node('p', 'hint', 'This thread has reached 50 replies. Start a new note to continue.'));
+    } else {
+      thread.append(replyComposer(note.id));
     }
     card.append(thread);
     if (note.history.length || note.legacy) {
-      const details = node('details');
-      details.open = openHistory.has(note.id);
+      const details = node('details', 'activity');
+      details.open = expanded.has(note.id + ':activity');
       const summary = node('summary', '', 'Activity');
       summary.dataset.action = 'activity';
       const history = node('ol', 'history');
@@ -420,16 +454,87 @@ function renderNotes() {
       details.append(summary, history);
       card.append(details);
     }
+    if (state.role === 'owner' || note.role === 'guest') {
+      const remove = button('Delete note', 'delete', event => deleteNote(note, event.currentTarget));
+      remove.classList.add('quiet-action');
+      card.append(remove);
+    }
     cards.push(card);
   }
-  const scroll = list.scrollTop;
+  const panel = $('review-panel');
+  const scroll = panel.scrollTop;
   list.replaceChildren(...cards);
-  list.scrollTop = scroll;
+  if (focused) panel.scrollTop = scroll;
   if (focused && focused !== list) {
     const card = cards.find(item => item.dataset.id === focused.closest('article')?.dataset.id);
     const replacement = [...(card?.querySelectorAll('[data-action]') || [])].find(item => item.dataset.action === focused.dataset.action);
     (replacement || list).focus({ preventScroll: true });
+    if (replacement && selection) replacement.setSelectionRange(...selection);
   }
+}
+function replyComposer(noteId) {
+  let draft = replyDrafts.get(noteId);
+  if (!draft) {
+    draft = { text: '', sending: false, error: '' };
+    replyDrafts.set(noteId, draft);
+  }
+  const group = node('div');
+  const form = node('form', 'reply-form');
+  const input = node('input', 'reply-input');
+  input.value = draft.text;
+  input.maxLength = 1000;
+  input.placeholder = 'Write a reply…';
+  input.setAttribute('aria-label', 'Reply to note');
+  input.dataset.action = 'reply-input';
+  const send = node('button', 'button reply-send', 'Send');
+  send.type = 'submit';
+  send.dataset.action = 'reply-send';
+  const message = node('p', 'error');
+  message.setAttribute('role', 'alert');
+  form.append(input, send);
+  group.append(form, message);
+  const quick = node('div', 'quick-replies');
+  if (state.role === 'owner') {
+    for (const text of ['Fixed, please check', 'Updated on preview', 'Can you clarify?']) {
+      const chip = node('button', 'button', text);
+      chip.type = 'button';
+      chip.onclick = () => { input.value = draft.text = text; form.requestSubmit(); };
+      quick.append(chip);
+    }
+    group.append(quick);
+  }
+  // A live room update can replace this form while the request is in flight.
+  draft.update = () => {
+    if (input.value !== draft.text) input.value = draft.text;
+    input.readOnly = draft.sending;
+    send.textContent = draft.sending ? 'Sending…' : 'Send';
+    send.disabled = draft.sending || !draft.text.trim();
+    quick.hidden = !!draft.text || draft.sending;
+    changeText(message, draft.error);
+  };
+  input.oninput = () => {
+    draft.text = input.value;
+    draft.error = '';
+    draft.update();
+  };
+  form.onsubmit = async event => {
+    event.preventDefault();
+    const text = draft.text.trim();
+    if (!text || draft.sending) return;
+    if (draft.request?.text !== text) draft.request = { text, author: state.role === 'guest' ? identity() : 'Dev', operationId: newId() };
+    draft.sending = true;
+    draft.error = '';
+    draft.update();
+    try {
+      await api(reviewApi + '/notes/' + encodeURIComponent(noteId) + '/replies', draft.request);
+      draft.text = '';
+      draft.request = null;
+      await refreshState();
+    } catch (error) { draft.error = error.message; }
+    finally { draft.sending = false; draft.update(); }
+  };
+  draft.update();
+  return group;
 }
 for (const button of document.querySelectorAll('[data-filter]')) button.onclick = () => { filter = button.dataset.filter; renderNotes(); };
 $('search').addEventListener('input', renderNotes);
@@ -510,7 +615,9 @@ function syncClientSheet() {
   const panel = $('review-panel');
   const modal = !!clientSheet?.matches && !panel.hidden;
   $('client-notes-backdrop').hidden = !modal;
-  $('preview-wrap').inert = $('client-controls').inert = modal;
+  for (const element of document.querySelectorAll('#preview-wrap, #client-controls, .preview-toolbar, .preview-tools, .top, .skip-link, #packet-banner')) element.inert = modal;
+  document.body.classList.toggle('notes-modal', modal);
+  if (modal && !panel.contains(document.activeElement) && !document.querySelector('dialog[open]')) $('close-notes').focus({ preventScroll: true });
   if (modal) {
     panel.setAttribute('role', 'dialog');
     panel.setAttribute('aria-modal', 'true');
@@ -520,8 +627,8 @@ function syncClientSheet() {
   }
 }
 
-function startClientLayout() {
-  clientSheet = matchMedia('(max-width: 479px), (max-width: 767px) and (orientation: portrait)');
+function startNotesLayout() {
+  clientSheet = matchMedia(state.role === 'owner' ? '(max-width: 800px)' : '(max-width: 479px), (max-width: 767px) and (orientation: portrait)');
   if (clientSheet.addEventListener) clientSheet.addEventListener('change', syncClientSheet);
   else clientSheet.addListener(syncClientSheet);
   const viewport = window.visualViewport;
@@ -556,7 +663,8 @@ $('client-notes').onclick = $('toggle-notes').onclick = event => {
 function closeNotes() {
   setNotesOpen(false);
   const addNote = $('quick-attach').hidden ? $('focus-note') : $('quick-attach');
-  (clientReview ? notesOpener || $('client-notes') : previewFullscreen() ? addNote : $('toggle-notes')).focus({ preventScroll: true });
+  const fallback = clientReview ? $('client-notes') : previewFullscreen() ? addNote : $('toggle-notes');
+  (notesOpener?.getClientRects().length ? notesOpener : fallback).focus({ preventScroll: true });
 }
 $('close-notes').onclick = $('client-notes-backdrop').onclick = closeNotes;
 $('review-panel').addEventListener('keydown', event => {
@@ -565,21 +673,22 @@ $('review-panel').addEventListener('keydown', event => {
     closeNotes();
   }
   if (event.key !== 'Tab' || !clientSheet?.matches) return;
-  const controls = [...event.currentTarget.querySelectorAll('button, input, textarea, a[href], summary, [tabindex="0"]')]
+  const controls = [...event.currentTarget.querySelectorAll('button, input, select, textarea, a[href], summary, [tabindex="0"]')]
     .filter(control => !control.disabled && control.getClientRects().length);
   const first = controls[0], last = controls.at(-1);
   if (event.shiftKey ? document.activeElement !== first : document.activeElement !== last) return;
   event.preventDefault();
   (event.shiftKey ? last : first)?.focus();
 });
-$('focus-note').onclick = () => {
+$('focus-note').onclick = event => {
   primeBeforeSnapshot();
-  setNotesOpen(true);
-  $('note').focus({ preventScroll: true });
+  setNotesOpen(true, event.currentTarget);
+  $('note').focus();
 };
 function startNote(opener, manual = false) {
   if (clientReview) return;
   if (!draftNoteText()) {
+    if (preview.captureIds().strokes.length) return openAction('add', null, opener, { automatic: !manual, text: 'Review the marked area.' });
     const message = 'Describe the change before sending the note.';
     if (opener === $('quick-attach')) {
       $('text-mode').click();
@@ -601,7 +710,7 @@ $('send-note-to-ai').onclick = event => {
   if (preview.hasDraft()) {
     return statusMessage('Bring your draft marks into view before sending them.');
   }
-  const latest = state.notes.at(-1);
+  const latest = state.notes.findLast(note => note.status === 'open');
   if (latest) return queueAiNote(latest, event.currentTarget);
   statusMessage('Mark the preview or add a note to send.');
 };
@@ -719,6 +828,7 @@ let changingClientAccess = false;
 function renderClientAccess() {
   const expired = state.guestExpiresAt && Date.now() >= state.guestExpiresAt;
   const active = !!state.guest && !expired;
+  $('copy-update').hidden = !active;
   $('client-access-description').textContent = active ? 'Anyone with this client link can add feedback and approve fixes.' :
     expired ? 'This client link has expired. Create a new link to restore access.' :
       'Client access is off. Create a new link when you’re ready to invite a client again.';
@@ -753,7 +863,7 @@ $('compare-dialog').addEventListener('close', renderLiveDrafts);
 $('compare-dialog').addEventListener('click', event => { if (event.target === $('compare-dialog')) $('compare-dialog').close(); });
 $('copy-update').onclick = async () => {
   const message = formatReviewUpdate(state, location.origin);
-  try { await navigator.clipboard.writeText(message); $('copy-update').textContent = 'Copied'; setTimeout(() => { $('copy-update').textContent = 'Copy Update'; }, 2000); } catch { statusMessage('Could not copy the update.'); }
+  try { await navigator.clipboard.writeText(message); $('copy-update').textContent = 'Copied'; setTimeout(() => { $('copy-update').textContent = 'Copy review update'; }, 2000); } catch { changeText($('share-hint'), 'Could not copy the update. You can still select and copy the client link.'); }
 };
 $('copy-link').onclick = () => copy($('share-link'), 'Copied. Share this link privately.', $('share-hint'));
 $('copy-widget-link').onclick = () => copy($('widget-link'), 'Copied widget link. Share it privately.', $('share-hint'));
@@ -785,7 +895,8 @@ async function changeClientAccess(action, button) {
 $('confirm-end-client').onclick = event => changeClientAccess('end', event.currentTarget);
 $('new-client-link').onclick = event => changeClientAccess('invite', event.currentTarget);
 function updateCommand(event) {
-  const fileMode = $('bridge-source').querySelector('input:checked').value === 'file';
+  const fileMode = state.source ? state.source === 'file' : $('bridge-source').querySelector('input:checked').value === 'file';
+  $('bridge-title').textContent = fileMode ? 'Connect your file or folder' : 'Connect your localhost server';
   $('bridge-port-fields').hidden = fileMode;
   $('bridge-file-fields').hidden = !fileMode;
   const mode = $('bridge-file-kind').value;
@@ -843,6 +954,8 @@ window.addEventListener('storage', event => {
 
 function dismissPacket() {
   $('packet-banner').hidden = true;
+  $('settings-packet-link').hidden = true;
+  $('settings-packet-link').removeAttribute('href');
   if (packetBlob) URL.revokeObjectURL(packetBlob);
   packetBlob = undefined;
 }
@@ -857,9 +970,13 @@ async function downloadPacket(version) {
   const button = $('download-packet');
   button.disabled = true;
   const retry = $('packet-retry');
+  if (!version) changeText($('settings-data-status'), 'Preparing feedback packet…');
   try {
     const response = await fetch(packetPath + (version ? '?version=' + version : ''), { signal: AbortSignal.timeout(90000) });
-    if (response.status === 204) return;
+    if (response.status === 204) {
+      if (!version) changeText($('settings-data-status'), 'No feedback packet is available yet.');
+      return;
+    }
     if (response.status === 404) throw Error('This SiteNote server does not have packet export.');
     if (!response.ok || response.headers.get('Content-Type') !== 'application/zip') throw Error();
     const blob = await response.blob();
@@ -870,13 +987,22 @@ async function downloadPacket(version) {
     retry.onclick = null;
     changeText($('packet-message'), 'Feedback packet ready. If the download didn’t start, use the button below.');
     $('packet-banner').hidden = false;
+    if (!version) {
+      const link = $('settings-packet-link');
+      link.href = packetBlob;
+      link.download = retry.download;
+      link.hidden = false;
+      changeText($('settings-data-status'), 'Feedback packet ready.');
+    }
     if (!version || $('auto-packet').checked) retry.click();
   } catch (error) {
     dismissPacket();
     retry.href = '#download-packet';
     retry.removeAttribute('download');
     retry.onclick = event => { event.preventDefault(); downloadPacket(); };
-    changeText($('packet-message'), error.message || 'The feedback packet could not be downloaded. Try again.');
+    const message = error.message || 'The feedback packet could not be downloaded. Try again.';
+    changeText($('packet-message'), message);
+    if (!version) changeText($('settings-data-status'), message);
     $('packet-banner').hidden = false;
   } finally {
     packetRequest = false;
@@ -892,7 +1018,8 @@ function startPendingPacket() {
   if (next) downloadPacket(next);
 }
 $('open-setup').onclick = () => {
-  setNotesOpen(true);
+  $('owner-settings-open').click();
+  document.querySelector('[data-settings-section="preview"]').click();
   $('bridge-box').open = true;
   $('bridge-box').querySelector('summary').focus();
 };
@@ -902,8 +1029,9 @@ function renderPreviewStatus() {
   const localIssue = preview.error();
   changeText($('preview-status'), !available ? (state?.local ? 'Bridge offline' : 'Preview unavailable') :
     localIssue ? 'Local site unavailable' : !preview.isReady() ? 'Opening preview…' : state.local ? 'Bridge connected' : 'Live URL preview');
-  $('preview-dot').dataset.online = String(available && state.local && preview.isReady() && !localIssue);
+  $('preview-dot').dataset.online = String(available && preview.isReady() && !localIssue);
   $('send-snapshot-hint').hidden = !available || !state.local;
+  $('local-preview-hint').hidden = !state?.local;
   $('direct-preview-hint').hidden = !available || state.local;
   $('live-capture-hint').hidden = !available || state.local;
   changeText($('live-capture-hint'), screenshots.canCapturePreview() ?
@@ -916,7 +1044,7 @@ function renderPreviewStatus() {
 function applyOwnerSettings() {
   const workspace = $('workspace');
   workspace.dataset.aiTools = ownerSettings.aiToolsEnabled ? 'on' : 'off';
-  workspace.dataset.mcpControls = ownerSettings.aiToolsEnabled && ownerSettings.showMcpControls ? 'on' : 'off';
+  $('mcp-setup').hidden = !ownerSettings.aiToolsEnabled || !ownerSettings.showMcpControls;
   workspace.dataset.aiStatus = ownerSettings.aiToolsEnabled && ownerSettings.showAiDeliveryStatus ? 'on' : 'off';
   workspace.dataset.compactCards = ownerSettings.compactCards ? 'on' : 'off';
   for (const input of document.querySelectorAll('[data-owner-setting]')) {
@@ -943,8 +1071,9 @@ function updateSettingsContext() {
   $('settings-access').hidden = !shared;
   $('settings-access-status').textContent = shared ? $('client-access-description').textContent : 'Solo reviews do not have a client link.';
   $('settings-preview-status').textContent = $('preview-status').textContent;
-  $('settings-preview-target').textContent = state.local ? 'Local project' : (state.url || 'No preview target');
-  $('settings-bridge').hidden = !state.local;
+  $('settings-preview-target').textContent = state.local
+    ? (state.source === 'file' ? 'File / folder' : state.source === 'local' ? 'Localhost' : 'Local preview')
+    : (state.url || 'No preview target');
   $('settings-widget').hidden = !shared || state.local || !$('widget-tag').value;
 }
 $('owner-settings-open').onclick = () => {
@@ -982,8 +1111,6 @@ $('settings-reset').onclick = () => {
 };
 $('settings-copy-link').onclick = () => copy($('settings-share-link'), 'Copied. Share this link privately.', $('settings-access-status'));
 $('settings-access').onclick = () => { $('owner-settings-dialog').close(); $('share').click(); };
-$('settings-bridge').onclick = () => { $('owner-settings-dialog').close(); $('open-setup').click(); };
-$('settings-export').onclick = () => downloadPacket();
 $('settings-widget').onclick = () => copy($('widget-tag'), 'Widget snippet copied.', $('settings-data-status'));
 $('settings-clear-cache').onclick = async event => {
   const button = event.currentTarget;
@@ -1012,10 +1139,8 @@ function render(next) {
     }
   }
   $('client-presence').hidden = state.role !== 'owner' || state.mode === 'solo';
-  const lastGuest = [...state.notes].reverse().flatMap(note => [...(note.replies || [])].reverse().filter(reply => reply.role === 'guest').map(reply => reply.author).concat(note.role === 'guest' ? [note.author] : []))[0];
-  $('client-presence').textContent = state.guestOnline ? 'Client online' + (lastGuest && lastGuest !== 'Client' ? ': ' + lastGuest : '') : 'Client offline';
+  $('client-presence').textContent = state.guestOnline ? 'Client online' : 'Client offline';
   $('client-presence').classList.toggle('online', !!state.guestOnline);
-  $('copy-update').hidden = state.role !== 'owner' || !state.guest;
   const shown = preview.shownNote();
   if (shown && !state.notes.some(note => 'note:' + note.id === shown &&
       previous?.notes.some(item => item.id === note.id && item.status === note.status))) preview.showNote(undefined);
@@ -1028,15 +1153,14 @@ function render(next) {
   if (state.role === 'owner') applyOwnerSettings();
   if (state.role === 'owner' && (previous?.guest !== state.guest ||
       previous?.guestExpiresAt !== state.guestExpiresAt) && $('share-dialog').open) renderClientAccess();
-  $('packet-empty-hint').hidden = state.role !== 'owner';
   document.title = state.name + ' · SiteNote';
   if (!previous) {
     const developer = state.role === 'owner';
+    startNotesLayout();
     if (!developer) {
       document.body.classList.add('client-review');
       renderIdentity();
       document.querySelector('meta[name="viewport"]').content += ', viewport-fit=cover';
-      startClientLayout();
       clientReview = createClientReview({ preview, persist, saved: note => {
         if (note && state && !state.notes.some(item => item.id === note.id)) render({ ...state, notes: [...state.notes, note] });
         void refreshState();
@@ -1047,19 +1171,17 @@ function render(next) {
     }
     $('send-note-to-ai').hidden = !developer;
     $('auto-packet-control').hidden = !developer || state.mode === 'solo';
-    for (const id of ['download-packet', 'mcp-setup']) $(id).hidden = !developer;
     if (developer) {
       $('download-mcp-launcher').href = root + reviewApi + '/mcp-launcher';
       updateMcpConfig();
       try { $('auto-packet').checked = localStorage.getItem(packetPreference()) !== 'false'; } catch {}
       startPendingPacket();
     }
-    $('review-context').textContent = state.mode === 'solo' ?
-      'Use Send to AI to hand off a note, then verify fixes here when they’re ready.' :
-      state.role === 'owner' ? 'Respond to feedback and send fixes for approval.' : 'Check saved feedback and review fixes here.';
-    if (developer) applyOwnerSettings();
+    if (!developer) $('review-context').textContent = 'Check saved feedback and review fixes here.';
     $('bridge-box').hidden = !(state.local && state.role === 'owner');
     if (!$('bridge-box').hidden) {
+      // Older rooms could use either bridge mode without recording the selection.
+      $('bridge-source').hidden = !!state.source;
       let lastPort;
       try { lastPort = sessionStorage.getItem('scopeshield.port.' + state.draftId); } catch {}
       $('bridge-port').value = lastPort || state.port || 8000;
@@ -1073,10 +1195,11 @@ function render(next) {
   if (!previous || previous.url !== state.url || previous.local !== state.local) {
     $('preview-empty').hidden = !!url;
     $('preview-empty-title').textContent = state.local ? 'Local preview is offline' : 'Preview unavailable';
-    $('preview-empty-text').textContent = state.local ?
-      (state.role === 'owner' ? 'Start your local site and run the bridge command. Notes are still available.' :
-        'The developer needs to reconnect the local project. You can still review saved notes.') :
-      'Start a new review with the public HTTPS address of the website.';
+    $('preview-empty-text').textContent = !state.local
+      ? 'Start a new review with the public HTTPS address of the website.'
+      : state.role === 'guest' ? 'The developer needs to reconnect the preview. You can still review saved notes.'
+        : state.source === 'file' ? 'Run the bridge command to open a file or static folder.'
+          : 'Start your local site and run the bridge command. Notes are still available.';
     $('open-setup').hidden = !!url || $('bridge-box').hidden;
     if (!$('bridge-box').hidden && !url) $('bridge-box').open = true;
     if (url && !previous?.url) $('bridge-box').open = false;
@@ -1237,6 +1360,7 @@ function renderLiveDrafts() {
           renderNotes();
           setNotesOpen(true);
           const card = [...$('notes').querySelectorAll('.note-card')].find(element => element.dataset.id === item.id);
+          card?.querySelector('[data-action]')?.focus({ preventScroll: true });
           card?.scrollIntoView({ block: 'nearest' });
           renderLiveDrafts();
         };
@@ -1316,6 +1440,7 @@ function showReviewUnavailable(ended = false) {
   if (terminated) return;
   terminated = true;
   clientReview?.stop({ clearOutbox: true });
+  setNotesOpen(false);
   document.body.classList.remove('client-review');
   liveReady = false;
   clearTimeout(draftTimer);
@@ -1329,6 +1454,7 @@ function showReviewUnavailable(ended = false) {
     if (nativeFullscreen && document.fullscreenElement) document.exitFullscreen().catch(() => {});
   }
   $('workspace').hidden = true;
+  for (const id of ['project', 'share', 'client-presence', 'owner-settings-open']) $(id).hidden = true;
   $('connection').hidden = true;
   sessionMessage(ended ? 'Client access ended' : 'Review link unavailable', ended ?
     'Ask the developer for a new review link if you need to continue.' : 'Check the full link with the person who shared it.', false);

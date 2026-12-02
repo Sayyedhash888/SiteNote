@@ -304,21 +304,23 @@ function createStore(storage, credential = id) {
     index(session);
   }
 
-  function create({ name, url, port, mode = 'client', operationId }) {
+  function create({ name, url, source = url ? 'url' : 'local', port, mode = 'client', operationId }) {
     if (operationId !== undefined && (typeof operationId !== 'string' || !/^[\w-]{16,80}$/.test(operationId))) {
       throw new ReviewError(400, 'A valid request ID is required.');
     }
     if (operationId) {
       const previous = Object.values(sessions).find(session => session.creationId === operationId);
       if (previous) {
-        if (previous.name !== name || previous.url !== url || previous.port !== port || (previous.mode ?? 'client') !== mode) {
+        const previousSource = previous.source ?? (previous.local ? 'local' : 'url');
+        if (previous.name !== name || previous.url !== url || previous.port !== port ||
+            previousSource !== source || (previous.mode ?? 'client') !== mode) {
           throw new ReviewError(409, 'This request ID was already used for a different review.');
         }
         return { owner: previous.owner, guest: previous.guest };
       }
     }
     if (Object.keys(sessions).length >= 1000) throw new ReviewError(503, 'This notebook has reached its session limit.');
-    const session = { owner: credential(), guest: mode === 'solo' ? null : credential(), name, url, port, mode, local: !url, notes: [],
+    const session = { owner: credential(), guest: mode === 'solo' ? null : credential(), name, source, url, port, mode, local: !url, notes: [],
       previewId: url ? undefined : credential(), creationId: operationId };
     commit(session);
     return { owner: session.owner, guest: session.guest };

@@ -2,9 +2,9 @@
 
 SiteNote is a shared website review notebook for developers and clients. Share a working preview, leave feedback directly on the page, and review fixes with before-and-after snapshots. Client Review has separate developer and client links. Flight Deck is private to the developer and their coding agent.
 
-Use the hosted notebook at [sitenote.hashira210.workers.dev](https://sitenote.hashira210.workers.dev/).
+Use the hosted notebook at [sitenote.dpdns.org](https://sitenote.dpdns.org/).
 
-## Version 0.3.10
+## Version 0.4.0
 
 - Live URLs load directly from the original site. Desktop Chrome and Edge can save a still of the embedded preview with a note.
 
@@ -18,16 +18,6 @@ Use the hosted notebook at [sitenote.hashira210.workers.dev](https://sitenote.ha
 - The MCP inbox supports durable claims, expiration, release, and filtering by claim status.
 - Local Bridge accepts quoted paths, macOS shell escapes, file URLs, and home-relative paths. Folder previews exclude Finder metadata.
 - Gallery snapshots skip offscreen image assets and give cold captures more time to finish.
-
-## Version 0.3.7
-
-- Client text editing keeps live draft updates and countdowns lightweight on mobile.
-
-## Version 0.3.6
-
-- Live URL reviews use a session-scoped proxy so the preview can capture WebPs and keep marks pinned as reviewers scroll.
-- Client reviews group marks into timed saves. Local Bridge can share a running server, a file, or a static folder.
-- The developer review includes owner settings and puts the direct-preview notice inside **Preview and capture help**.
 
 ## Run locally
 
@@ -43,24 +33,29 @@ Open [SiteNote on localhost](http://localhost:3000). Enter a project name and ch
 | Preview source | How it works |
 | --- | --- |
 | **Live URL** | Enter a public HTTPS URL. The browser opens it directly in the preview. Sites control whether they can be embedded. |
-| **Local project** | Choose a port, file, or static folder. SiteNote's terminal bridge connects it to the review. |
+| **Localhost** | Enter the port of a running local server and use the terminal bridge to connect it to the review. |
+| **File / folder** | Create the notebook, then use bridge setup to pick a local file or enter a path to a file or static folder. |
 
 After creating the review, bookmark the developer page. Select **Invite client** → **Copy client link** to share client access. To invite someone outside your computer, open the review on a SiteNote deployment they can reach over HTTPS.
 
 Use **Invite client → End client access** to close every active client tab and invalidate the link. The developer keeps access to saved notes and the local bridge. Choose an optional expiry, then **Create new client link** when you want to invite a client again. A public Live URL remains accessible directly according to the website's own settings.
 
-### Connect a local project
+### Connect a localhost server
 
 1. Start the website you want to review and keep it running.
-2. In the developer review, select **Show bridge setup** when the preview is offline. You can also open **Notes** → **Connect your local project**.
+2. In the developer review, select **Show bridge setup** when the preview is offline. You can also open **Settings → Preview & Local Bridge → Connect your localhost server**.
 3. Check **Local port**, select **Copy command**, and paste the command into a separate terminal on the computer running the website. Leave that terminal open while reviewing.
 4. Wait for **Bridge connected**. The bridge retries after a network interruption. If the process stops, rerun the same command using the existing review links. Saved notes remain available while the preview is offline.
 
-For a file or folder, you can paste a quoted path, a shell-escaped macOS path, or a `file://` URL. The bridge expands `~/` on the machine that runs it. Folder previews exclude `.DS_Store` and AppleDouble `._*` files.
+For a quick local test, start SiteNote and a website on port 3210, then run `node demo.js 3210`. The script creates the review, starts the bridge, and prints both review links.
+
+### Connect a file or folder
+
+With **File / folder** selected as the preview source, create the notebook and select **Show bridge setup**. Choose the system file picker, enter a file path, or enter a folder path. Copy the command and run it on the computer that holds the files. If you chose the picker, it opens when you run the command.
+
+You can paste a quoted path, a shell-escaped macOS path, or a `file://` URL. The bridge expands `~/` on the machine that runs it. A static folder opens its `index.html`. Folder previews exclude `.DS_Store` and AppleDouble `._*` files.
 
 The file preview supports HTML, PDF, PNG, JPEG, WebP, and SVG. `.designcraft` files are not supported; export to one of these formats first. On macOS, allow the terminal access to Desktop or Documents in **System Settings → Privacy & Security → Files and Folders** if access is denied.
-
-For a quick local test, start SiteNote and a website on port 3210, then run `node demo.js 3210`. The script creates the review, starts the bridge, and prints both review links.
 
 ## Preview and annotation tools
 
@@ -70,7 +65,7 @@ For a quick local test, start SiteNote and a website on port 3210, then run `nod
 | **Marker** | Draw with a mouse, pen, or touch. Choose **Fine**, **Medium**, or **Bold**, undo the last stroke, clear the drawing, or cancel and return to Browse. |
 | **Text** | Click or tap the site and type directly on it. Place multiple labels in one draft. Drag a label to move it, double-click or double-tap to edit it, or select it and use the trash button to remove it. |
 | **Add note** | Open the note composer and describe a change in words. Use the note by itself, combine it with marks, or let an on-page text label supply the note text. |
-| **Notes** | Open or close the review panel. Filter saved notes by **All**, **Open**, **Fixed**, or **Approved**. Search becomes available at five notes and searches note text, text labels, and feedback history. |
+| **Notes** | Open or close the review panel. Filter saved notes by **All**, **Open**, **Fixed**, or **Approved**. Search saved notes, on-page labels, replies, names, and feedback history. |
 | **Preview controls** | Switch between **Fit** and **Mobile (390 px)**, reload the preview, or select **Open site** to open it in another tab. |
 | **Fullscreen preview** | Keep the site and bottom review toolbar in view. Client reviews open in this layout by default. Use the toolbar button or press **F** three times quickly while focus is in the notebook. Exit with the bottom toolbar button, **Esc**, or the same shortcut. |
 
@@ -80,14 +75,14 @@ With a text label focused, press the arrow keys to move it, **Enter** to edit it
 
 The developer sees the client's marker strokes, on-page labels, and typed notes while the client drafts. When anchoring is available, SiteNote places feedback over the corresponding element even when the two people scroll independently. If the element is offscreen, the dropdown is closed, or the page or layout differs, the developer sees the feedback in a **Live client draft** sketch.
 
-Client marks are grouped into a timed save. Developers can choose **Send note** to add an item to the shared review history. Unsent feedback and pending saves can be restored on reload in the same tab when browser storage is available. If a restored drawing has lost its page placement, redraw it on the current preview.
+Client marks are grouped into a timed save, or saved right away when switching back to Browse. Developers can choose **Send note** to add an item to the shared review history. Unsent feedback and pending saves can be restored on reload in the same tab when browser storage is available. If a restored drawing has lost its page placement, redraw it on the current preview.
 
 ## Send a note and review a fix
 
 1. **Add feedback.** Place an annotation or write a short description of what should change. Select **Send note**. The item starts **Open**.
 2. **Add evidence.** On a Live URL, select **Capture preview** as the owner or **Save with snapshot** as a client. Choose **This Tab** in desktop Chrome or Edge. SiteNote restricts capture to the iframe, takes a single still, and immediately stops the capture. Local Bridge attempts to capture the visible DOM automatically. Owners can also crop and confirm an existing PNG, JPEG, or WebP with **Attach image**.
 3. **Send a fix.** The developer reloads the updated site, selects **Mark fixed**, and attaches an after snapshot. **Send for approval** moves the item to **Fixed**.
-4. **Review the result.** The client checks the updated site and can select **Compare snapshots** to see the shared images. **Looks good** asks a client for their name on first approval in that browser and records it as self-reported. **Needs more work** asks for follow-up feedback and reopens the note. **Activity** keeps earlier fixes, feedback, actors, and timestamps. For further changes after approval, create a new note.
+4. **Review the result.** The client checks the updated site and can select **Compare snapshots** to see the shared images. **Looks good** asks a client for their name on first approval in that browser and records it as self-reported. **Reopen note** asks for follow-up feedback and reopens the note. **Activity** keeps earlier fixes, feedback, actors, and timestamps. For further changes after approval, create a new note.
 
 Snapshots preserve the proportions of the captured preview. Saved strokes and labels are stored as percentages of that viewport and displayed over the before image. Both review links can fetch WebPs saved in the review room. Browsers cache them in IndexedDB. **Download WebP** saves a separate file. Missing images leave the text and markup visible.
 
@@ -97,7 +92,7 @@ Open notes stay on their matching preview page while their anchors are visible. 
 
 ## Connect a coding agent with Dev MCP
 
-In the developer review, open **Notes → Connect a coding agent**. Select **Generic JSON** or **Codex TOML**, then **Copy MCP config**. Paste the ready-to-use Streamable HTTP configuration into your MCP client. It connects directly to `/mcp`. Keep it private because it contains the developer credential. Clients that support custom headers can use `/mcp` with `Authorization: Bearer <ownerToken>`. See [Codex MCP configuration](https://developers.openai.com/codex/mcp).
+In the developer review, open **Settings → Workflow → Connect a coding agent**. Select **Generic JSON** or **Codex TOML**, then **Copy MCP config**. Paste the ready-to-use Streamable HTTP configuration into your MCP client. It connects directly to `/mcp`. Keep it private because it contains the developer credential. Clients that support custom headers can use `/mcp` with `Authorization: Bearer <ownerToken>`. See [Codex MCP configuration](https://developers.openai.com/codex/mcp).
 
 For clients that use stdio, open **Local stdio fallback** and download `sitenote-mcp.cjs`. Use Node.js 22 or newer and set `SITENOTE_REVIEW_URL` to the developer review URL in your client's environment. The following Codex example uses the script in a SiteNote checkout.
 
@@ -132,7 +127,7 @@ For Local Bridge marks and staging-widget element selections, saved anchors can 
 
 When the last client tab disconnects, SiteNote waits 10 seconds. Returning during that window cancels the download. If saved notes changed since the previous packet, the developer’s browser downloads a ZIP with `packet.json` and `NOTES.md` containing feedback, markers, and snapshot metadata. Download individual WebPs from their review previews. Unsent drafts stay out of the export.
 
-Use **Auto-download packet on client leave** in the developer toolbar to turn this off. **Notes → Download packet** is available at any time. Browsers may block an automatic save, so the ready banner also offers a one-click download. SiteNote treats a completed archive transfer as the downloaded version. A network drop starts the grace period once the server detects that the last connection is gone.
+Under **Settings → Export & Data**, turn off automatic downloads or choose **Download feedback packet** at any time. Browsers may block an automatic save, so the ready banner also offers a one-click download. SiteNote treats a completed archive transfer as the downloaded version. A network drop starts the grace period once the server detects that the last connection is gone.
 
 ## Browser compatibility and troubleshooting
 
@@ -175,6 +170,8 @@ SiteNote has Workers and Node runtimes with a shared review model and browser fr
 ```sh
 npm test
 ```
+
+For the notebook interaction regressions, run `python test/notebook_ui.py` with Python Playwright and its Chromium browser installed.
 
 To run the relay suite against an already running Wrangler instance in PowerShell, set `$env:SITENOTE_TEST_ORIGIN = 'http://127.0.0.1:8787'` and run `node --test test/relay.test.cjs`.
 

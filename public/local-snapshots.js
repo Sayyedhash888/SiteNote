@@ -1,6 +1,8 @@
 import { roomSnapshotKey } from './snapshot-keys.mjs';
 import { webpDataUrl } from './snapshot-encoding.js';
 
+export { webpDataUrl };
+
 let connection;
 
 function database() {

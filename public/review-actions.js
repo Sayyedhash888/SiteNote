@@ -53,7 +53,7 @@ async function openAction(type, note, opener, { automatic = false, text } = {}) 
   $('decision-preview').hidden = type !== 'approved';
   $('reviewer-name-field').hidden = type !== 'approved' || state.role !== 'guest';
   $('reviewer-name').removeAttribute('aria-invalid');
-  $('reviewer-name').value = fromDraft?.reviewerName || (state.role === 'guest' ? identity() : '');
+  $('reviewer-name').value = fromDraft?.reviewerName || (state.role === 'guest' ? guestName : '');
   if (!$('reviewer-name').value && !$('reviewer-name-field').hidden) {
     try { $('reviewer-name').value = localStorage.getItem('sitenote.reviewer.' + state.draftId) || ''; } catch {}
   }
@@ -110,9 +110,12 @@ async function openAction(type, note, opener, { automatic = false, text } = {}) 
 function updateConfirm() {
   const confirm = $('confirm-action');
   if (!saving && action?.type === 'add') {
-    confirm.textContent = action.allowMissingSnapshot && !candidate ? 'Send without snapshot' : 'Send note';
+    confirm.textContent = action.allowMissingSnapshot && !fileUrl && !candidate ? 'Send without snapshot' : 'Send note';
   }
-  confirm.disabled = saving || !action || action.stale || action.restoring || action.capturing ||
+  $('capture-tools').inert = $('feedback-section').inert = $('reviewer-name-field').inert = saving;
+  $('snapshot-file').disabled = !!action?.capturing || !!action?.restoring;
+  $('remove-image').hidden = !fileUrl && !candidate;
+  confirm.disabled = saving || !!(fileUrl && !candidate) || !action || action.stale || action.restoring || action.capturing ||
     (captureAction(action.type) && (candidate ? !$('confirm-crop').checked :
       action.type === 'fixed' && !state.local && !action.retryDraft));
 }
@@ -212,6 +215,24 @@ $('capture-preview-button').onclick = async event => {
 };
 
 const cropInputs = [...document.querySelectorAll('[data-edge]')];
+function clearImageChoice() {
+  resetFile();
+  candidate = null;
+  action.retryDraft = undefined;
+  $('capture-result').hidden = true;
+  $('capture-preview').replaceChildren();
+  $('confirm-crop').checked = false;
+  updateConfirm();
+}
+$('remove-image').onclick = () => {
+  clearImageChoice();
+  showActionError('');
+  $('capture-hint').textContent = action.type === 'add' ? 'Image removed. You can send the note or choose another image.' :
+    'Choose or capture an after image to record this fix.';
+  if (action.type === 'add') action.allowMissingSnapshot = true;
+  updateConfirm();
+  $('snapshot-file').focus();
+};
 function cropEdges() { return Object.fromEntries(cropInputs.map(input => [input.dataset.edge, Number(input.value)])); }
 function updateCrop() {
   const edges = cropEdges();
@@ -234,12 +255,13 @@ $('snapshot-file').onchange = async event => {
   const [file] = event.target.files;
   if (!file) return;
   const current = action;
-  resetFile();
+  clearImageChoice();
   if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type) || file.size > 20 * 1024 * 1024) {
     return showActionError('Choose a PNG, JPEG, or WebP image up to 20 MiB.');
   }
   const url = URL.createObjectURL(file);
   fileUrl = url;
+  updateConfirm();
   const image = $('crop-image');
   image.src = url;
   try {
@@ -253,12 +275,13 @@ $('snapshot-file').onchange = async event => {
     for (const input of cropInputs) { input.max = 90; input.value = 0; }
     updateCrop();
     $('crop-panel').hidden = false;
+    $('capture-hint').textContent = 'Adjust the crop, then preview and confirm the image.';
     $('apply-crop').focus();
     showActionError('');
     updateConfirm();
   } catch (error) {
     if (action !== current || fileUrl !== url) return;
-    resetFile();
+    clearImageChoice();
     showActionError(error.name === 'EncodingError' ? 'This image could not be opened. Choose another file.' : error.message);
   }
 };
@@ -266,18 +289,19 @@ $('snapshot-file').onchange = async event => {
 $('apply-crop').onclick = async () => {
   const current = action;
   const selectedFile = fileUrl;
+  const edges = cropEdges();
   const button = $('apply-crop');
   button.disabled = true;
   try {
     const context = captureContext();
     const image = $('crop-image');
-    const { left, right, top, bottom } = cropEdges();
+    const { left, right, top, bottom } = edges;
     const width = image.naturalWidth;
     const height = image.naturalHeight;
     const crop = { x: width * left / 100, y: height * top / 100,
       width: width * (100 - left - right) / 100, height: height * (100 - top - bottom) / 100 };
     const result = await screenshots.encode(image, crop);
-    if (action !== current || fileUrl !== selectedFile) return;
+    if (action !== current || fileUrl !== selectedFile || cropInputs.some(input => Number(input.value) !== edges[input.dataset.edge])) return;
     if (!context.strokes.length && !context.textAnnotations.length) {
       context.viewport = { width: Math.min(10000, Math.round(crop.width)), height: Math.min(10000, Math.round(crop.height)) };
     }

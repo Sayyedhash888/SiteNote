@@ -139,7 +139,7 @@ function view(session, role) {
     role,
     draftId: createHash('sha256').update(session[role]).digest('hex').slice(0, 32),
     ...(role === 'owner' ? { siteNoteVersion, guestOnline: !!presence.get(session.owner)?.clients, guest: session.guest ?? null, guestExpiresAt: session.guestExpiresAt,
-      port: session.port, previewId: session.previewId, widgetId: session.local ? undefined : widgetId(session) } : {})
+      source: session.source, port: session.port, previewId: session.previewId, widgetId: session.local ? undefined : widgetId(session) } : {})
   };
 }
 

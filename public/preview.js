@@ -17,6 +17,7 @@ function createPreview({ changed, moved, resized, notify, health, editingText, l
   let shownNote, cleared, undoTimer;
   let canvasNotes = [], hiddenNotes = new Set(), offscreenNotes = false;
   let client = false, hookConnected = false, scrollRevision = 0, scroll = { x: 0, y: 0 };
+  const hookWaiters = new Set();
   const pct = value => Math.round(Math.max(0, Math.min(100, value)) * 100) / 100;
   const text = createTextAnnotations({ annotations, locate, viewport, pct, notify, moved, tell,
     marked: id => { const mark = annotations.find(item => item.id === id); if (mark) { mark.scroll = { ...scroll }; mark.viewport = viewport(); } if (client) clientMark(id); },
@@ -34,8 +35,23 @@ function createPreview({ changed, moved, resized, notify, health, editingText, l
   function available() { return !!url && ready && !upstreamError; }
   function canSnapshot() { return available() && hookConnected; }
 
-  function takeSnapshot({ preserve = false } = {}) {
-    if (!canSnapshot()) return Promise.resolve(null);
+  function settleHookWaiters() {
+    for (const resolve of hookWaiters) resolve();
+    hookWaiters.clear();
+  }
+
+  function waitForHook() {
+    if (!relayed || !available() || hookConnected) return Promise.resolve();
+    return new Promise(resolve => {
+      const done = () => { clearTimeout(timer); hookWaiters.delete(done); resolve(); };
+      const timer = setTimeout(done, 2000);
+      hookWaiters.add(done);
+    });
+  }
+
+  async function takeSnapshot({ preserve = false } = {}) {
+    await waitForHook();
+    if (!canSnapshot()) return null;
     const id = crypto.randomUUID();
     const current = generation;
     return new Promise(resolve => {
@@ -293,6 +309,7 @@ function createPreview({ changed, moved, resized, notify, health, editingText, l
       if (hookConnected && !changedScroll) return;
       hookConnected = true;
       scroll = { x: scrollX, y: scrollY };
+      settleHookWaiters();
       if (changedScroll) {
         scrollRevision++;
         matched = new Map();
@@ -335,6 +352,7 @@ function createPreview({ changed, moved, resized, notify, health, editingText, l
     }
     if (event.data.type === 'scopeshield:upstream-error') {
       upstreamError = true;
+      settleHookWaiters();
       health();
       update();
       moved();
@@ -392,7 +410,7 @@ function createPreview({ changed, moved, resized, notify, health, editingText, l
     finishStroke();
     if (next !== 'text') text.finish();
     if (next === 'marker' && mode !== 'marker') tell('clear-selection');
-    if (client && !relayed && next === 'browse' && mode !== 'browse' && clientBrowse() === false) return;
+    if (client && next === 'browse' && mode !== 'browse' && clientBrowse() === false) return;
     mode = next;
     update();
     moved();
@@ -412,6 +430,7 @@ function createPreview({ changed, moved, resized, notify, health, editingText, l
     text.resetAnchors();
     page = '';
     hookConnected = false;
+    settleHookWaiters();
     scroll = { x: 0, y: 0 };
     watchGeneration++;
     checkSignature = undefined;

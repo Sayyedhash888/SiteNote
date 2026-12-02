@@ -56,7 +56,7 @@ async function combineClientImages(tiles, viewport) {
 
 function createClientReview({ preview, send, persist, saved, snapshots, onUnavailable, author, clearLive, capturePreview }) {
   let seconds, savedTimer, savedLabel, storageKey, stopped = false, composite, statusControls;
-  let capturing = false, captureMessage = '';
+  let capturing = false, captureFailed = false, captureMessage = '';
   const markViews = new Map(), views = new Map(), outbox = new Map();
   const pill = document.getElementById('client-batch');
   const message = document.getElementById('client-batch-message');
@@ -77,7 +77,8 @@ function createClientReview({ preview, send, persist, saved, snapshots, onUnavai
       retry.hidden = !failed || active;
     }
     if (capturePreview) {
-      capture.hidden = saveNote.hidden = !active;
+      capture.hidden = !active;
+      saveNote.hidden = !active || !captureFailed;
       capture.disabled = saveNote.disabled = undo.disabled = capturing;
     }
     const label = active ? (capturePreview ? captureMessage || 'Choose how to save' :
@@ -101,9 +102,11 @@ function createClientReview({ preview, send, persist, saved, snapshots, onUnavai
     if (!viewport.width || !viewport.height) return;
     let view = views.get(key);
     if (!view) {
-      view = { viewport, scroll };
-      view.ready = preview.takeSnapshot({ preserve: true }).then(image => { view.image = image; });
+      view = { key, viewport, scroll };
       views.set(key, view);
+    }
+    if (!view.ready && !capturePreview) {
+      view.ready = preview.takeSnapshot({ preserve: true }).then(image => { view.image = image; });
     }
     markViews.set(id, view);
     pruneViews();
@@ -175,13 +178,36 @@ function createClientReview({ preview, send, persist, saved, snapshots, onUnavai
     showStatus();
     try {
       if (!entry.body) {
-        if (!immediate) await Promise.all(entry.groups.map(group => group.view?.ready));
+        let missingRetried = false;
+        if (!immediate) {
+          await Promise.all(entry.groups.map(group => group.view?.ready));
+          const missing = entry.groups.filter(group => !(group.view?.image ?? group.image));
+          if (missing.length && !capturePreview && preview.takeSnapshot) {
+            const current = preview.clientView?.();
+            for (let attempt = 0; attempt < 2 && missing.some(group => !(group.view?.image ?? group.image)); attempt++) {
+              if (attempt) await new Promise(resolve => setTimeout(resolve, 250));
+              const shot = await preview.takeSnapshot({ preserve: true });
+              if (!shot) continue;
+              for (const group of missing) {
+                if (group.view && (!group.view.key || !current || group.view.key === current.key)) {
+                  group.view.image ??= shot;
+                }
+              }
+            }
+            if (missing.every(group => !group.view?.image && !group.image) && entry.groups.length === 1) {
+              const fallback = await preview.takeSnapshot({ preserve: true });
+              if (fallback && entry.groups[0].view) entry.groups[0].view.image = fallback;
+            }
+            missingRetried = missing.some(group => !!(group.view?.image ?? group.image));
+          }
+        }
         const evidence = clientEvidence(entry.groups.map(group => ({ ...group, image: group.view?.image ?? group.image })));
         let image = evidence.tiles[0].image;
         if (evidence.tiles.length > 1) {
-          if (!immediate && entry.composite) await entry.composite.ready;
-          image = entry.composite?.image ?? (immediate || entry.composite ? null :
-            await combineClientImages(evidence.tiles, evidence.viewport).catch(() => null));
+          if (!immediate && entry.composite && !missingRetried) await entry.composite.ready;
+          image = (!missingRetried ? entry.composite?.image : null) ?? (immediate ? null :
+            await combineClientImages(evidence.tiles, evidence.viewport).catch(() => null)) ??
+            evidence.tiles.find(tile => tile.image)?.image;
         }
         if (stopped || entry.preparing !== attempt) return;
         entry.body = payload(entry, evidence, image);
@@ -225,6 +251,7 @@ function createClientReview({ preview, send, persist, saved, snapshots, onUnavai
     markViews.clear();
     views.clear();
     composite = undefined;
+    captureFailed = false;
     captureMessage = '';
     batcher.undo();
     preview.clearCaptured({ strokes: ids, labels: ids });
@@ -233,31 +260,37 @@ function createClientReview({ preview, send, persist, saved, snapshots, onUnavai
   };
   undo.onpointerdown = event => event.preventDefault();
   retry.onclick = () => sendOutstanding();
+  async function captureAndSave(switchToBrowse = false) {
+    const { key, viewport } = preview.clientView();
+    const view = views.get(key);
+    if (!view) {
+      captureMessage = 'The preview changed. Undo and mark this view again to capture it.';
+      captureFailed = true;
+      return showStatus();
+    }
+    capturing = true;
+    captureMessage = 'Choose This Tab';
+    showStatus();
+    try {
+      const image = await capturePreview(viewport);
+      if (stopped || views.get(key) !== view) return;
+      if (preview.clientView().key !== key) throw Error('The preview changed. Mark this view again to capture it.');
+      const toDataUrl = (await snapshots)?.webpDataUrl ?? (await import('./snapshot-encoding.js')).webpDataUrl;
+      const url = await toDataUrl(image.blob);
+      if (stopped || views.get(key) !== view) return;
+      view.image = { url, width: image.width, height: image.height };
+      captureFailed = false;
+      captureMessage = '';
+      batcher.flushNow(false);
+      if (switchToBrowse) preview.setMode('browse');
+    } catch (error) {
+      captureFailed = true;
+      captureMessage = error.message;
+    } finally { capturing = false; showStatus(); }
+  }
   if (capturePreview) {
-    capture.onclick = async () => {
-      const { key, viewport } = preview.clientView();
-      const view = views.get(key);
-      if (!view) {
-        captureMessage = 'The preview changed. Undo and mark this view again to capture it.';
-        return showStatus();
-      }
-      capturing = true;
-      captureMessage = 'Choose This Tab';
-      showStatus();
-      try {
-        const image = await capturePreview(viewport);
-        if (stopped || views.get(key) !== view) return;
-        if (preview.clientView().key !== key) throw Error('The preview changed. Mark this view again to capture it.');
-        const { webpDataUrl } = await import('./snapshot-encoding.js');
-        const url = await webpDataUrl(image.blob);
-        if (stopped || views.get(key) !== view) return;
-        view.image = { url, width: image.width, height: image.height };
-        captureMessage = '';
-        batcher.flushNow(false);
-      } catch (error) { captureMessage = error.message; }
-      finally { capturing = false; showStatus(); }
-    };
-    saveNote.onclick = () => { captureMessage = ''; batcher.flushNow(false); };
+    capture.onclick = () => captureAndSave(false);
+    saveNote.onclick = () => { captureFailed = false; captureMessage = ''; batcher.flushNow(false); };
   }
   function background() {
     batcher.flushNow();
@@ -268,8 +301,7 @@ function createClientReview({ preview, send, persist, saved, snapshots, onUnavai
     mark, update,
     browse() {
       if (capturePreview && seconds != null) {
-        if (!capturing) captureMessage = 'Save or undo your markup before browsing.';
-        showStatus();
+        if (!capturing) void captureAndSave(true);
         return false;
       }
       batcher.flushNow(false);
@@ -281,13 +313,18 @@ function createClientReview({ preview, send, persist, saved, snapshots, onUnavai
         for (const entry of JSON.parse(sessionStorage.getItem(storageKey) || '[]')) outbox.set(entry.id, entry);
       } catch {}
       const restored = preview.draftAnnotations();
-      const view = { viewport: restored.find(mark => mark.viewport)?.viewport ?? preview.viewport() };
-      for (const mark of restored) markViews.set(mark.id, view);
+      if (restored.length) {
+        const current = preview.clientView?.();
+        const view = { key: current?.key, viewport: restored.find(mark => mark.viewport)?.viewport ?? preview.viewport(), scroll: current?.scroll };
+        if (view.key) views.set(view.key, view);
+        for (const mark of restored) markViews.set(mark.id, view);
+      }
       update();
       sendOutstanding();
       document.addEventListener('visibilitychange', () => {
-        if (document.visibilityState === 'hidden') { if (!capturePreview) background(); }
-        else sendOutstanding();
+        if (document.visibilityState === 'hidden') {
+          if (!capturePreview) { batcher.flushNow(false); sendOutstanding(false); }
+        } else sendOutstanding();
       });
       window.addEventListener('pagehide', background);
       window.addEventListener('online', () => sendOutstanding());

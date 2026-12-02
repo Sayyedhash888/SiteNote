@@ -11,11 +11,11 @@ function commandFor(path) {
   const source = fs.readFileSync('public/app.js', 'utf8');
   const fn = source.slice(source.indexOf('function updateCommand('), source.indexOf("$('bridge-port').oninput"));
   const elements = {
-    'bridge-source': { querySelector: () => ({ value: 'file' }) },
     'bridge-file-kind': { value: '--file' }, 'bridge-path': { value: path },
     'bridge-port': { valueAsNumber: 1234 }
   };
-  const context = { $: id => elements[id] ??= {}, TextEncoder, btoa, URL, location: { origin: 'http://127.0.0.1:1234' }, key: 'test-key' };
+  const context = { $: id => elements[id] ??= {}, state: { source: 'file' }, TextEncoder, btoa, URL,
+    location: { origin: 'http://127.0.0.1:1234' }, key: 'test-key' };
   vm.runInNewContext(fs.readFileSync('public/bridge-path.js', 'utf8'), context);
   vm.runInNewContext(fn, context);
   const field = elements['bridge-path'];

@@ -47,3 +47,47 @@ test('still capture rejects other tabs and entire displays before reading any pi
     assert.equal(configs.at(-1).permittedOrigins.length, 0);
   }
 });
+
+test('client mode flushes on browse switch for both relayed and direct previews', () => {
+  const elements = new Map();
+  const element = () => ({
+    hidden: false, disabled: false, textContent: '', value: '',
+    classList: { toggle() {} },
+    setAttribute() {}, removeAttribute() {},
+    addEventListener() {},
+    getContext: () => null,
+    contentWindow: { postMessage() {} },
+    getBoundingClientRect: () => ({ left: 0, top: 0, width: 800, height: 600 })
+  });
+  let browseCalls = 0;
+  const context = {
+    document: { getElementById: id => elements.get(id) ?? elements.set(id, element()).get(id) },
+    window: { addEventListener() {} },
+    ResizeObserver: class { observe() {} },
+    createTextAnnotations: () => ({
+      update() {}, finish() {}, inputActive: () => false, focus() {},
+      read: () => [], draft: () => [], visibleIds: () => [],
+      resetAnchors() {}, hideAnchors() {}, restoreAnchors() {}, freeze() {}, clear() {}, restore() {}
+    }),
+    setTimeout, clearTimeout
+  };
+  runInNewContext(readFileSync('public/preview.js', 'utf8') + '\nglobalThis.createPreview = createPreview;', context);
+  const preview = context.createPreview({
+    changed() {}, moved() {}, resized() {}, notify() {}, health() {},
+    editingText() {}, liveChanged() {}, clientMark() {},
+    clientBrowse() { browseCalls++; }
+  });
+  preview.enableClient();
+  for (const relayed of [true, false]) {
+    browseCalls = 0;
+    preview.setSource(relayed ? '/preview/room/' : 'https://example.com/', relayed);
+    preview.setMode('marker');
+    preview.setMode('text');
+    assert.equal(browseCalls, 0);
+    preview.setMode('browse');
+    assert.equal(browseCalls, 1);
+    preview.setMode('text');
+    preview.setMode('browse');
+    assert.equal(browseCalls, 2);
+  }
+});

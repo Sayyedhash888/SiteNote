@@ -101,3 +101,79 @@ test('WhatsApp and Slack summary reports current counts, ready items, and guest 
     { status: 'open', text: 'Open item' }, { status: 'approved', text: 'Done' }
   ] }, 'https://review.example'), 'SiteNote Review Update: 2 ready for your check, 1 open\n- Hero spacing\n- Footer link\nhttps://review.example/r/guest-key');
 });
+
+test('client browse retries missing local snapshots and triggers Live URL capture before leaving', async t => {
+  const sampleUrl = 'data:image/webp;base64,UklGRjIAAABXRUJQVlA4ICYAAADQAgCdASogACAAPm00lkekIyIhKAgAgA2JaQAAPaOgAP77nMAAAA==';
+  const source = fs.readFileSync('public/client-review.js', 'utf8');
+  const batcher = fs.readFileSync('public/client-batcher.js', 'utf8');
+
+  function setup(capturePreview, preloaded = false) {
+    const ids = ['client-batch', 'client-batch-message', 'client-batch-undo', 'client-batch-retry', 'client-capture-preview', 'client-save-note'];
+    const elements = new Map(ids.map(id => [id, { hidden: false, disabled: false, textContent: '', focus() {} }]));
+    const sent = [], modes = [], drafts = [];
+    let shots = 0;
+    const mark = { id: 'stroke-1', type: 'stroke', width: 0.5, points: [{ x: 0.2, y: 0.2 }] };
+    if (preloaded) drafts.push(mark);
+    const preview = {
+      clientView: () => ({ key: 'view-1', viewport: { width: 400, height: 600 } }),
+      takeSnapshot: async () => (++shots === 1 ? null : { url: sampleUrl, width: 400, height: 600 }),
+      draftAnnotations: () => (sent.length ? [] : drafts),
+      hasMark: () => true, inputActive: () => false, freeze() {}, clearCaptured() {},
+      setMode: mode => modes.push(mode),
+      viewport: () => ({ width: 400, height: 600 })
+    };
+    const context = {
+      document: { getElementById: id => elements.get(id), addEventListener() {}, querySelector() { return null; } },
+      window: { addEventListener() {} }, sessionStorage: { getItem() {}, setItem() {}, removeItem() {} },
+      roundPosition: value => Math.round(value * 100) / 100,
+      Blob, setTimeout, clearTimeout, performance, Promise, Map, Set, Symbol,
+      crypto: { randomUUID: () => '11111111-1111-4111-8111-111111111111' }
+    };
+    vm.runInNewContext(batcher + '\n' + source + '\nglobalThis.create = createClientReview;', context);
+    const review = context.create({
+      preview, persist() {}, saved() {}, clearLive() {}, author: () => 'Client',
+      snapshots: Promise.resolve({ cacheSnapshot: async () => {}, imageBlob: () => new Blob(), webpDataUrl: async () => sampleUrl }),
+      capturePreview,
+      send: async body => { sent.push(body); return { note: { before: body.snapshot } }; }
+    });
+    t.after(() => review.stop());
+    review.start('draft-key');
+    if (!preloaded) {
+      drafts.push(mark);
+      review.mark('stroke-1');
+      review.update();
+    }
+    return { review, elements, sent, modes, getShots: () => shots };
+  }
+
+  const local = setup();
+  local.review.browse();
+  await new Promise(resolve => setTimeout(resolve, 60));
+  assert.equal(local.getShots(), 2);
+  assert.equal(local.sent.length, 1);
+  assert.ok(local.sent[0].snapshot?.data);
+
+  const restored = setup(undefined, true);
+  restored.review.browse();
+  await new Promise(resolve => setTimeout(resolve, 320));
+  assert.equal(restored.getShots(), 2);
+  assert.equal(restored.sent.length, 1);
+  assert.ok(restored.sent[0].snapshot?.data);
+
+  let deny = true;
+  const live = setup(async () => {
+    if (deny) throw Error('Capture canceled. Try again and choose This Tab.');
+    return { blob: new Blob(['webp'], { type: 'image/webp' }), width: 400, height: 600 };
+  });
+  assert.equal(live.elements.get('client-save-note').hidden, true);
+  assert.equal(live.review.browse(), false);
+  await new Promise(resolve => setTimeout(resolve, 20));
+  assert.equal(live.elements.get('client-save-note').hidden, false);
+  assert.equal(live.sent.length, 0);
+  deny = false;
+  assert.equal(live.review.browse(), false);
+  await new Promise(resolve => setTimeout(resolve, 40));
+  assert.equal(live.sent.length, 1);
+  assert.ok(live.sent[0].snapshot?.data);
+  assert.deepEqual(live.modes, ['browse']);
+});

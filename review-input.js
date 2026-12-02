@@ -29,13 +29,13 @@ function creationInput(body, host) {
   const source = body.source ?? (body.url ? 'url' : 'local');
   const mode = body.mode === undefined ? 'client' : body.mode;
   if (!['client', 'solo'].includes(mode)) throw new ReviewError(400, 'Choose a notebook mode.');
-  if (!['url', 'local'].includes(source)) throw new ReviewError(400, 'Choose a preview source.');
+  if (!['url', 'local', 'file'].includes(source)) throw new ReviewError(400, 'Choose a preview source.');
   const url = source === 'url' ? publicUrl(body.url, host) : '';
   const port = source === 'local' ? (body.port ?? 8000) : undefined;
   if (source === 'local' && (!Number.isInteger(port) || port < 1 || port > 65535)) {
     throw new ReviewError(400, 'Enter a local port between 1 and 65535.');
   }
-  return { name, url, port, mode, operationId: body.operationId };
+  return { name, source, url, port, mode, operationId: body.operationId };
 }
 
 function agentFixInput(body) {

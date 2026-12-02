@@ -187,7 +187,7 @@ export class ReviewRoomDO extends DurableObject {
       role,
       draftId: digest(session[role]),
       ...(role === 'owner' ? { siteNoteVersion, guestOnline: this.activeGuests().length > 0, guest: session.guest ?? null, guestExpiresAt: session.guestExpiresAt,
-        port: session.port, previewId: session.previewId, widgetId: session.local ? undefined : widgetId(session) } : {})
+        source: session.source, port: session.port, previewId: session.previewId, widgetId: session.local ? undefined : widgetId(session) } : {})
     };
   }
 
