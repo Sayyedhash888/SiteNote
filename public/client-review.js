@@ -1,343 +1,341 @@
-function clientEvidence(groups) {
-  const multiple = groups.length > 1;
-  const columns = Math.ceil(Math.sqrt(groups.length));
-  const rows = Math.ceil(groups.length / columns);
-  const cellWidth = Math.max(...groups.map(group => group.viewport.width));
-  const cellHeight = Math.max(...groups.map(group => group.viewport.height));
-  const scale = Math.min(1, 1280 / Math.max(columns * cellWidth, rows * cellHeight));
-  const viewport = multiple ? {
-    width: Math.min(1280, Math.ceil(columns * cellWidth * scale)),
-    height: Math.min(1280, Math.ceil(rows * cellHeight * scale))
-  } : groups[0].viewport;
-  const strokes = [], textAnnotations = [], tiles = [];
-  groups.forEach(({ marks, viewport: source, image, scroll }, index) => {
-    const width = multiple ? source.width * scale : source.width;
-    const height = multiple ? source.height * scale : source.height;
-    const left = index % columns * cellWidth * scale;
-    const top = Math.floor(index / columns) * cellHeight * scale;
-    tiles.push({ image, left, top, width, height });
-    const project = ([x, y]) => multiple ? [
-      Math.max(0, Math.min(100, (left + x * width / 100) / viewport.width * 100)),
-      Math.max(0, Math.min(100, (top + y * height / 100) / viewport.height * 100))
-    ].map(roundPosition) : [x, y].map(roundPosition);
-    for (const mark of marks) {
-      const { witness } = mark;
-      const anchor = { ...(scroll ? { scroll: { ...scroll, viewport: source, tile: [left, top, width, height] } } : {}), ...(!witness ? {} : { witness: multiple ? { ...witness, viewport, point: project(witness.point),
-        size: witness.size.map(value => value * scale) } : witness }) };
-      if (mark.type === 'stroke') strokes.push({ size: mark.width, points: mark.points.map(({ x, y }) => project([x * 100, y * 100])), ...anchor });
-      else textAnnotations.push({ text: mark.text, position: project([mark.x * 100, mark.y * 100]), ...anchor });
+function createClientReview({ preview, send, storage, saved, onUnavailable, author, capturePreview, composite,
+  getRoute, getCanvas, getText, clearText, label, managed, pinFor, notify }) {
+  const $ = id => document.getElementById(id);
+  const queue = new Map();
+  let namespace, draftRoute, stopped, committing, drainPromise, recovered, statusTimer, status, warning = false;
+  let phase = 'BROWSE_IDLE';
+  let undoingLegacy, evidencePending, nextOrder = 0, restoring = false;
+  let lastDraft, lastMessage;
+  const phaseNames = { browse: 'BROWSE_IDLE', clean: 'MARKUP_CLEAN', dirty: 'MARKUP_DIRTY', committing: 'COMMITTING_TO_BROWSE' };
+  const retry = $('client-batch-retry');
+  const discard = $('client-batch-undo');
+  const recover = $('client-batch-recover');
+  const dismiss = $('client-batch-dismiss');
+  const delay = time => new Promise(resolve => setTimeout(resolve, time));
+  const routeKey = route => 'unsaved_draft:' + namespace + ':' + route;
+  const tracks = () => preview.draftAnnotations().filter(mark => !mark.stale);
+  const items = () => tracks().length + (getCanvas()?.draft().changes.length || 0) + Number(!!getText().trim());
+  const dirty = () => !!tracks().length || !!getCanvas()?.isDirty() || !!getText().trim();
+  const beforeunload = event => { event.preventDefault(); event.returnValue = ''; };
+  function paint() {
+    const active = phase === phaseNames.dirty;
+    const failed = [...queue.values()].find(entry => entry.failed);
+    $('client-batch').hidden = stopped || !(active || status || queue.size || committing);
+    $('client-batch').dataset.phase = phase;
+    const message = committing ? 'Capturing preview…' : failed ? failed.blocked || 'Couldn’t share note. Retry when connected.' :
+      recovered && active ? 'Recovered unsaved draft · Switch to Browse when ready to share' :
+        active ? 'Switch to Browse to save & share' : queue.size ? 'Saving note…' : status || '';
+    if (message !== lastMessage) {
+      $('client-batch-message').textContent = message;
+      lastMessage = message;
     }
-  });
-  return { viewport, strokes, textAnnotations, tiles };
-}
-
-async function combineClientImages(tiles, viewport) {
-  const canvas = document.createElement('canvas');
-  canvas.width = viewport.width;
-  canvas.height = viewport.height;
-  const context = canvas.getContext('2d');
-  context.fillStyle = '#e9e9e9';
-  context.fillRect(0, 0, canvas.width, canvas.height);
-  const painted = await Promise.all(tiles.map(async ({ image, left, top, width, height }) => {
-    if (!image) return false;
+    retry.hidden = !failed || !!failed.blocked;
+    recover.hidden = dismiss.hidden = !failed?.blocked;
+    recover.disabled = active || !!committing || restoring;
+    dismiss.disabled = restoring;
+    discard.hidden = !active;
+    for (const button of document.querySelectorAll('#browse, #client-browse, [data-tool="browse"]')) {
+      button.classList.toggle('has-unsaved-draft', active);
+      if (active) button.title = 'Browse and share (I)';
+      else if (button.dataset.tool) button.title = 'Browse (I)';
+      else button.removeAttribute('title');
+    }
+    const warn = !stopped && (active || committing || queue.size > 0 || evidencePending);
+    if (warn !== warning) {
+      warning = warn;
+      if (warn) window.addEventListener('beforeunload', beforeunload);
+      else window.removeEventListener('beforeunload', beforeunload);
+    }
+  }
+  function localSet(key, data, serialized) {
     try {
-      const source = new Image();
-      source.src = image.url;
-      await source.decode();
-      context.drawImage(source, left, top, width, height);
-      return true;
-    } catch { return false; }
-  }));
-  if (!painted.some(Boolean)) return null;
-  const { encodeSnapshot, webpDataUrl } = await import('./snapshot-encoding.js');
-  const image = await encodeSnapshot(canvas, { x: 0, y: 0, width: canvas.width, height: canvas.height });
-  return { url: await webpDataUrl(image.blob), width: image.width, height: image.height };
-}
-
-function createClientReview({ preview, send, persist, saved, snapshots, onUnavailable, author, clearLive, capturePreview }) {
-  let seconds, savedTimer, savedLabel, storageKey, stopped = false, composite, statusControls;
-  let capturing = false, captureFailed = false, captureMessage = '';
-  const markViews = new Map(), views = new Map(), outbox = new Map();
-  const pill = document.getElementById('client-batch');
-  const message = document.getElementById('client-batch-message');
-  const undo = document.getElementById('client-batch-undo');
-  const retry = document.getElementById('client-batch-retry');
-  const capture = document.getElementById('client-capture-preview');
-  const saveNote = document.getElementById('client-save-note');
-  const batcher = createClientBatcher({ flush, grace: 180, status: value => { seconds = value; showStatus(); } });
-
-  function showStatus() {
-    const active = seconds != null;
-    const failed = [...outbox.values()].some(entry => entry.failed);
-    const controls = `${stopped}:${active}:${failed}:${!!outbox.size}:${!!savedLabel}`;
-    if (controls !== statusControls) {
-      statusControls = controls;
-      pill.hidden = stopped || !(active || outbox.size || savedLabel);
-      undo.hidden = !active;
-      retry.hidden = !failed || active;
-    }
-    if (capturePreview) {
-      capture.hidden = !active;
-      saveNote.hidden = !active || !captureFailed;
-      capture.disabled = saveNote.disabled = undo.disabled = capturing;
-    }
-    const label = active ? (capturePreview ? captureMessage || 'Choose how to save' :
-      seconds ? `Saving in ${seconds}s` : 'Saving when you finish') :
-      failed ? 'Could not save' : outbox.size ? 'Saving…' : savedLabel ?? '';
-    if (message.textContent !== label) message.textContent = label;
+      if (data == null) localStorage.removeItem(key);
+      else localStorage.setItem(key, serialized ?? JSON.stringify(data));
+    } catch {}
+    void storage.then(db => db.notebookMeta(key, data)).catch(() => {});
   }
-
-  function remember() {
-    if (!storageKey) return;
+  async function localGet(key) {
     try {
-      if (!outbox.size) sessionStorage.removeItem(storageKey);
-      else sessionStorage.setItem(storageKey, JSON.stringify([...outbox.values()].map(({ id, body, groups }) =>
-        body ? { id, body } : { id, groups: groups.map(({ viewport, marks, view, image, scroll }) => ({ viewport, marks, scroll, image: view?.image ?? image })) })));
-    } catch { /* The current tab still owns the retry queue. */ }
+      const value = localStorage.getItem(key);
+      if (value !== null) return JSON.parse(value);
+    } catch {}
+    return (await storage).notebookMeta(key);
   }
-
-  function mark(id) {
-    if (stopped || [...outbox.values()].some(entry => entry.ids?.has(id))) return;
-    const { key, viewport, scroll } = preview.clientView();
-    if (!viewport.width || !viewport.height) return;
-    let view = views.get(key);
-    if (!view) {
-      view = { key, viewport, scroll };
-      views.set(key, view);
+  function persistDraft() {
+    if (!namespace || stopped || committing || restoring) return;
+    const hasDraft = dirty();
+    if (hasDraft) {
+      if (!draftRoute) {
+        draftRoute = getRoute();
+        localSet('unsaved_route:' + namespace, draftRoute);
+      }
+      const value = { route: draftRoute, text: getText(), annotations: tracks(),
+        canvas: getCanvas()?.draft(), legacyMode: preview.mode() };
+      const serialized = JSON.stringify(value);
+      if (serialized !== lastDraft) {
+        lastDraft = serialized;
+        localSet(routeKey(draftRoute), JSON.parse(serialized), serialized);
+      }
+    } else if (draftRoute) {
+      localSet(routeKey(draftRoute), null);
+      localSet('unsaved_route:' + namespace, null);
+      draftRoute = undefined;
+      lastDraft = undefined;
     }
-    if (!view.ready && !capturePreview) {
-      view.ready = preview.takeSnapshot({ preserve: true }).then(image => { view.image = image; });
-    }
-    markViews.set(id, view);
-    pruneViews();
   }
-
-  function pruneViews() {
-    const used = new Set(markViews.values());
-    for (const [key, view] of views) if (!used.has(view)) views.delete(key);
-  }
-
   function update() {
-    if (!storageKey || stopped) return;
-    for (const id of markViews.keys()) if (!preview.hasMark(id)) markViews.delete(id);
-    pruneViews();
-    const marks = preview.draftAnnotations().filter(mark => markViews.has(mark.id));
-    const sources = [...new Set(marks.map(mark => markViews.get(mark.id)))];
-    if (sources.length < 2) composite = undefined;
-    else if (sources.length !== composite?.sources.length || sources.some((view, index) => view !== composite.sources[index])) {
-      const next = { sources };
-      next.ready = Promise.all(sources.map(view => view.ready)).then(async () => {
-        const { tiles, viewport } = clientEvidence(sources.map(view => ({ ...view, marks: [] })));
-        next.image = await combineClientImages(tiles, viewport).catch(() => null);
-      });
-      composite = next;
-    }
-    const busy = !!capturePreview || preview.inputActive();
-    batcher.update(marks.length || (busy && seconds != null) ? marks : null, busy);
+    if (stopped || committing) return;
+    phase = dirty() ? phaseNames.dirty : preview.mode() === 'browse' ? phaseNames.browse : phaseNames.clean;
+    persistDraft();
+    paint();
   }
-
-  function flush(_, immediate) {
-    const groups = new Map();
-    for (const mark of preview.draftAnnotations()) {
-      const view = markViews.get(mark.id);
-      if (!view) continue;
-      if (!groups.has(view)) groups.set(view, { view, viewport: view.viewport, scroll: view.scroll, marks: [] });
-      groups.get(view).marks.push(mark);
-    }
-    markViews.clear();
-    views.clear();
-    if (!groups.size) return;
-    const entry = { id: crypto.randomUUID(), groups: [...groups.values()], composite };
-    composite = undefined;
-    entry.ids = new Set(entry.groups.flatMap(group => group.marks.map(mark => mark.id)));
-    outbox.set(entry.id, entry);
-    remember();
-    persist();
-    preview.freeze(entry.ids);
-    clearLive();
-    void submit(entry, immediate);
+  function discardDraft(confirmFirst = true) {
+    if (committing || (confirmFirst && items() > 1 && !confirm('Discard this unsaved draft?'))) return false;
+    const marks = tracks().map(mark => mark.id);
+    getCanvas()?.wipe();
+    preview.clearCaptured({ strokes: marks, labels: marks });
+    clearText('');
+    recovered = false;
+    update();
+    return true;
   }
-
-  function payload(entry, evidence, image) {
-    const { viewport, strokes, textAnnotations } = evidence;
-    const text = textAnnotations.map(label => label.text).join('\n').slice(0, 500).trim() || 'Review the marked areas.';
-    const body = { operationId: entry.id, author: author(), text, viewport, strokes, textAnnotations };
-    if (image) {
-      const id = crypto.randomUUID();
-      body.snapshot = { id, width: image.width, height: image.height, data: image.url.split(',')[1] };
-      void snapshots.then(module => module.cacheSnapshot(id, module.imageBlob(image))).catch(() => {});
-    }
-    return body;
+  function useBrowse() {
+    preview.setMode('browse', true);
+    getCanvas()?.browse();
+    phase = phaseNames.browse;
   }
-
-  async function submit(entry, immediate) {
-    if (stopped || entry.sending || (entry.preparing && !immediate)) return;
-    // A hidden tab can submit sooner while a foreground attempt is assembling evidence.
-    const attempt = entry.preparing = Symbol();
-    entry.failed = false;
-    showStatus();
+  async function remember(entry, remove = false) {
     try {
-      if (!entry.body) {
-        let missingRetried = false;
-        if (!immediate) {
-          await Promise.all(entry.groups.map(group => group.view?.ready));
-          const missing = entry.groups.filter(group => !(group.view?.image ?? group.image));
-          if (missing.length && !capturePreview && preview.takeSnapshot) {
-            const current = preview.clientView?.();
-            for (let attempt = 0; attempt < 2 && missing.some(group => !(group.view?.image ?? group.image)); attempt++) {
-              if (attempt) await new Promise(resolve => setTimeout(resolve, 250));
-              const shot = await preview.takeSnapshot({ preserve: true });
-              if (!shot) continue;
-              for (const group of missing) {
-                if (group.view && (!group.view.key || !current || group.view.key === current.key)) {
-                  group.view.image ??= shot;
-                }
-              }
+      const key = 'sitenote.pending:' + namespace + ':' + entry.id;
+      if (remove) sessionStorage.removeItem(key);
+      else sessionStorage.setItem(key, JSON.stringify(entry));
+    } catch {}
+    try { await (await storage).storePendingCommit(namespace, entry, remove); } catch {}
+  }
+  function savedStatus() {
+    status = label();
+    clearTimeout(statusTimer);
+    statusTimer = setTimeout(() => { status = undefined; paint(); }, 2500);
+  }
+  async function drain() {
+    if (stopped || drainPromise || !queue.size) return drainPromise;
+    drainPromise = (async () => {
+      if (navigator.onLine === false) {
+        for (const item of queue.values()) item.failed = true;
+        return;
+      }
+      for (const entry of queue.values()) {
+        if (entry.blocked) return;
+        entry.failed = false;
+        paint();
+        for (let attempt = 0; attempt < 3 && !stopped; attempt++) {
+          try {
+            const result = await send(entry.body, () => { void remember(entry); });
+            queue.delete(entry.id);
+            await remember(entry, true);
+            if (entry.canvas) getCanvas()?.accepted(entry.canvas, false);
+            saved(result.note);
+            savedStatus();
+            break;
+          } catch (error) {
+            entry.failed = true;
+            if (error.status >= 400 && error.status < 500 && error.status !== 410 && error.status !== 429) {
+              entry.blocked = error.status === 409 ? 'A drawing changed before this draft could be shared.' :
+                'SiteNote couldn’t accept this draft.';
             }
-            if (missing.every(group => !group.view?.image && !group.image) && entry.groups.length === 1) {
-              const fallback = await preview.takeSnapshot({ preserve: true });
-              if (fallback && entry.groups[0].view) entry.groups[0].view.image = fallback;
-            }
-            missingRetried = missing.some(group => !!(group.view?.image ?? group.image));
+            await remember(entry);
+            if (error.status === 410) { onUnavailable(error.code || 'LINK_EXPIRED'); return; }
+            if (entry.blocked || navigator.onLine === false || attempt === 2) return;
+            await delay(350 * 2 ** attempt);
           }
         }
-        const evidence = clientEvidence(entry.groups.map(group => ({ ...group, image: group.view?.image ?? group.image })));
-        let image = evidence.tiles[0].image;
-        if (evidence.tiles.length > 1) {
-          if (!immediate && entry.composite && !missingRetried) await entry.composite.ready;
-          image = (!missingRetried ? entry.composite?.image : null) ?? (immediate ? null :
-            await combineClientImages(evidence.tiles, evidence.viewport).catch(() => null)) ??
-            evidence.tiles.find(tile => tile.image)?.image;
-        }
-        if (stopped || entry.preparing !== attempt) return;
-        entry.body = payload(entry, evidence, image);
-        remember();
       }
-      entry.sending = true;
-      const result = await send(entry.body);
-      saved(result.note);
-      outbox.delete(entry.id);
-      remember();
-      const marks = entry.groups?.flatMap(group => group.marks) ?? [];
-      preview.clearCaptured({ strokes: marks.filter(mark => mark.type === 'stroke').map(mark => mark.id),
-        labels: marks.filter(mark => mark.type === 'text').map(mark => mark.id) });
-      savedLabel = result.note.before ? 'Saved with snapshot' : 'Saved without a snapshot';
-      clearTimeout(savedTimer);
-      savedTimer = setTimeout(() => { savedLabel = undefined; showStatus(); }, 4000);
-    } catch (error) {
-      if ([401, 403, 404].includes(error?.status)) {
-        stopped = true;
-        batcher.undo();
-        clearTimeout(savedTimer);
-        outbox.clear();
-        remember();
-        onUnavailable(error.status === 401 || error.status === 403);
-      } else if (entry.preparing === attempt) entry.failed = true;
-    } finally {
-      if (entry.preparing === attempt) {
-        entry.preparing = undefined;
-        entry.sending = false;
-        showStatus();
-      }
-    }
+    })();
+    try { await drainPromise; } finally { drainPromise = undefined; paint(); }
   }
-
-  function sendOutstanding(immediate = false) {
-    for (const entry of outbox.values()) void submit(entry, immediate);
-  }
-
-  undo.onclick = () => {
-    const ids = [...markViews.keys()];
-    markViews.clear();
-    views.clear();
-    composite = undefined;
-    captureFailed = false;
-    captureMessage = '';
-    batcher.undo();
-    preview.clearCaptured({ strokes: ids, labels: ids });
-    clearLive();
-    document.querySelector('#client-controls [aria-pressed="true"]')?.focus({ preventScroll: true });
-  };
-  undo.onpointerdown = event => event.preventDefault();
-  retry.onclick = () => sendOutstanding();
-  async function captureAndSave(switchToBrowse = false) {
-    const { key, viewport } = preview.clientView();
-    const view = views.get(key);
-    if (!view) {
-      captureMessage = 'The preview changed. Undo and mark this view again to capture it.';
-      captureFailed = true;
-      return showStatus();
-    }
-    capturing = true;
-    captureMessage = 'Choose This Tab';
-    showStatus();
-    try {
-      const image = await capturePreview(viewport);
-      if (stopped || views.get(key) !== view) return;
-      if (preview.clientView().key !== key) throw Error('The preview changed. Mark this view again to capture it.');
-      const toDataUrl = (await snapshots)?.webpDataUrl ?? (await import('./snapshot-encoding.js')).webpDataUrl;
-      const url = await toDataUrl(image.blob);
-      if (stopped || views.get(key) !== view) return;
-      view.image = { url, width: image.width, height: image.height };
-      captureFailed = false;
-      captureMessage = '';
-      batcher.flushNow(false);
-      if (switchToBrowse) preview.setMode('browse');
-    } catch (error) {
-      captureFailed = true;
-      captureMessage = error.message;
-    } finally { capturing = false; showStatus(); }
-  }
-  if (capturePreview) {
-    capture.onclick = () => captureAndSave(false);
-    saveNote.onclick = () => { captureFailed = false; captureMessage = ''; batcher.flushNow(false); };
-  }
-  function background() {
-    batcher.flushNow();
-    sendOutstanding(true);
-  }
-
-  return {
-    mark, update,
-    browse() {
-      if (capturePreview && seconds != null) {
-        if (!capturing) void captureAndSave(true);
-        return false;
-      }
-      batcher.flushNow(false);
-    },
-    includesInDraft: mark => ![...outbox.values()].some(entry => entry.ids?.has(mark.id)),
-    start(key) {
-      storageKey = key + '.client-outbox';
-      try {
-        for (const entry of JSON.parse(sessionStorage.getItem(storageKey) || '[]')) outbox.set(entry.id, entry);
-      } catch {}
-      const restored = preview.draftAnnotations();
-      if (restored.length) {
-        const current = preview.clientView?.();
-        const view = { key: current?.key, viewport: restored.find(mark => mark.viewport)?.viewport ?? preview.viewport(), scroll: current?.scroll };
-        if (view.key) views.set(view.key, view);
-        for (const mark of restored) markViews.set(mark.id, view);
-      }
+  async function transitionToBrowse({ image: chosen, skipCapture = false, sendToAi = false } = {}) {
+    if (stopped) return false;
+    if (committing) return committing;
+    getCanvas()?.finish();
+    preview.finishInput();
+    if (!dirty()) {
+      useBrowse();
       update();
-      sendOutstanding();
-      document.addEventListener('visibilitychange', () => {
-        if (document.visibilityState === 'hidden') {
-          if (!capturePreview) { batcher.flushNow(false); sendOutstanding(false); }
-        } else sendOutstanding();
-      });
-      window.addEventListener('pagehide', background);
-      window.addEventListener('online', () => sendOutstanding());
-    },
-    stop(options) {
-      stopped = true;
-      batcher.undo();
-      clearTimeout(savedTimer);
-      if (options?.clearOutbox) {
-        outbox.clear();
-        remember();
-        savedLabel = undefined;
-      }
+      return true;
     }
-  };
+    persistDraft();
+    phase = phaseNames.committing;
+    const marks = tracks();
+    const current = preview.clientView();
+    const viewport = current.viewport;
+    const data = { viewport, strokes: preview.drawing(undefined, true), textAnnotations: preview.textAnnotations(false, true) };
+    const canvas = getCanvas()?.freeze() || { route_path: draftRoute || getRoute(), ops: [], shapes: [],
+      view: { ...viewport, scrollX: current.scroll?.x || 0, scrollY: current.scroll?.y || 0 } };
+    const text = (getText().trim() || data.textAnnotations.map(label => label.text).join('\n') ||
+      canvas.ops.map(op => op.shape?.props.text).filter(Boolean).join('\n') || 'Review the marked areas.').slice(0, 500);
+    const id = crypto.randomUUID();
+    const body = { ...data, text, author: author(), operationId: id };
+    if (sendToAi) body.sendToAi = true;
+    const hasCanvas = !!getCanvas();
+    if (managed() || hasCanvas) Object.assign(body, { commit_id: id, canvas_ops: canvas.ops, route_path: canvas.route_path });
+    const firstShape = canvas.ops.find(op => op.shape)?.shape;
+    const position = data.textAnnotations[0]?.position || data.strokes[0]?.points[0] ||
+      (firstShape ? [firstShape.x, firstShape.y].map(n => Math.max(0, Math.min(100, n))) : [50, 50]);
+    // Start capture in the Browse click's user activation before yielding for other work.
+    $('preview-wrap').classList.add('capturing-draft');
+    let capture;
+    try {
+      capture = chosen || (!skipCapture && canvas.matchesView !== false && viewport.width && viewport.height &&
+        (preview.canSnapshot() ? preview.takeSnapshot({ point: position }) : capturePreview?.(viewport, position)));
+    } catch { /* A synchronous capture failure still allows markup to be shared. */ }
+    committing = (async () => {
+      let image;
+      try {
+        const source = await capture;
+        if (source) image = await composite(source, canvas, data, managed());
+      } catch { /* Feedback can still be shared when the browser cannot capture the site. */ }
+      if (stopped) return false;
+      if (image) {
+        body.canvas_composited = true;
+        const snapshots = await storage;
+        try {
+          body.snapshot = await snapshots.prepareSnapshot(image, managed());
+        } catch { body.canvas_composited = false; }
+      }
+      if (managed() || hasCanvas) {
+        body.pin = pinFor(body, { ...current, page: canvas.route_path }, position);
+        if (image?.visual_patch) body.pin.visual_patch = image.visual_patch;
+      }
+      const entry = { id, order: ++nextOrder, body, canvas: { ops: canvas.ops, route_path: canvas.route_path } };
+      queue.set(id, entry);
+      // Keep a recoverable copy synchronously before removing the active draft.
+      void remember(entry);
+      getCanvas()?.accepted(entry.canvas);
+      const ids = marks.map(mark => mark.id);
+      preview.clearCaptured({ strokes: ids, labels: ids });
+      clearText('');
+      recovered = false;
+      useBrowse();
+      return true;
+    })();
+    paint();
+    try { return await committing; }
+    finally {
+      committing = undefined;
+      $('preview-wrap').classList.remove('capturing-draft');
+      update();
+      if (!stopped) void drain();
+    }
+  }
+
+  async function start(id) {
+    namespace = id;
+    const stored = await (await storage).listPendingCommits(id).catch(() => []);
+    for (const item of stored) queue.set(item.id, item);
+    try {
+      for (let i = 0; i < sessionStorage.length; i++) {
+        const name = sessionStorage.key(i);
+        if (name?.startsWith('sitenote.pending:' + id + ':')) {
+          const entry = JSON.parse(sessionStorage.getItem(name));
+          queue.set(entry.id, entry);
+        }
+      }
+    } catch {}
+    const ordered = [...queue.values()].sort((a, b) => (a.order || 0) - (b.order || 0));
+    queue.clear();
+    for (const item of ordered) {
+      nextOrder = Math.max(nextOrder, item.order || 0);
+      queue.set(item.id, item);
+      if (item.canvas) getCanvas()?.accepted(item.canvas);
+    }
+    const route = await localGet('unsaved_route:' + id);
+    const previous = route && await localGet(routeKey(route));
+    if (previous && !stopped) {
+      recovered = true;
+      draftRoute = route;
+      if (route !== getRoute()) preview.navigate(route);
+      if (previous.annotations?.length) preview.restoreDraft({ annotations: previous.annotations });
+      clearText(previous.text || '');
+      if (previous.canvas?.changes?.length || previous.canvas?.inline) getCanvas()?.restore(previous.canvas);
+      else preview.setMode(previous.legacyMode === 'marker' ? 'marker' : 'text', true);
+    } else if (dirty()) {
+      recovered = true;
+      preview.setMode('text', true);
+    }
+    update();
+    if (queue.size) void drain();
+  }
+
+  async function resolveBlocked(reopen) {
+    const entry = [...queue.values()].find(item => item.blocked);
+    if (!entry || restoring || committing || (reopen && dirty())) return;
+    if (!reopen && !confirm('Discard this failed save from this browser?')) return;
+    restoring = true;
+    paint();
+    const editor = getCanvas();
+    try {
+      if (reopen) {
+        const route = entry.canvas?.route_path || getRoute();
+        if (editor && entry.canvas?.ops.length && await editor.reopen(entry.canvas)) {
+          notify('Recovered conflicting drawings as copies.');
+        }
+        preview.restoreDraft({ strokes: entry.body.strokes || [], textAnnotations: entry.body.textAnnotations || [] });
+        clearText(entry.body.text);
+        draftRoute = route;
+        localSet('unsaved_route:' + namespace, route);
+        recovered = true;
+        if (!entry.canvas?.ops.length) preview.setMode('text', true);
+      }
+      editor?.dropPending(entry.canvas);
+      queue.delete(entry.id);
+      await remember(entry, true);
+      if (!reopen) void editor?.refresh();
+    } catch (error) {
+      notify(error.message);
+    } finally {
+      restoring = false;
+      update();
+      if (!queue.has(entry.id)) void drain();
+    }
+  }
+  function draftText() {
+    const canvas = getCanvas()?.draft();
+    return [...new Set([getText().trim(), ...[...queue.values()].map(entry => entry.body.text),
+      ...tracks().filter(mark => mark.type === 'text').map(mark => mark.text),
+      canvas?.inline?.text, ...(canvas?.changes || []).map(([, shape]) => shape?.props.text)].filter(Boolean))].join('\n\n');
+  }
+  function legacyUndo() {
+    if (undoingLegacy || !['marker', 'text'].includes(preview.mode())) return false;
+    const mark = tracks().at(-1);
+    if (!mark) return false;
+    undoingLegacy = true;
+    preview.clearCaptured({ strokes: [mark.id], labels: [mark.id] });
+    undoingLegacy = false;
+    update();
+    return true;
+  }
+  async function exportEvidence() {
+    getCanvas()?.finish();
+    preview.finishInput();
+    const pending = [...queue.values()].findLast(entry => entry.body.snapshot)?.body.snapshot;
+    if (!dirty()) return pending;
+    const viewport = preview.viewport();
+    if (!viewport.width || !viewport.height) return pending;
+    const canvas = getCanvas()?.freeze() || { view: viewport, shapes: [] };
+    const legacy = { strokes: preview.drawing(), textAnnotations: preview.textAnnotations() };
+    if (getText().trim()) legacy.textAnnotations.push({ text: getText().trim(), position: [5, 8] });
+    // The expired invitation may no longer be able to load the underlying site.
+    const image = await composite(null, canvas, legacy, managed());
+    return { ...(await (await storage).prepareSnapshot(image, managed())), markupOnly: true };
+  }
+  discard.onclick = () => discardDraft();
+  retry.onclick = () => void drain();
+  recover.onclick = () => void resolveBlocked(true);
+  dismiss.onclick = () => void resolveBlocked(false);
+  window.addEventListener('online', drain);
+  window.addEventListener('pagehide', persistDraft);
+  return { start, mark: update, update, begin: update, dirty, discard: discardDraft, browse: transitionToBrowse, draftText,
+    legacyUndo, phase: () => phase, exportEvidence,
+    evidencePending(value) { evidencePending = value; paint(); },
+    stop() { persistDraft(); stopped = true; paint(); window.removeEventListener('online', drain); } };
 }

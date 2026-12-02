@@ -1,4 +1,6 @@
-function createPreview({ changed, moved, resized, notify, health, editingText, liveChanged, clientMark, clientBrowse }) {
+function createPreview({ changed, moved, resized, notify, health, editingText, liveChanged, clientMark, clientBrowse,
+  beforeViewChange = action => action(), canEdit = () => true, notebook = () => false,
+  startDrawing, drawingTool, drawingDraft, clearDrawing, restoreDrawing }) {
   const canvas = document.getElementById('canvas');
   const frame = document.getElementById('preview');
   const wrap = document.getElementById('preview-wrap');
@@ -49,11 +51,12 @@ function createPreview({ changed, moved, resized, notify, health, editingText, l
     });
   }
 
-  async function takeSnapshot({ preserve = false } = {}) {
+  async function takeSnapshot({ preserve = false, point } = {}) {
     await waitForHook();
     if (!canSnapshot()) return null;
     const id = crypto.randomUUID();
     const current = generation;
+    const managed = notebook();
     return new Promise(resolve => {
       const finish = image => {
         clearTimeout(timer);
@@ -66,13 +69,13 @@ function createPreview({ changed, moved, resized, notify, health, editingText, l
         if (event.source !== frame.contentWindow || event.origin !== 'null' ||
             event.data?.type !== 'scopeshield:snapshot-result' || event.data.id !== id) return;
         const image = event.data.image;
-        finish(image && typeof image.url === 'string' && image.url.length <= 163863 &&
+        finish(image && typeof image.url === 'string' && image.url.length <= (managed ? 699080 : 163863) &&
           /^data:image\/webp;base64,[A-Za-z0-9+/]+={0,2}$/.test(image.url) &&
           Number.isInteger(image.width) && Number.isInteger(image.height) &&
-          image.width > 0 && image.height > 0 && Math.max(image.width, image.height) <= 1280 ? image : null);
+          image.width > 0 && image.height > 0 && Math.max(image.width, image.height) <= (managed ? 1440 : 1280) ? image : null);
       }
       window.addEventListener('message', receive);
-      tell('snapshot', { id, preserve });
+      tell('snapshot', { id, preserve, kind: managed ? 'context' : 'legacy', point });
     });
   }
   function canDraw() { return available() && !!context; }
@@ -127,7 +130,10 @@ function createPreview({ changed, moved, resized, notify, health, editingText, l
 
   function update() {
     const marker = mode === 'marker';
-    const textMode = mode === 'text' && available();
+    const textMode = (mode === 'text' || mode === 'pin') && available();
+    const vector = mode === 'vector' && drawingTool?.();
+    const markSelected = marker || vector === 'draw';
+    const textSelected = (mode === 'text' && textMode) || vector === 'text';
     const markerInput = marker && !frame.hidden;
     const drawing = marker && canDraw();
     wrap.classList.toggle('annotating', mode !== 'browse');
@@ -135,12 +141,12 @@ function createPreview({ changed, moved, resized, notify, health, editingText, l
     canvas.classList.toggle('marker-input', markerInput);
     canvas.classList.toggle('drawing', drawing);
     canvas.classList.toggle('visible', markerInput || strokes().length > 0);
-    controls('marker').setAttribute('aria-pressed', String(marker));
+    controls('marker').setAttribute('aria-pressed', String(markSelected));
     controls('browse').setAttribute('aria-pressed', String(mode === 'browse'));
-    controls('text-mode').setAttribute('aria-pressed', String(textMode));
+    controls('text-mode').setAttribute('aria-pressed', String(textSelected));
     controls('text-mode').disabled = !available();
     if (client) {
-      for (const [id, selected] of [['client-browse', mode === 'browse'], ['client-mark', marker], ['client-text', textMode]]) {
+      for (const [id, selected] of [['client-browse', mode === 'browse'], ['client-mark', markSelected], ['client-text', textSelected]]) {
         controls(id).setAttribute('aria-pressed', String(selected));
       }
       controls('client-mark').disabled = controls('client-text').disabled = !available();
@@ -160,7 +166,7 @@ function createPreview({ changed, moved, resized, notify, health, editingText, l
     }
     const visible = visibleStrokes().length;
     const draftLabels = text.draft().length;
-    const hasMarks = strokes().length || draftLabels || canvasNotes.length;
+    const hasMarks = strokes().length || draftLabels || canvasNotes.length || drawingDraft?.();
     if (hasMarks) cleared = undefined;
     const clearButton = controls('clear-canvas');
     clearButton.disabled = !hasMarks && !cleared;
@@ -345,7 +351,7 @@ function createPreview({ changed, moved, resized, notify, health, editingText, l
         if (!checkKeys.has(id) || !Array.isArray(point) || point.length !== 2 ||
             !point.every(n => Number.isFinite(n) && Math.abs(n) < 100000) ||
             !Array.isArray(size) || size.length !== 2 || !size.every(n => Number.isFinite(n) && n > 0 && n <= 100000)) continue;
-        matched.set(id, { point, size });
+        matched.set(id, { point, size, match_state: entry.match_state || 'exact', confidence: entry.confidence ?? 1 });
       }
       liveChanged();
       return;
@@ -406,11 +412,12 @@ function createPreview({ changed, moved, resized, notify, health, editingText, l
     changed();
   }
 
-  function setMode(next) {
+  function setMode(next, internal = false) {
+    if (!internal && next !== 'browse' && !canEdit()) return;
     finishStroke();
-    if (next !== 'text') text.finish();
+    if (next !== 'text' && next !== 'pin') text.finish();
     if (next === 'marker' && mode !== 'marker') tell('clear-selection');
-    if (client && next === 'browse' && mode !== 'browse' && clientBrowse() === false) return;
+    if (!internal && next === 'browse' && clientBrowse?.() === false) return;
     mode = next;
     update();
     moved();
@@ -489,13 +496,14 @@ function createPreview({ changed, moved, resized, notify, health, editingText, l
       shownNote = previous.shownNote;
       hiddenNotes = previous.hiddenNotes;
       text.restore(previous.labels, sameView);
+      if (previous.drawing) restoreDrawing?.(previous.drawing);
       restoreAnchors();
       update();
       changed();
       liveChanged();
       return;
     }
-    const previous = { strokes: strokes(), labels: text.draft(), shownNote, generation, hiddenNotes };
+    const previous = { strokes: strokes(), labels: text.draft(), shownNote, generation, hiddenNotes, drawing: clearDrawing?.() };
     canvasNotes = [];
     shownNote = undefined;
     clear();
@@ -515,20 +523,29 @@ function createPreview({ changed, moved, resized, notify, health, editingText, l
   wrap.addEventListener('pointerdown', () => tell('scroll-now'));
   wrap.addEventListener('wheel', event => { if (client && !relayed && mode !== 'browse') event.preventDefault(); }, { passive: false });
   controls('marker-cancel').onclick = () => { setMode('browse'); controls('browse').focus(); };
-  controls('marker').onclick = () => setMode('marker');
+  controls('marker').onclick = () => {
+    if (!startDrawing?.('draw')) setMode('marker');
+  };
   controls('browse').onclick = () => setMode('browse');
   controls('text-mode').onclick = () => {
     editingText();
+    if (startDrawing?.('text')) return;
     setMode('text');
     text.focus();
   };
   controls('client-browse').onclick = controls('browse').onclick;
   controls('client-mark').onclick = controls('marker').onclick;
   controls('client-text').onclick = controls('text-mode').onclick;
-  controls('refresh').onclick = load;
+  controls('refresh').onclick = () => beforeViewChange(load);
   controls('viewport-size').onchange = event => {
-    wrap.classList.toggle('mobile', event.target.value === 'mobile');
-    resize();
+    const control = event.target;
+    const next = control.value;
+    control.value = wrap.classList.contains('mobile') ? 'mobile' : 'fit';
+    beforeViewChange(() => {
+      control.value = next;
+      wrap.classList.toggle('mobile', next === 'mobile');
+      resize();
+    });
   };
 
   function setSource(next, isRelayed) {
@@ -585,8 +602,23 @@ function createPreview({ changed, moved, resized, notify, health, editingText, l
     });
   }
 
-  return { frame, viewport, setSource, setMode, drawing, takeSnapshot, canSnapshot, generation: () => generation,
-    enableClient() { client = true; setMode('browse'); },
+  return { frame, viewport, setSource, setMode, drawing, takeSnapshot, canSnapshot, update, focusText: text.focus, generation: () => generation,
+    mode: () => mode,
+    finishInput() { finishStroke(); text.finish(); },
+    navigate(route) {
+      if (!relayed || !url || !/^\/(?![\/\\])/.test(route)) return false;
+      const base = new URL(url, location.href);
+      const prefix = /^\/preview\/[\w-]+\//.exec(base.pathname)?.[0];
+      if (!prefix) return false;
+      const destination = new URL(prefix.slice(0, -1) + route, base);
+      if (destination.origin !== base.origin || !destination.pathname.startsWith(prefix)) return false;
+      if (destination.href === frame.src) return true;
+      ready = false;
+      invalidate();
+      frame.src = destination.href;
+      return true;
+    },
+    enableClient() { client = true; setMode('browse', true); },
     clientView() {
       const view = viewport();
       return { key: `${generation}:${scrollRevision}:${view.width}:${view.height}`, viewport: view, scroll: relayed ? { ...scroll, page } : undefined };

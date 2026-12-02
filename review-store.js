@@ -1,5 +1,6 @@
 const fs = require('node:fs');
 const { createStore, schema, snapshotSchema, snapshotInsert } = require('./review-model');
+const { createCanvasStore } = require('./src/canvas-store.mjs');
 
 function openStore(file) {
   const { DatabaseSync } = require('node:sqlite');
@@ -21,24 +22,46 @@ function openStore(file) {
       throw error;
     }
   }
-  return createStore({
+  let afterCommit;
+  function transactionSync(work) {
+    if (afterCommit) return work();
+    database.exec('BEGIN IMMEDIATE');
+    const callbacks = afterCommit = [];
+    let result;
+    try {
+      result = work();
+      database.exec('COMMIT');
+    } catch (error) {
+      database.exec('ROLLBACK');
+      throw error;
+    } finally { afterCommit = undefined; }
+    for (const publish of callbacks) publish();
+    return result;
+  }
+  const sql = {
+    exec(query, ...params) {
+      if (/^\s*CREATE\b/i.test(query)) return database.exec(query);
+      const statement = database.prepare(query);
+      if (/^\s*SELECT\b/i.test(query)) return { toArray: () => statement.all(...params), one: () => statement.get(...params) };
+      return statement.run(...params);
+    }
+  };
+  const canvas = createCanvasStore({ sql, transactionSync });
+  const store = createStore({
     sessions: () => database.prepare('SELECT owner, payload FROM sessions').all(),
     readImage: (id, noteId) => database.prepare('SELECT data FROM review_snapshots WHERE id = ? AND note_id = ?').get(id, noteId)?.data,
     write(owner, payload, image, deletedNoteId) {
       if (!image && !deletedNoteId) return write.run(owner, payload);
-      database.exec('BEGIN IMMEDIATE');
-      try {
+      transactionSync(() => {
         if (image) database.prepare(snapshotInsert.replace('snapshots', 'review_snapshots')).run(
           image.id, image.noteId, image.kind, 'image/webp', image.width, image.height, image.bytes);
         if (deletedNoteId) database.prepare('DELETE FROM review_snapshots WHERE note_id = ?').run(deletedNoteId);
         write.run(owner, payload);
-        database.exec('COMMIT');
-      } catch (error) {
-        database.exec('ROLLBACK');
-        throw error;
-      }
-    }
+      });
+    },
+    afterCommit(publish) { if (afterCommit) afterCommit.push(publish); else publish(); }
   });
+  return { ...store, canvas, transactionSync };
 }
 
 module.exports = { ...require('./review-model'), openStore };

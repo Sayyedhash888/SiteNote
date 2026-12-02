@@ -35,9 +35,9 @@ async function openAction(type, note, opener, { automatic = false, text } = {}) 
   const isCapture = captureAction(type);
   const fromDraft = pending[action.pendingKey];
   const labels = {
-    add: ['Send a note', state.local ?
+    add: [(state.notebookId || canvasEditor?.isDirty()) ? 'Attach preview evidence' : 'Send a note', state.local ?
       'Sending saves your note and attempts to capture only the visible website preview.' :
-      'Send your note as is, or attach a cropped image of the page.', 'Send note'],
+      'Send your note as is, or attach a cropped image of the page.', (state.notebookId || canvasEditor?.isDirty()) ? 'Browse & share' : 'Send note'],
     fixed: [note?.status === 'fixed' ? 'Attach after snapshot' : 'Mark fixed',
       'Capture the updated page so reviewers can see the fix.',
       state.mode === 'solo' ? 'Save fix evidence' : 'Send for approval'],
@@ -110,7 +110,8 @@ async function openAction(type, note, opener, { automatic = false, text } = {}) 
 function updateConfirm() {
   const confirm = $('confirm-action');
   if (!saving && action?.type === 'add') {
-    confirm.textContent = action.allowMissingSnapshot && !fileUrl && !candidate ? 'Send without snapshot' : 'Send note';
+    confirm.textContent = (state.notebookId || canvasEditor?.isDirty()) ? 'Browse & share' :
+      action.allowMissingSnapshot && !fileUrl && !candidate ? 'Send without snapshot' : 'Send note';
   }
   $('capture-tools').inert = $('feedback-section').inert = $('reviewer-name-field').inert = saving;
   $('snapshot-file').disabled = !!action?.capturing || !!action?.restoring;
@@ -156,7 +157,9 @@ function primeBeforeSnapshot() {
   beforeCapture = undefined;
   const viewport = preview.viewport();
   if (preview.canSnapshot() && viewport.width && viewport.height) {
-    beforeCapture = { generation: preview.generation(), context: captureContext('add', viewport), image: preview.takeSnapshot() };
+    const context = captureContext('add', viewport);
+    const point = context.textAnnotations[0]?.position || context.strokes[0]?.points[0] || [50, 50];
+    beforeCapture = { generation: preview.generation(), context, image: preview.takeSnapshot({ point }) };
   }
 }
 
@@ -175,7 +178,8 @@ async function automaticEvidence(type, context) {
   // A viewport change or a still-loading iframe can invalidate the first attempt.
   for (let attempt = 0; attempt < 2; attempt++) {
     context = captureContext(type);
-    const image = await preview.takeSnapshot();
+    const point = context.textAnnotations[0]?.position || context.strokes[0]?.points[0] || [50, 50];
+    const image = await preview.takeSnapshot({ point });
     if (image && screenshots.matches(image.width, image.height, context.viewport)) return { image, context };
     if (!attempt) await new Promise(resolve => setTimeout(resolve, 250));
   }
@@ -314,6 +318,15 @@ $('apply-crop').onclick = async () => {
 
 async function submitAction() {
   if (saving || !action || $('confirm-action').disabled) return;
+  if (action.type === 'add' && (state.notebookId || canvasEditor?.isDirty()) && clientReview) {
+    const image = candidate?.image;
+    const sendToAi = action.opener === $('send-note-to-ai');
+    if (action.text && !draftNoteText()) setDraftText(action.text);
+    noteDialog.close();
+    setNotesOpen(false);
+    await clientReview.browse({ image, sendToAi });
+    return;
+  }
   const { type, note, pendingKey, automatic, opener, text } = action;
   const sendToAi = type === 'add' && opener === $('send-note-to-ai');
   const details = type === 'add' ? { text: text ?? draftNoteText() } : { status: type, version: note.version };
@@ -348,7 +361,19 @@ async function submitAction() {
       }
       if (terminated) return;
       if (image) {
-        const snapshot = await (await localSnapshots).prepareSnapshot(image);
+        if (canvasEditor && !image.composited) {
+          const canvas = canvasEditor.freeze();
+          if (canvas.matchesView && canvas.shapes.length) {
+            const { compositeEvidence } = await import('./canvas-render.mjs');
+            const rendered = await compositeEvidence(image, canvas.view, canvas.shapes, canvas.pins,
+              { strokes: context.strokes, textAnnotations: context.textAnnotations || [] }).catch(() => null);
+            if (rendered) {
+              image = { ...rendered, id: image.id, composited: true };
+              if (type === 'add') details.canvas_composited = true;
+            }
+          }
+        }
+        const snapshot = await (await localSnapshots).prepareSnapshot(image, !!state.notebookId);
         details.snapshot = snapshot;
         if (candidate?.image === image) image.id = snapshot.id;
       } else if (action.retryDraft) details.snapshot = action.retryDraft.snapshot;
@@ -374,7 +399,7 @@ async function submitAction() {
     const body = { ...details, operationId: operationId && signature(details) === signature(previous) ? operationId : newId() };
     pending[pendingKey] = { ...body, markIds: context?.markIds, snapshotDataRequired: !!body.snapshot?.data };
     persist();
-    const result = await api(reviewApi + '/notes' + (note ? '/' + note.id : ''), body);
+    const result = await sendReviewNote(body, note?.id);
     if (terminated) return;
     delete pending[pendingKey];
     if (type === 'add') {
@@ -394,6 +419,7 @@ async function submitAction() {
     statusMessage(sendToAi ? aiDeliveryMessage(result) :
       ({ add: details.snapshot ? 'Note saved.' : 'Note saved without a snapshot.', fixed: 'Fix saved and ready for review.', approved: 'Approval saved.', open: 'Note reopened.' })[type]);
     refreshState();
+    if (state.notebookId) notebooks?.changed(state.notebookId);
   } catch (error) {
     if (terminated) return;
     if (error.status === 409 && error.note) {

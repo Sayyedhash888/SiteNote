@@ -192,9 +192,60 @@ if (typeof window !== 'undefined') (() => {
     if (target && targetKey(target) === key && targetContext(target) === context) return target;
   }
 
+  function findNotebookTarget(witness) {
+    const legacy = findTarget(witness);
+    if (legacy || !witness.notebookPin) return legacy && { target: legacy, match_state: 'exact', confidence: 1 };
+    if (witness.page && witness.page !== currentPage()) return;
+    const dom = witness.dom_context;
+    if (!dom?.tag || !/^[a-z][a-z0-9-]*$/.test(dom.tag)) return;
+    const normalize = value => (value || '').normalize('NFKC').toLowerCase().trim().replace(/\s+/g, ' ').slice(0, 200);
+    const text = normalize(dom.text);
+    const aria = normalize(dom.attributes?.['aria-label']);
+    const pairs = new Map();
+    for (let i = 1; i < text.length; i++) {
+      const pair = text.slice(i - 1, i + 1);
+      pairs.set(pair, (pairs.get(pair) || 0) + 1);
+    }
+    function similarity(target) {
+      const other = normalize(target.innerText);
+      if (text === other) return text ? 1 : 0;
+      if (text.length < 2 || other.length < 2) return 0;
+      const remaining = new Map(pairs);
+      let matches = 0;
+      for (let i = 1; i < other.length; i++) {
+        const pair = other.slice(i - 1, i + 1);
+        if (remaining.get(pair) > 0) { matches++; remaining.set(pair, remaining.get(pair) - 1); }
+      }
+      return 2 * matches / (text.length + other.length - 2);
+    }
+    for (const attribute of ['id', 'data-testid', 'data-test', 'data-sitenote-anchor', 'selector']) {
+      const value = attribute === 'selector' ? dom.selector : dom.attributes?.[attribute];
+      if (!value) continue;
+      let target;
+      try { target = document.querySelector(attribute === 'selector' ? value : '[' + attribute + '="' + CSS.escape(value) + '"]'); }
+      catch { continue; }
+      if (target?.localName === dom.tag && (text ? similarity(target) >= .85 :
+          attribute !== 'selector' || (!!aria && normalize(target.getAttribute('aria-label')) === aria))) {
+        return { target, match_state: 'exact', confidence: 1 };
+      }
+    }
+    if (!text && !aria) return;
+    let best;
+    for (const target of Array.from(document.getElementsByTagName(dom.tag)).slice(0, 800)) {
+      const rect = target.getBoundingClientRect();
+      if (!rect.width || !rect.height) continue;
+      const score = aria && normalize(target.getAttribute('aria-label')) === aria ? 1 : similarity(target);
+      if (score < .7) continue;
+      const distance = Math.hypot(rect.left - dom.bounding_box.x, rect.top - dom.bounding_box.y);
+      if (!best || score > best.score || (score === best.score && distance < best.distance)) best = { target, score, distance };
+    }
+    if (best) return { target: best.target, match_state: 'reanchored', confidence: .75 + .19 * best.score };
+  }
+
   function resolveLiveTarget(witness) {
-    const target = findTarget(witness);
-    if (!target) return;
+    const located = findNotebookTarget(witness);
+    if (!located) return;
+    const { target, ...match } = located;
     const { id, offset } = witness;
     const rect = target.getBoundingClientRect();
     if (!rect.width || !rect.height) return;
@@ -207,7 +258,7 @@ if (typeof window !== 'undefined') (() => {
         isVisibleAt(target, (left + right) / 2, top + (bottom - top) * position))) return;
     }
     return { id, point: [x / innerWidth * 100, y / innerHeight * 100].map(rounded),
-      size: [rect.width, rect.height].map(rounded) };
+      size: [rect.width, rect.height].map(rounded), ...match };
   }
 
   function validTarget(target) {
@@ -219,7 +270,7 @@ if (typeof window !== 'undefined') (() => {
 
   if (parentWindow === window) {
     window.siteNoteLocateEvidence = witness => {
-      const target = findTarget(witness);
+      const target = findNotebookTarget(witness)?.target;
       if (!target) return false;
       target.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' });
       return !!resolveLiveTarget(witness);
@@ -232,9 +283,12 @@ if (typeof window !== 'undefined') (() => {
     if (notebookOrigin && event.origin !== notebookOrigin) return;
     if (event.data.type === 'scopeshield:snapshot') {
       if (typeof event.data.id !== 'string') return;
-      const { id } = event.data;
+      const { id, point } = event.data;
+      const kind = event.data.kind === 'context' ? 'context' : 'legacy';
       loadSnapshot()
-        .then(module => module.viewportSnapshot(undefined, { preserveScroll: watchScroll && event.data.preserve === true }))
+        .then(module => module.viewportSnapshot(undefined, { preserveScroll: watchScroll && event.data.preserve === true,
+          kind, point: kind === 'context' && Array.isArray(point) && point.length === 2 &&
+            point.every(n => Number.isFinite(n) && n >= 0 && n <= 100) ? point : undefined }))
         .catch(() => null)
         .then(image => parentWindow.postMessage({ type: 'scopeshield:snapshot-result', id, image }, event.origin));
       return;
@@ -344,7 +398,7 @@ if (typeof window !== 'undefined') (() => {
     }
     if (check && pendingFocus) {
       const { target: witness, until } = pendingFocus;
-      const target = findTarget(witness);
+      const target = findNotebookTarget(witness)?.target;
       if (target?.getClientRects().length && pendingFocus.scrolled !== target) {
         pendingFocus.scrolled = target;
         target.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' });

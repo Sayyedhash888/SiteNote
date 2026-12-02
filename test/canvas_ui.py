@@ -1,0 +1,261 @@
+"""Run against a local Worker. This test includes a 31-second private drafting check."""
+import json
+import os
+import secrets
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+from uuid import uuid4
+
+from playwright.sync_api import expect, sync_playwright
+
+
+class CanvasReviewTest(unittest.TestCase):
+    def setUp(self):
+        self.origin = os.getenv("SITENOTE_TEST_ORIGIN", "http://127.0.0.1:8787")
+        self.browser = self.enterContext(sync_playwright()).chromium.launch()
+        self.addCleanup(self.browser.close)
+        self.owner = self.browser.new_page(viewport={"width": 1340, "height": 900})
+        self.client = self.browser.new_page(viewport={"width": 1060, "height": 820})
+        self.client.on("dialog", lambda dialog: dialog.accept())
+        self.errors = []
+        for page in (self.owner, self.client):
+            page.on("pageerror", lambda error: self.errors.append(str(error)))
+
+    def notebook(self, source, mode="client_review"):
+        self.dev_key = "sn_dev_" + secrets.token_urlsafe(32)
+        response = self.owner.request.post(self.origin + "/api/notebooks/open-or-create",
+                                           headers={"Authorization": "Bearer " + self.dev_key,
+                                                    "Idempotency-Key": str(uuid4())},
+                                           data={"project_name": "Canvas " + uuid4().hex[:8], "mode": mode,
+                                                 "preview_source": source, "raw_source": "https://example.com/example"})
+        self.assertEqual(response.status, 200, response.text())
+        self.room = response.json()
+        return self.room
+
+    def open_party(self, role, page):
+        path = "/owner/" if role == "owner" else "/r/"
+        page.goto(self.origin + path + self.room[role], wait_until="networkidle")
+        expect(page.locator("[data-tool=draw]")).to_be_visible()
+        expect(page.frame_locator("#preview").get_by_text("Canvas preview fixture")).to_be_visible(timeout=15000)
+
+    def load_shapes(self, route="/"):
+        return self.owner.request.get(self.origin + "/api/notebooks/" + self.room["notebook_id"] + "/canvas",
+                                      params={"route": route},
+                                      headers={"Authorization": "Bearer " + self.room["owner"]}).json()["shapes"]
+
+    def notes(self):
+        return self.owner.request.get(self.origin + "/api/session/" + self.room["owner"]).json()["notes"]
+
+    def drag(self, page, x, y, xp, yp):
+        box = page.locator(".shape-canvas").bounding_box()
+        page.mouse.move(box["x"] + x, box["y"] + y)
+        page.mouse.down()
+        page.mouse.move(box["x"] + xp, box["y"] + yp, steps=9)
+        page.mouse.up()
+
+    def tool(self, page, key):
+        button = page.locator("[data-tool=" + key + "]")
+        if not button.is_visible():
+            page.get_by_role("button", name="More drawing tools").click()
+        button.click()
+
+    def test_private_drafts_composite_capture_all_shapes_and_per_actor_undo(self):
+        self.notebook("file_folder")
+        folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        site = folder / "site"
+        site.mkdir()
+        (site / "index.html").write_text(
+            "<!doctype html><style>body{background:white}</style><h1>Canvas preview fixture</h1>", encoding="utf-8")
+        launcher = folder / "bridge.cjs"
+        launcher.write_bytes(self.owner.request.get(self.origin + "/bridge.js").body())
+        bridge = subprocess.Popen(["node", str(launcher), "--dir", str(site), self.room["owner"], self.origin],
+                                  stdout=subprocess.DEVNULL)
+        self.addCleanup(bridge.wait)
+        self.addCleanup(bridge.terminate)
+
+        frames = []
+        self.owner.on("websocket", lambda ws: ws.on("framereceived", lambda data: frames.append(data)))
+        self.open_party("owner", self.owner)
+        self.open_party("guest", self.client)
+        post_requests = []
+        self.client.on("request", lambda request: post_requests.append(request) if request.method == "POST" else None)
+
+        self.tool(self.client, "select")
+        self.tool(self.client, "browse")
+        self.client.keyboard.press("r")
+        self.client.locator(".shape-canvas").click(position={"x": 65, "y": 90})
+        self.tool(self.client, "browse")
+        self.tool(self.client, "draw")
+        self.drag(self.client, 70, 100, 150, 125)
+        self.client.keyboard.press("Control+z")
+        self.tool(self.client, "browse")
+        self.assertEqual(self.notes(), [])
+        self.assertEqual(post_requests, [])
+
+        ins = self.client.locator(".shape-inspector")
+        choices = [("Rectangle", "draw", "none"), ("Rounded rectangle", "solid", "semi"),
+                   ("Ellipse", "dashed", "solid"), ("Triangle", "dotted", "pattern"),
+                   ("Diamond", "solid", "none"), ("Pill", "draw", "semi"), ("Star", "dotted", "solid"),
+                   ("Callout", "dashed", "pattern"), ("Check box", "solid", "none"), ("X box", "solid", "none"),
+                   ("Line", "dashed", "none")]
+        for index, (name, dash, fill) in enumerate(choices):
+            self.tool(self.client, "geo")
+            self.client.locator(".shape-picker").get_by_role("button", name=name, exact=True).click()
+            ins.locator('[title="Stroke"]').select_option(dash)
+            if name != "Line":
+                ins.locator('[title="Fill"]').select_option(fill)
+            x, y = 70 + (index % 6) * 117, 100 + (index // 6) * 110
+            self.drag(self.client, x, y, x + 84, y + 58)
+        self.tool(self.client, "select")
+        self.client.locator(".shape-canvas").dblclick(position={"x": 112, "y": 124})
+        self.client.get_by_role("textbox", name="Drawing text").fill("Prioritize this heading")
+        self.client.keyboard.press("i")
+        expect(self.client.locator(".shape-text-editor")).to_have_value("Prioritize this headingi")
+        self.client.keyboard.press("Control+Enter")
+        self.tool(self.client, "arrow")
+        self.drag(self.client, 112, 128, 315, 290)
+        self.tool(self.client, "select")
+        self.client.locator(".shape-canvas").click(position={"x": 250, "y": 238})
+        self.drag(self.client, 214, 209, 218, 173)
+        self.tool(self.client, "highlight")
+        self.drag(self.client, 80, 322, 225, 332)
+        self.tool(self.client, "text")
+        self.client.locator(".shape-canvas").click(position={"x": 180, "y": 380})
+        self.client.get_by_role("textbox", name="Drawing text").fill("Follow-up text")
+        # Leave the inline editor open to exercise Browse's input flush.
+        expect(self.client.locator("#client-batch")).to_have_attribute("data-phase", "MARKUP_DIRTY")
+        self.client.wait_for_timeout(31000)
+        self.assertEqual(self.load_shapes(), [])
+        self.assertEqual(self.notes(), [])
+        self.assertEqual([request.url for request in post_requests if "/notes" in request.url], [])
+        self.assertFalse(any("shape:draft" in str(frame) for frame in frames))
+
+        self.client.locator("#client-browse").dblclick()
+        expect(self.client.locator("#client-browse")).to_have_attribute("aria-pressed", "true", timeout=15000)
+        expect(self.client.locator("#client-notes-count")).to_have_text("1", timeout=15000)
+        self.owner.locator("#toggle-notes").click()
+        expect(self.owner.locator(".snapshot-thumb img")).to_be_visible(timeout=20000)
+        self.assertEqual(len([request for request in post_requests if "/notes" in request.url]), 1)
+        self.assertEqual(len(self.notes()), 1)
+        self.assertIn("Follow-up text", self.notes()[0]["text"])
+        shapes = self.load_shapes()
+        self.assertEqual(len(shapes), len(choices) + 3)
+        self.assertEqual({shape["props"]["style"]["dash"] for shape in shapes}, {"draw", "dashed", "dotted", "solid"})
+        self.assertEqual({shape["props"]["style"]["fill"] for shape in shapes}, {"none", "semi", "solid", "pattern"})
+        arrow = next(shape for shape in shapes if shape["type"] == "arrow")
+        self.assertTrue(arrow["props"]["startBinding"]["id"])
+        self.assertIn("bend", arrow["props"])
+
+        self.owner.get_by_role("button", name="View snapshot").click()
+        image = self.owner.locator("#compare-body img")
+        expect(image).to_be_visible()
+        pixels = image.evaluate("""image => {
+          const c = document.createElement('canvas'); c.width = image.naturalWidth; c.height = image.naturalHeight;
+          const ctx = c.getContext('2d'); ctx.drawImage(image, 0, 0); const {data} = ctx.getImageData(0, 0, c.width, c.height);
+          let red = 0, chrome = 0;
+          for (let i = 0; i < data.length; i += 4) {
+            if (data[i] > 145 && data[i] > data[i+1]+65 && data[i] > data[i+2]+55) red++;
+            const x = (i / 4) % c.width, y = Math.floor(i / 4 / c.width);
+            if (y > .86 * c.height && x > .18 * c.width && x < .82 * c.width &&
+                (data[i] < 220 || data[i+1] < 220 || data[i+2] < 220)) chrome++;
+          }
+          return { red, chrome };
+        }""")
+        self.assertGreater(pixels["red"], 180)
+        self.assertLess(pixels["chrome"], 20)
+        self.owner.keyboard.press("Escape")
+        self.tool(self.owner, "select")
+        self.owner.keyboard.press("Control+z")
+        self.tool(self.owner, "browse")
+        self.assertEqual(len(self.load_shapes()), len(shapes))
+        self.assertEqual(len(self.notes()), 1)
+        note = self.notes()[0]
+        saved = subprocess.run(["node", "-e", """
+          const { Client } = require('@modelcontextprotocol/sdk/client/index.js');
+          const { StdioClientTransport } = require('@modelcontextprotocol/sdk/client/stdio.js');
+          async function run() {
+            const client = new Client({ name: 'Canvas image check', version: '1' });
+            await client.connect(new StdioClientTransport({ command: process.execPath, args: ['sitenote-mcp.cjs'],
+              env: Object.fromEntries(['SITENOTE_API_URL', 'SITENOTE_DEV_KEY', 'SITENOTE_NOTEBOOK_ID']
+                .map(key => [key, process.env[key]])) }));
+            try {
+              const result = await client.callTool({ name: 'sitenote_get_annotation_screenshot',
+                arguments: { annotation_id: process.env.SITENOTE_TEST_NOTE_ID } });
+              const image = result.content.find(item => item.type === 'image');
+              if (!image) throw Error('No image returned');
+              process.stdout.write(JSON.stringify({ mime: image.mimeType, bytes: Buffer.from(image.data, 'base64').length }));
+            } finally { await client.close(); }
+          }
+          run().catch(error => { console.error(error.message); process.exitCode = 1; });
+        """], env={**os.environ, "SITENOTE_API_URL": self.origin, "SITENOTE_DEV_KEY": self.dev_key,
+                   "SITENOTE_NOTEBOOK_ID": self.room["notebook_id"], "SITENOTE_TEST_NOTE_ID": note["id"]},
+                               capture_output=True, text=True, timeout=12)
+        self.assertEqual(saved.returncode, 0, saved.stderr)
+        self.assertEqual(json.loads(saved.stdout), {"mime": "image/webp", "bytes": note["before"]["bytes"]})
+
+        self.tool(self.client, "laser")
+        self.drag(self.client, 200, 400, 340, 420)
+        self.tool(self.client, "browse")
+        self.assertTrue(any("laser:point" in str(frame) for frame in frames))
+        self.assertEqual(len(self.notes()), 1)
+
+        self.tool(self.client, "erase")
+        self.drag(self.client, 66, 103, 154, 103)
+        self.client.keyboard.press("Control+z")
+        self.tool(self.client, "browse")
+        self.assertEqual(len(self.load_shapes()), len(shapes))
+
+        self.tool(self.client, "draw")
+        self.drag(self.client, 75, 430, 230, 450)
+        self.client.reload(wait_until="networkidle")
+        expect(self.client.locator("#client-batch-message")).to_contain_text("Recovered unsaved draft")
+        self.assertEqual(len(self.load_shapes()), len(shapes))
+        self.client.keyboard.press("i")
+        expect(self.client.locator("#client-notes-count")).to_have_text("2")
+        self.assertEqual(len(self.load_shapes()), len(shapes) + 1)
+        self.assertEqual(self.errors, [])
+
+    def test_flight_deck_uses_browse_and_guards_viewport_switches(self):
+        self.notebook("live_url", "flight_deck")
+        self.owner.route("https://example.com/example", lambda route: route.fulfill(
+            content_type="text/html", body="<h1>Canvas preview fixture</h1>"))
+        self.owner.add_init_script("Object.defineProperty(window,'RestrictionTarget',{value:undefined})")
+        self.open_party("owner", self.owner)
+        self.tool(self.owner, "draw")
+        self.drag(self.owner, 70, 110, 200, 125)
+        self.assertEqual(
+            self.owner.evaluate("""() => {
+              const wrap = document.getElementById('preview-wrap');
+              wrap.classList.add('capturing-draft');
+              const vis = getComputedStyle(document.querySelector('.shape-canvas')).visibility;
+              wrap.classList.remove('capturing-draft');
+              return vis;
+            }"""),
+            "hidden",
+        )
+        self.owner.locator("#viewport-size").select_option("mobile")
+        expect(self.owner.get_by_role("dialog", name="Save & share current draft before switching?")).to_be_visible()
+        self.owner.get_by_role("button", name="Cancel", exact=True).click()
+        self.assertEqual(self.notes(), [])
+        self.owner.locator("#viewport-size").select_option("mobile")
+        self.owner.get_by_role("button", name="Save & Switch").click()
+        expect(self.owner.locator("#viewport-size")).to_have_value("mobile")
+        expect(self.owner.locator("#client-batch-message")).to_have_text("Note saved")
+        self.assertEqual(len(self.notes()), 1)
+        self.assertEqual(len(self.load_shapes("/example")), 1)
+        self.owner.context.set_offline(True)
+        self.tool(self.owner, "draw")
+        self.drag(self.owner, 100, 260, 200, 290)
+        self.tool(self.owner, "browse")
+        expect(self.owner.locator("#client-batch-retry")).to_be_visible()
+        self.assertEqual(len(self.notes()), 1)
+        self.owner.context.set_offline(False)
+        expect(self.owner.locator("#client-batch-message")).to_have_text("Note saved", timeout=10000)
+        self.assertEqual(len(self.notes()), 2)
+        self.assertEqual(self.errors, [])
+
+
+if __name__ == "__main__":
+    unittest.main()

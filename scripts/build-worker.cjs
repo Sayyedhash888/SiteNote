@@ -3,7 +3,7 @@ const { bridgeDefines } = require('./bridge-defines.cjs');
 
 const jobs = [
   ['public/bridge.js', 'bridge', 'node', 'cjs'],
-  ['mcp-server.js', 'mcp-launcher', 'node', 'cjs'],
+  ['sitenote-mcp.cjs', 'mcp-launcher', 'node', 'cjs'],
   ['public/dom-snapshot.js', 'dom-snapshot', 'browser', 'esm'],
   ['public/preview-hook.js', 'preview-hook', 'browser', 'iife'],
   ['public/sitenote-widget.js', 'widget', 'browser', 'iife']

@@ -12,6 +12,7 @@ const { creationInput } = require('./review-input');
 const { pipeline } = require('node:stream/promises');
 const path = require('node:path');
 const { notifyOpenCode } = require('./opencode-handoff');
+const { routePath, validRoute } = require('./public/canvas-engine.mjs');
 
 const app = express();
 const file = process.env.DATA_FILE || path.join(__dirname, 'data.json');
@@ -34,13 +35,13 @@ function sendLive(client, message) {
   else client.send(message, error => { if (error) client.terminate(); });
 }
 
-function broadcast(session, message = '{"type":"changed"}', role) {
+function broadcast(session, message = '{"type":"changed"}', role, exclude) {
   for (const client of wss.clients) {
     if (client.reviewId === session.owner && client.role === 'guest' && !store.find(client.guestKey)) {
       client.close(4003, 'Client access ended');
       continue;
     }
-    if (client.reviewId === session.owner && (!role || client.role === role)) sendLive(client, message);
+    if (client !== exclude && client.reviewId === session.owner && (!role || client.role === role)) sendLive(client, message);
   }
 }
 
@@ -71,9 +72,35 @@ function subscribe(client, session, role) {
   client.alive = true;
   client.on('error', () => client.terminate());
   client.on('pong', () => { client.alive = true; });
+  const id = client.draftId = randomUUID();
+  const draftMessage = draft => JSON.stringify({ type: 'draft', id, draft });
+  let windowStart = 0, updates = 0;
+  client.on('message', (data, binary) => {
+    if (role === 'guest' && !store.find(session.guest)) return client.close(4003, 'Client access ended');
+    const now = Date.now();
+    if (now - windowStart >= 1000) { windowStart = now; updates = 0; }
+    if (binary) return client.close(1008);
+    if (++updates > 35) return;
+    try {
+      const input = JSON.parse(data);
+      if (input?.type === 'laser:point') {
+        const { point, route_path: route } = input;
+        if (!validRoute(route) || !Array.isArray(point) || point.length !== 2 ||
+            !point.every(value => Number.isFinite(value) && value >= 0 && value <= 100)) return;
+        const message = JSON.stringify({ type: 'laser:point', actorId: id, route_path: routePath(route), point });
+        return broadcast(session, message, undefined, client);
+      }
+      if (role !== 'guest' || input?.type !== 'draft') throw Error();
+      const draft = readLiveDraft(input.draft);
+      const message = draftMessage(draft);
+      const next = draft ? message : null;
+      if (next === (client.liveDraft ?? null)) return;
+      client.liveDraft = next;
+      broadcast(session, message, 'owner');
+    } catch { client.close(1008); }
+  });
   sendLive(client, '{"type":"ready"}');
   if (role === 'owner') {
-    client.on('message', () => client.close(1008));
     for (const peer of wss.clients) {
       if (peer.reviewId === session.owner && peer.liveDraft) sendLive(client, peer.liveDraft);
     }
@@ -89,27 +116,6 @@ function subscribe(client, session, role) {
   visit.clients++;
   broadcast(session, undefined, 'owner');
 
-  const id = randomUUID();
-  client.draftId = id;
-  const draftMessage = draft => JSON.stringify({ type: 'draft', id, draft });
-  // Drafts belong to this connection and disappear when it closes.
-  let windowStart = 0, updates = 0;
-  client.on('message', (data, binary) => {
-    if (!store.find(session.guest)) return client.close(4003, 'Client access ended');
-    const now = Date.now();
-    if (now - windowStart >= 1000) { windowStart = now; updates = 0; }
-    if (++updates > 30 || binary) return client.close(1008);
-    try {
-      const input = JSON.parse(data);
-      if (input?.type !== 'draft') throw Error();
-      const draft = readLiveDraft(input.draft);
-      const message = draftMessage(draft);
-      const next = draft ? message : null;
-      if (next === (client.liveDraft ?? null)) return;
-      client.liveDraft = next;
-      broadcast(session, message, 'owner');
-    } catch { client.close(1008); }
-  });
   client.on('close', () => {
     if (client.liveDraft) broadcast(session, draftMessage(null), 'owner');
     --visit.clients;
@@ -130,6 +136,7 @@ const roomId = session => createHash('sha256').update('room:' + session.owner).d
 function view(session, role) {
   return {
     roomId: roomId(session),
+    canvasEnabled: true,
     name: session.name,
     url: session.local ? (relay.online(session.previewId) ? '/preview/' +
       ((role === 'guest' && session.guestPreviewId) || session.previewAccessId || session.previewId) + '/' : '') : session.url,
@@ -283,6 +290,13 @@ app.get('/api/rooms/:roomId/snapshots/:snapshotId', (req, res) => {
   res.type('webp').send(Buffer.from(image));
 });
 app.get('/api/session/:key', review, (req, res) => res.json(view(req.review, req.role)));
+app.get('/api/session/:key/canvas', review, (req, res) => {
+  const { route } = req.query;
+  if (route !== undefined && !validRoute(route)) throw new ReviewError(400, 'Invalid preview route.');
+  res.set('Cache-Control', 'no-store').json({
+    shapes: store.canvas.list(route === undefined ? undefined : routePath(route), roomId(req.review))
+  });
+});
 app.get('/api/session/:key/mcp-launcher', review, (req, res) => {
   if (req.role !== 'owner') throw new ReviewError(403, 'Use the developer review link to get the MCP launcher.');
   mcpBundle ??= require('esbuild').buildSync({ entryPoints: [mcpScript], bundle: true, platform: 'node',
@@ -313,7 +327,14 @@ async function respondAi(req, res, result) {
   res.json({ note: publicNote(handoff.note), replayed: !!result.replayed, delivery: handoff.delivery });
 }
 app.post('/api/session/:key/notes', review, (req, res) => {
-  const result = store.add(req.review, req.role, req.body);
+  const sessionId = req.get('X-Review-Session');
+  const reviewSessionId = /^[a-f0-9-]{36}$/i.test(sessionId || '') ? sessionId : undefined;
+  const save = () => store.add(req.review, req.role, req.body, { reviewSessionId });
+  if (req.body.canvas_ops !== undefined && req.get('Origin') && !sameHost(req.get('Origin'), req)) {
+    throw new ReviewError(403, 'Open the notebook directly to make changes.');
+  }
+  const result = req.body.canvas_ops === undefined ? save() :
+    store.canvas.commit(req.body, req.review, req.role, reviewSessionId, save, roomId(req.review));
   if (req.role === 'guest' && result.session) clearGuestDrafts(req.review);
   if (req.role === 'owner' && req.body.sendToAi === true) return respondAi(req, res, result);
   respond(res, result);
@@ -325,7 +346,16 @@ app.post('/api/session/:key/notes/:id/ai', review, (req, res) => {
 });
 app.post('/api/session/:key/notes/:id', review, (req, res) => respond(res, store.transition(req.review, req.role, req.params.id, req.body)));
 app.delete('/api/session/:key/notes/:id', review, (req, res) => {
-  const next = store.deleteNote(req.review, req.params.id, req.body?.version, req.role);
+  const { review: session, role } = req;
+  const id = req.params.id;
+  const version = req.body?.version;
+  const next = store.transactionSync(() => {
+    const note = session.notes.find(item => item.id === id);
+    if (note && note.version === version && (role === 'owner' || note.role === 'guest')) {
+      store.canvas.detachPin(note, session.notes, roomId(session));
+    }
+    return store.deleteNote(session, id, version, role);
+  });
   if (next) broadcast(next);
   res.json({ deleted: true });
 });

@@ -21,7 +21,6 @@
   <script defer src="/__sitenote_notebook/capture.js"></script>
   <script defer src="/__sitenote_notebook/text-annotations.js"></script>
   <script defer src="/__sitenote_notebook/preview.js"></script>
-  <script defer src="/__sitenote_notebook/client-batcher.js"></script>
   <script defer src="/__sitenote_notebook/client-review.js"></script>
   <script defer src="/__sitenote_notebook/review-summary.js"></script>
   <script defer src="/__sitenote_notebook/owner-settings.js"></script>
@@ -61,6 +60,8 @@
       </a>
       <div class="project" id="project" hidden><span id="project-title"></span><span class="role" id="role-label"></span></div>
       <div class="header-actions">
+        <button id="developer-sync" class="button" type="button" hidden>Developer Key / Sync</button>
+        <button id="mcp-connection" class="button" type="button" hidden>MCP Ready</button>
         <span class="presence" id="client-presence" hidden></span><span class="connection" id="connection" role="status" hidden>Connecting</span>
         <button id="owner-settings-open" aria-label="Settings" title="Notebook settings" class="button" type="button" hidden><svg aria-hidden="true"><use href="#i-settings"/></svg><span>Settings</span></button>
         <button id="share" class="button dark" type="button" hidden><svg aria-hidden="true"><use href="#i-link"/></svg>Invite client</button>
@@ -97,7 +98,15 @@
           </fieldset>
           <div>
             <label for="name">Project name</label>
-            <input id="name" name="name" autocomplete="off" maxlength="80" placeholder="e.g. Studio website" required>
+            <div class="notebook-combobox">
+              <input id="name" name="name" role="combobox" aria-autocomplete="list" aria-controls="notebook-options" aria-expanded="false" autocomplete="off" maxlength="80" placeholder="e.g. Studio website" required>
+              <button id="notebook-toggle" type="button" aria-label="Saved notebooks" aria-controls="notebook-options" aria-expanded="false" hidden><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></button>
+              <div id="notebook-popover" hidden>
+                <div id="notebook-options" role="listbox" aria-label="Saved notebooks"></div>
+                <p id="notebook-empty" class="hint" hidden>No saved notebooks yet</p>
+                <button id="notebook-fresh" class="button" type="button" hidden></button>
+              </div>
+            </div>
           </div>
           <fieldset class="source-field">
             <legend>Preview source</legend>
@@ -114,12 +123,21 @@
           </div>
           <div id="local-fields" hidden>
             <label for="port">Local port</label>
-            <input id="port" type="number" min="1" max="65535" step="1" placeholder="3210" aria-describedby="port-hint">
+            <input id="port" type="text" maxlength="2048" placeholder="3210" aria-describedby="port-hint">
             <p class="hint" id="port-hint">Keep your app running. You’ll get a Node.js command to connect it.</p>
+            <p class="hint" id="local-client-warning" hidden>Clients cannot open a localhost address directly. Keep the SiteNote bridge running and use a hosted HTTPS notebook for remote reviews.</p>
+          </div>
+          <div id="file-fields" hidden>
+            <label for="folder-label">File or folder name</label>
+            <input id="folder-label" maxlength="512" placeholder="dist">
+            <button class="button" id="pick-folder-label" type="button" hidden>Remember a folder</button>
           </div>
           <p class="hint" id="file-hint" hidden>After creating the notebook, use bridge setup to pick a file or enter a folder path.</p>
           <p class="error" id="create-error" role="alert"></p>
+          <div id="notebook-conflict" class="notebook-conflict" hidden></div>
           <button class="button dark create-button" id="create-button" type="submit">Create client review<svg aria-hidden="true"><use href="#i-arrow"/></svg></button>
+          <p class="hint" id="notebook-match" role="status" hidden></p>
+          <button class="button" id="notebook-archived" type="button" hidden>Archived notebooks</button>
         </form>
       </section>
     </section>
@@ -127,11 +145,16 @@
     <section id="session-message" class="session-message" hidden aria-labelledby="session-title">
       <h1 id="session-title">Opening your review…</h1>
       <p id="session-detail"></p>
+      <div id="expired-draft" hidden><label for="expired-draft-text">Your unsent feedback</label><textarea id="expired-draft-text" readonly></textarea>
+        <button class="button" id="copy-expired-draft" type="button">Copy note text</button>
+        <button class="button" id="download-expired-draft" type="button" hidden>Download annotated screenshot</button>
+      </div>
       <button id="retry-session" class="button dark" type="button" hidden>Try again</button>
       <a id="home-link" class="button" href="/" hidden>Start a review</a>
     </section>
 
     <div id="workspace" class="workspace" hidden>
+      <div id="folder-resume" class="notebook-notice" hidden><span id="folder-resume-text">Reconnect the folder to resume the live preview.</span> <button class="button" id="reconnect-folder" type="button">Reconnect folder</button></div>
       <section class="preview-panel" aria-label="Website preview">
         <div class="preview-toolbar">
           <div class="preview-label"><span class="state-dot" id="preview-dot"></span><span id="preview-status" role="status">Waiting for preview</span></div>
@@ -191,6 +214,9 @@
                 <button type="button" data-filter="fixed" aria-pressed="false">Fixed</button>
                 <button type="button" data-filter="approved" aria-pressed="false">Approved</button>
               </div>
+              <label id="history-filter-field" class="history-filter" hidden>Session history
+                <select id="history-filter"><option value="all">All notes</option><option value="resolved">Resolved</option><option value="page">Current page only</option><option value="sessions">By session</option></select>
+              </label>
               <label class="sr-only" for="search">Search notes</label>
               <input id="search" type="search" placeholder="Search notes and replies" hidden>
               <p id="result-count" class="sr-only" role="status"></p>
@@ -218,6 +244,7 @@
             <button class="button" id="browse" type="button" aria-pressed="true"><svg aria-hidden="true"><use href="#i-cursor"/></svg>Browse</button>
             <button class="button" id="marker" type="button" aria-pressed="false" aria-describedby="marker-notice"><svg aria-hidden="true"><use href="#i-pen"/></svg>Marker</button>
             <button class="button" id="text-mode" type="button" aria-pressed="false"><svg aria-hidden="true"><use href="#i-text"/></svg>Text</button>
+            <div class="drawing-tools" id="owner-drawing-tools" role="group" aria-label="Drawing tools" hidden></div>
             <button class="button icon-button" id="delete-text" type="button" aria-label="Delete selected text" title="Delete selected text" hidden><svg aria-hidden="true"><use href="#i-trash"/></svg></button>
           </div>
           <div class="marker-tools" id="marker-tools" role="group" aria-label="Drawing controls" hidden>
@@ -235,19 +262,20 @@
             <button class="button icon-button" id="exit-fullscreen" type="button" aria-label="Exit fullscreen" title="Exit fullscreen (press F three times)" hidden><svg aria-hidden="true"><use href="#i-exit-fullscreen"/></svg></button>
           </div>
         </div>
+        <div class="client-batch" id="client-batch" hidden>
+          <span id="client-batch-message" role="status"></span>
+          <button class="button" id="client-batch-undo" type="button" hidden>Discard draft</button>
+          <button class="button" id="client-batch-retry" type="button" hidden>Retry</button>
+          <button class="button" id="client-batch-recover" type="button" hidden>Open draft</button>
+          <button class="button" id="client-batch-dismiss" type="button" hidden>Discard failed save</button>
+        </div>
         <div class="client-only client-controls" id="client-controls">
           <p class="client-connection" id="client-connection" role="status" hidden></p>
-          <div class="client-batch" id="client-batch" hidden>
-            <span id="client-batch-message" role="timer"></span>
-            <button class="button" id="client-capture-preview" type="button" title="Choose This Tab to capture the visible preview" hidden>Save with snapshot</button>
-            <button class="button" id="client-save-note" type="button" hidden>Save without snapshot</button>
-            <button class="button" id="client-batch-undo" type="button" hidden>Undo</button>
-            <button class="button" id="client-batch-retry" type="button" hidden>Retry</button>
-          </div>
           <div class="client-tools" role="group" aria-label="Review tools">
             <button class="button" id="client-browse" type="button" aria-pressed="true"><svg aria-hidden="true"><use href="#i-cursor"/></svg>Browse</button>
             <button class="button" id="client-mark" type="button" aria-pressed="false" disabled><svg aria-hidden="true"><use href="#i-pen"/></svg>Mark</button>
             <button class="button" id="client-text" type="button" aria-pressed="false" disabled><svg aria-hidden="true"><use href="#i-text"/></svg>Text</button>
+            <div class="drawing-tools" id="client-drawing-tools" role="group" aria-label="Drawing tools" hidden></div>
             <a class="button" id="client-open-preview" target="_blank" rel="noopener noreferrer" aria-label="Open site in a new tab" title="Open site in a new tab" hidden><svg aria-hidden="true"><use href="#i-external"/></svg></a>
             <button class="button identity-chip" id="identity-chip" type="button" aria-label="Change your name"><span class="avatar" id="identity-initial" aria-hidden="true">C</span><span id="identity-name">Client</span></button><button class="button" id="client-notes" type="button" aria-controls="review-panel" aria-expanded="false">Notes <span>(<span id="client-notes-count">0</span>)</span></button>
           </div>
@@ -275,6 +303,12 @@
             <p>Copy this config into your MCP client. Keep it private because it grants developer access.</p>
             <label for="mcp-format">Config format</label>
             <select id="mcp-format"><option value="json">Generic JSON</option><option value="toml">Codex TOML</option></select>
+            <div id="mcp-workspace" hidden>
+              <p>Set up once per machine. SiteNote follows whichever notebook you open.</p>
+              <label for="mcp-scope">Notebook selection</label>
+              <select id="mcp-scope"><option value="active">Follow the active notebook</option><option value="pinned">Pin to this notebook only</option></select>
+              <button id="mcp-key-sync" class="button" type="button">Developer Key / Sync</button>
+            </div>
             <label for="mcp-config">MCP config</label>
             <textarea id="mcp-config" rows="5" readonly spellcheck="false"></textarea>
             <button class="button" id="copy-mcp-config" type="button">Copy MCP config</button>
@@ -318,6 +352,7 @@
         <section data-settings-panel="data" hidden>
           <h3>Export &amp; Data</h3>
           <p class="hint">The ZIP includes saved notes and snapshot details. Download individual WebPs from the notes.</p>
+          <p class="hint" id="settings-storage-usage" hidden></p>
           <div class="settings-actions">
             <button class="button" id="download-packet" type="button">Download feedback packet</button>
             <label class="packet-toggle" id="auto-packet-control" hidden><input type="checkbox" id="auto-packet" checked> Download a feedback packet when the last client leaves</label>
@@ -358,6 +393,8 @@
       </details>
       <p id="share-hint" class="hint" role="status"></p>
       <div class="dialog-actions" id="client-access-actions">
+        <button class="button" id="extend-client-link" type="button" hidden>Extend +7 days</button>
+        <button class="button" id="regenerate-client-link" type="button" hidden>Regenerate link</button>
         <button class="button" id="end-client-access" type="button">End client access</button>
         <button class="button" id="copy-update" type="button" hidden>Copy review update</button>
         <button class="button dark" id="copy-link" type="button"><svg aria-hidden="true"><use href="#i-link"/></svg>Copy client link</button>
@@ -369,6 +406,34 @@
           <button class="button" id="cancel-end-client" type="button">Keep access</button>
           <button class="button dark" id="confirm-end-client" type="button" aria-describedby="end-client-copy">End access now</button>
         </div>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="developer-sync-dialog" aria-labelledby="developer-sync-title">
+    <form method="dialog" class="dialog-card">
+      <h2 id="developer-sync-title">Developer Key / Sync</h2>
+      <p class="hint">Use this key to restore your notebooks and MCP connection on another device. Keep it private.</p>
+      <label for="developer-key">Current key</label><input id="developer-key" readonly spellcheck="false" type="password">
+      <button id="copy-developer-key" class="button" type="button">Copy developer key</button>
+      <label for="restore-developer-key">Restore from a key</label><input id="restore-developer-key" autocomplete="off" spellcheck="false" type="password">
+      <p id="developer-sync-status" class="hint" role="status"></p>
+      <div class="dialog-actions"><button class="button" value="close">Close</button><button id="restore-key" class="button dark" type="button">Restore notebooks</button></div>
+    </form>
+  </dialog>
+  <dialog id="archived-dialog" aria-labelledby="archived-title">
+    <form method="dialog" class="dialog-card">
+      <h2 id="archived-title">Archived notebooks</h2>
+      <div id="archived-list"></div>
+      <button class="button" value="close">Close</button>
+    </form>
+  </dialog>
+  <dialog id="switch-view-dialog" aria-labelledby="switch-view-title">
+    <form class="dialog-card" method="dialog">
+      <h2 id="switch-view-title">Save &amp; share current draft before switching?</h2>
+      <div class="dialog-actions">
+        <button class="button" value="cancel">Cancel</button>
+        <button class="button" value="discard">Discard &amp; Switch</button>
+        <button class="button dark" value="save">Save &amp; Switch</button>
       </div>
     </form>
   </dialog>
@@ -420,10 +485,16 @@
       <h2 id="compare-title">Snapshot comparison</h2>
       <p id="compare-note"></p>
       <div id="compare-body" class="comparison"></div>
+      <div id="historical-actions" class="dialog-actions" hidden>
+        <button id="compare-live" class="button" type="button">Compare with live view</button>
+        <button id="repin-note" class="button" type="button">Re-pin on current view</button>
+      </div>
     </form>
   </dialog>
 
   <div id="toast" role="status" aria-live="polite"></div>
+  <aside id="asset-sync" class="notebook-notice asset-sync" hidden><span id="asset-sync-status" role="status"></span>
+    <button id="asset-sync-retry" class="button" type="button" hidden>Retry screenshots</button></aside>
   <aside class="packet-banner" id="packet-banner" aria-label="Feedback packet" hidden>
     <p id="packet-message" role="status"></p>
     <a class="button" id="packet-retry" download>Download packet</a>

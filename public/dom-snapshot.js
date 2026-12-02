@@ -1,9 +1,10 @@
 import { encodeSnapshot, webpDataUrl } from './snapshot-encoding';
 import { createContext, destroyContext, domToCanvas } from 'modern-screenshot';
+import { cssFrame, extractPatch } from './visual-patch.mjs';
 
 const blankImage = 'data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 width=%221%22 height=%221%22/%3E';
 
-export async function viewportSnapshot(excluded, { preserveScroll = false } = {}) {
+export async function viewportSnapshot(excluded, { preserveScroll = false, kind = 'legacy', point } = {}) {
   const root = document.documentElement;
   const { innerWidth: width, innerHeight: height, scrollX, scrollY } = window;
   if (!width || !height || Math.max(width, height) > 10000 || root.querySelectorAll('*').length > 50000) {
@@ -20,7 +21,7 @@ export async function viewportSnapshot(excluded, { preserveScroll = false } = {}
   }
   async function renderCanvas(fallback = false) {
     const context = await createContext(root, {
-      width, height, scale: Math.min(1, 1280 / Math.max(width, height)),
+      width, height, scale: Math.min(1, (kind === 'legacy' ? 1280 : 1440) / Math.max(width, height)),
       timeout: 2200,
       ...(fallback ? { font: false, fetchFn: () => Promise.resolve(blankImage) } :
         { fetch: { requestInit: { credentials: 'omit' }, placeholderImage: blankImage } }),
@@ -50,6 +51,11 @@ export async function viewportSnapshot(excluded, { preserveScroll = false } = {}
   catch { canvas = await renderCanvas(true); }
   if (width !== innerWidth || height !== innerHeight ||
       (!preserveScroll && (scrollX !== window.scrollX || scrollY !== window.scrollY))) throw Error('Viewport changed');
-  const image = await encodeSnapshot(canvas, { x: 0, y: 0, width: canvas.width, height: canvas.height });
-  return { url: await webpDataUrl(image.blob), width: image.width, height: image.height };
+  const image = await encodeSnapshot(canvas, { x: 0, y: 0, width: canvas.width, height: canvas.height }, kind);
+  let visual_patch;
+  if (point) {
+    const frame = cssFrame(canvas, width, height);
+    visual_patch = extractPatch(frame, point[0] * frame.width / 100, point[1] * frame.height / 100);
+  }
+  return { url: await webpDataUrl(image.blob), width: image.width, height: image.height, visual_patch };
 }

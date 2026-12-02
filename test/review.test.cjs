@@ -69,6 +69,45 @@ async function json(response, status = 200) {
   return response.json();
 }
 
+test('local canvases commit with notes, survive restart and isolate identical IDs across rooms', async t => {
+  const { get, post, restart } = await notebook(t);
+  const create = name => post('/api/sessions', { name, port: 3210 }).then(json);
+  const first = await create('First room');
+  const second = await create('Second room');
+  const room = key => '/api/session/' + key;
+  const canvas = (key, path = '/pricing') => get(room(key) + '/canvas?route=' + path).then(json);
+  const operationId = randomUUID();
+  const shape = { id: randomUUID(), type: 'geo', geo_kind: 'rect', x: 20, y: 25, w: 30, h: 15,
+    rotation: 0, seed: 1, z_index: 0, props: {}, anchor: { ...viewport, scrollX: 0, scrollY: 0 } };
+  const commit = { operationId, commit_id: operationId, route_path: '/pricing',
+    canvas_ops: [{ id: shape.id, version: 0, type: 'shape:upsert', shape }],
+    viewport, strokes: [], text: 'Review the heading' };
+  const save = (key, body, status = 200) => post(room(key) + '/notes', body).then(response => json(response, status));
+  const earlier = await save(first.owner, request({ text: 'Earlier note', viewport, strokes: [] }));
+
+  await save(first.guest, { ...commit, text: '' }, 400);
+  assert.deepEqual((await canvas(first.owner)).shapes, []);
+  const results = await Promise.all([save(first.guest, commit), save(first.guest, commit)]);
+  assert.deepEqual(results.map(result => result.replayed).sort(), [false, true]);
+  assert.equal(results[0].note.id, results[1].note.id);
+  assert.deepEqual((await canvas(first.owner, '/')).shapes, []);
+  assert.deepEqual((await canvas(second.guest)).shapes, []);
+  const isolated = { ...commit, canvas_ops: [{ ...commit.canvas_ops[0], shape: { ...shape, x: 60 } }] };
+  await save(second.guest, isolated);
+
+  await restart();
+  const stored = await get(room(first.owner)).then(json);
+  assert.equal(stored.canvasEnabled, true);
+  assert.deepEqual(new Set(stored.notes.map(note => note.id)), new Set([earlier.note.id, results[0].note.id]));
+  for (const [key, x] of [[first.guest, 20], [second.owner, 60]]) {
+    const [saved] = (await canvas(key)).shapes;
+    assert.equal(saved.id, shape.id);
+    assert.equal(saved.x, x);
+    assert.equal(saved.version, 1);
+  }
+  assert.equal((await save(first.guest, commit)).replayed, true);
+});
+
 test('concurrent AI retries share the in-flight OpenCode handoff', { timeout: 10000 }, async t => {
   let handoffs = 0;
   const opencode = http.createServer((req, res) => {

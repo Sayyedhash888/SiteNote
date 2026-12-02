@@ -3,8 +3,11 @@ import bridge from './bundles/bridge.bundle.txt';
 import widget from './bundles/widget.bundle.txt';
 import { mcpCredential } from '../review-developer.js';
 import { ReviewError } from '../review-model.js';
+import { devHash, developerRegistry } from './developer-registry.js';
+import { devKeyPattern } from '../public/notebook-normalize.mjs';
 import { bearer, failure, json, livePath, operationId, previewRequestLimit, previewSizeError, privateHeaders, readJson, reply, requireSameHost, roomToken, widgetHeaders } from './worker-http.js';
 export { ReviewRoomDO } from './review-room.js';
+export { DeveloperRegistryDO } from './developer-registry.js';
 
 const notFound = () => json({ error: 'This review link is invalid or is no longer available.' }, 404);
 const javascript = { 'Content-Type': 'text/javascript; charset=utf-8' };
@@ -17,6 +20,20 @@ async function fetchWorker(request, env) {
     url.pathname = path;
     return room(name).fetch(new Request(url, request));
   };
+  const notebook = /^\/api\/notebooks\/([a-f0-9]{32})\/(assets|share-link|feedback|launcher|canvas)(?:\/|$)/.exec(path);
+  if (notebook) {
+    const key = bearer(request) || '';
+    const preflight = notebook[2] === 'assets' && request.method === 'OPTIONS' && widgetHeaders(request);
+    if (!preflight && !devKeyPattern.test(key) && !(roomToken.test(key) && key.startsWith(notebook[1]))) return notFound();
+    return forward(notebook[1]);
+  }
+  if (path === '/api/notebooks' || path.startsWith('/api/notebooks/') ||
+      ['/api/dev/active-notebook', '/api/dev/mcp-heartbeat'].includes(path)) {
+    const key = bearer(request) || '';
+    if (!devKeyPattern.test(key)) return json({ error: 'Use your SiteNote developer key.' }, 401);
+    url.pathname = path;
+    return developerRegistry(env, devHash(key)).fetch(new Request(url, request));
+  }
 
   if (path === '/mcp') {
     const origin = request.headers.get('Origin');
@@ -50,8 +67,8 @@ async function fetchWorker(request, env) {
     const headers = widgetHeaders(request);
     if (!headers) return reply(null, 403);
     if (request.method === 'OPTIONS') {
-      return reply(null, 204, { ...headers, 'Access-Control-Allow-Headers': 'Authorization, Content-Type',
-        'Access-Control-Allow-Methods': 'POST' });
+      return reply(null, 204, { ...headers, 'Access-Control-Allow-Headers': 'Authorization, Content-Type, X-Review-Session',
+        'Access-Control-Allow-Methods': 'GET, POST' });
     }
     const key = bearer(request) || '';
     return roomToken.test(key) ? forward(key.slice(0, 32)) :

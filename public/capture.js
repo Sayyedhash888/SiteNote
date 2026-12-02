@@ -1,5 +1,5 @@
 const screenshots = (() => {
-  const encode = (image, source) => import('./snapshot-encoding.js').then(module => module.encodeSnapshot(image, source));
+  const encode = (image, source, kind) => import('./snapshot-encoding.js').then(module => module.encodeSnapshot(image, source, kind));
 
   function matches(width, height, viewport) {
     return width > 0 && height > 0 && viewport.width > 0 && viewport.height > 0 &&
@@ -13,7 +13,7 @@ const screenshots = (() => {
   }
 
   let capturing = false;
-  async function capturePreview(frame, viewport) {
+  async function capturePreview(frame, viewport, kind = 'legacy', point) {
     if (!canCapturePreview() || frame.hidden) throw Error('Preview capture is unavailable in this browser.');
     if (capturing) throw Error('A preview capture is already in progress.');
     capturing = true;
@@ -50,7 +50,13 @@ const screenshots = (() => {
     }
     try {
       if (!matches(bitmap.width, bitmap.height, viewport)) throw Error('The preview changed size. Capture it again.');
-      return await encode(bitmap, { x: 0, y: 0, width: bitmap.width, height: bitmap.height });
+      const image = await encode(bitmap, { x: 0, y: 0, width: bitmap.width, height: bitmap.height }, kind);
+      if (kind === 'context' && point) {
+        const { cssFrame, extractPatch } = await import('./visual-patch.mjs');
+        const live = cssFrame(bitmap, viewport.width, viewport.height);
+        image.visual_patch = extractPatch(live, point[0] * live.width / 100, point[1] * live.height / 100);
+      }
+      return image;
     } finally { bitmap.close(); }
   }
 

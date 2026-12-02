@@ -61,6 +61,177 @@ class NotebookInteractionTests(unittest.TestCase):
         expect(create).to_be_focused()
         expect(create).to_be_in_viewport(ratio=1)
 
+    def test_existing_express_notebook_appears_once_with_its_note_count(self):
+        page = self.page
+        owner_url = page.url
+        owner = owner_url.rsplit("/", 1)[-1]
+        for index in range(3):
+            response = page.request.post(self.origin + "/api/session/" + owner + "/notes", data={
+                "operationId": str(uuid4()), "text": "Earlier note " + str(index + 2),
+                "viewport": {"width": 320, "height": 568}, "strokes": [],
+            })
+            self.assertTrue(response.ok)
+        page.reload(wait_until="networkidle")
+        expect(page.locator("#notes-count")).to_have_text("4")
+        page.goto(self.origin, wait_until="networkidle")
+        page.get_by_role("button", name="Saved notebooks").click()
+        expect(page.get_by_role("option")).to_have_count(1)
+        expect(page.get_by_role("option")).to_contain_text("4 notes")
+        page.get_by_role("combobox", name="Project name").press("ArrowDown")
+        page.get_by_role("combobox", name="Project name").press("Enter")
+        expect(page.locator("#create-button")).to_have_text("Resume client review")
+        page.locator("#create-button").click()
+        page.wait_for_url(owner_url)
+        expect(page.locator("#notes-count")).to_have_text("4")
+
+    def test_desktop_shapes_and_original_phone_pill_share_the_same_local_notebook(self):
+        browser = self.page.context.browser
+        desktop = browser.new_page(viewport={"width": 1280, "height": 800})
+        self.addCleanup(desktop.close)
+        phone = browser.new_page(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True,
+                                 device_scale_factor=2)
+        self.addCleanup(phone.close)
+        desktop.add_init_script("Object.defineProperty(navigator.mediaDevices, 'getDisplayMedia', {value: undefined})")
+        preview = "https://example.com/review-fixture"
+        for page in (desktop, phone):
+            page.route(preview, lambda route: route.fulfill(
+                content_type="text/html", body="<h1>Review fixture</h1>"))
+
+        session = desktop.request.post(self.origin + "/api/sessions", data={
+            "name": "Shape review", "source": "url", "url": preview,
+        })
+        self.assertTrue(session.ok, session.text())
+        keys = session.json()
+        room = self.origin + "/api/session/" + keys["owner"]
+        desktop.goto(self.origin + "/owner/" + keys["owner"])
+        expect(desktop.frame_locator("#preview").get_by_role("heading", name="Review fixture")).to_be_visible()
+        tools = desktop.get_by_role("group", name="Preview mode")
+        for name in ("Browse", "Marker", "Text", "Shapes"):
+            expect(tools.get_by_role("button", name=name, exact=True)).to_have_count(1)
+        more = tools.get_by_role("button", name="More drawing tools")
+        more.press("Enter")
+        erase = tools.get_by_role("button", name="Eraser")
+        expect(erase).to_be_visible()
+        expect(tools.get_by_role("button", name="Select", exact=True)).to_be_focused()
+        desktop.keyboard.press("ArrowDown")
+        expect(tools.get_by_role("button", name="Highlighter")).to_be_focused()
+        desktop.keyboard.press("Escape")
+        expect(erase).to_be_hidden()
+        expect(more).to_be_focused()
+        more.click()
+        desktop.frame_locator("#preview").get_by_role("heading", name="Review fixture").click()
+        expect(erase).to_be_hidden()
+        tools.get_by_role("button", name="Shapes").click()
+        desktop.get_by_role("button", name="Rectangle", exact=True).click()
+        canvas = desktop.locator(".shape-canvas").bounding_box()
+        desktop.mouse.move(canvas["x"] + 80, canvas["y"] + 120)
+        desktop.mouse.down()
+        desktop.mouse.move(canvas["x"] + 210, canvas["y"] + 200, steps=8)
+        desktop.mouse.up()
+        expect(desktop.locator("#client-batch")).to_have_attribute("data-phase", "MARKUP_DIRTY")
+        desktop.get_by_role("button", name="Clear canvas").click()
+        expect(desktop.locator("#client-batch")).to_be_hidden()
+        desktop.get_by_role("button", name="Undo clear").click()
+        expect(desktop.locator("#client-batch")).to_have_attribute("data-phase", "MARKUP_DIRTY")
+        self.assertEqual(desktop.request.get(room + "/canvas").json()["shapes"], [])
+        note_path = "/api/session/" + keys["owner"] + "/notes"
+        with desktop.expect_response(lambda response: response.request.method == "POST" and
+                                     response.url.endswith(note_path), timeout=10000) as saved:
+            tools.get_by_role("button", name="Browse").click()
+        self.assertTrue(saved.value.ok, saved.value.text())
+        self.assertEqual(desktop.request.get(room + "/canvas").json()["shapes"][0]["geo_kind"], "rect")
+
+        fullscreen = desktop.get_by_role("button", name="Fullscreen preview", exact=True)
+        dock = desktop.locator(".preview-tools")
+        exit_fullscreen = dock.get_by_role("button", name="Exit fullscreen", exact=True)
+        fullscreen.click()
+        expect(exit_fullscreen).to_be_visible()
+        self.assertEqual(dock.evaluate("element => getComputedStyle(element).position"), "absolute")
+        frame = desktop.locator("#preview").bounding_box()
+        bounds = dock.bounding_box()
+        self.assertAlmostEqual(bounds["x"] + bounds["width"] / 2, frame["x"] + frame["width"] / 2, delta=1)
+        self.assertLess(bounds["y"] + bounds["height"], frame["y"] + frame["height"])
+        expect(dock.get_by_role("button", name="Clear canvas")).to_be_visible()
+        expect(dock.get_by_role("button", name="Send to AI")).to_be_visible()
+        expect(dock.get_by_role("button", name="Arrow", exact=True)).to_be_visible()
+        tools.get_by_role("button", name="Shapes").click()
+        expect(tools.get_by_role("button", name="Rectangle", exact=True)).to_be_in_viewport(ratio=1)
+        self.assertEqual(dock.evaluate("element => getComputedStyle(element).position"), "absolute")
+        desktop.keyboard.press("Escape")
+        expect(tools.get_by_role("button", name="Rectangle", exact=True)).to_be_hidden()
+        dock.get_by_role("button", name="Add note").click()
+        expect(desktop.locator("#note")).to_be_focused()
+        desktop.keyboard.press("Escape")
+        expect(desktop.locator("#review-panel")).to_be_hidden()
+        exit_fullscreen.click()
+        expect(fullscreen).to_be_visible()
+        expect(dock).to_have_css("position", "static")
+
+        desktop.set_viewport_size({"width": 390, "height": 700})
+        desktop.evaluate("Object.defineProperty(document, 'fullscreenEnabled', {value:false})")
+        fullscreen.click()
+        expect(exit_fullscreen).to_be_in_viewport(ratio=1)
+        expect(dock.get_by_role("button", name="Clear canvas")).to_be_in_viewport(ratio=1)
+        more.click()
+        expect(erase).to_be_in_viewport(ratio=1)
+        desktop.keyboard.press("Escape")
+        desktop.set_viewport_size({"width": 320, "height": 250})
+        self.assertLess(dock.bounding_box()["height"], 140)
+        tools.get_by_role("button", name="Shapes").click()
+        picker = tools.locator(".shape-picker")
+        self.assertGreaterEqual(picker.bounding_box()["y"], 4)
+        desktop.keyboard.press("End")
+        line = picker.get_by_role("button", name="Line", exact=True)
+        expect(line).to_be_focused()
+        expect(line).to_be_in_viewport(ratio=.95)
+        desktop.keyboard.press("Escape")
+        tools.get_by_role("button", name="Marker", exact=True).click()
+        desktop.mouse.move(48, 70)
+        desktop.mouse.down()
+        desktop.mouse.move(105, 96, steps=5)
+        desktop.mouse.up()
+        expect(desktop.locator("#client-batch")).to_have_attribute("data-phase", "MARKUP_DIRTY")
+        more.click()
+        expect(desktop.locator("#client-batch")).to_be_hidden()
+        tools.get_by_role("button", name="Highlighter").click()
+        expect(erase).to_be_hidden()
+        desktop.get_by_role("button", name="Discard draft").click()
+        exit_fullscreen.click()
+        expect(fullscreen).to_be_visible()
+        desktop.set_viewport_size({"width": 1280, "height": 800})
+
+        desktop.goto(self.origin + "/r/" + keys["guest"])
+        pill = desktop.get_by_role("group", name="Review tools")
+        for name in ("Browse", "Mark", "Text", "Shapes"):
+            expect(pill.get_by_role("button", name=name, exact=True)).to_have_count(1)
+        pill.get_by_role("button", name="Mark", exact=True).click()
+        expect(pill.get_by_role("button", name="Mark", exact=True)).to_have_attribute("aria-pressed", "true")
+        desktop.keyboard.press("t")
+        expect(pill.get_by_role("button", name="Text", exact=True)).to_have_attribute("aria-pressed", "true")
+        expect(pill.get_by_role("button", name="Mark", exact=True)).to_have_attribute("aria-pressed", "false")
+        pill.get_by_role("button", name="More drawing tools").click()
+        pill.get_by_role("button", name="Comment pin").click()
+        expect(pill.get_by_role("button", name="Text", exact=True)).to_have_attribute("aria-pressed", "false")
+        expect(desktop.locator("#place-text")).to_be_focused()
+        pill.get_by_role("button", name="Browse", exact=True).click()
+        expect(pill.get_by_role("button", name="Browse", exact=True)).to_have_attribute("aria-pressed", "true")
+
+        phone.goto(self.origin + "/r/" + keys["guest"])
+        pill = phone.locator("#client-controls")
+        for size in ({"width": 390, "height": 844}, {"width": 844, "height": 390}):
+            phone.set_viewport_size(size)
+            expect(phone.frame_locator("#preview").get_by_role("heading", name="Review fixture")).to_be_visible()
+            expect(phone.locator(".simple-client-controls")).to_be_attached()
+            expect(pill.get_by_role("button", name="More drawing tools")).to_be_hidden()
+            for name in ("Browse", "Mark", "Text", "Notes"):
+                expect(pill.get_by_role("button", name=re.compile("^" + name))).to_be_visible()
+        phone.keyboard.press("r")
+        expect(pill.get_by_role("button", name="Browse")).to_have_attribute("aria-pressed", "true")
+        expect(phone.locator(".shape-picker")).to_be_hidden()
+        phone.locator("#client-notes").click()
+        expect(phone.locator("#review-panel")).to_be_visible()
+        expect(phone.locator("#client-notes-count")).to_have_text("1")
+
     def test_localhost_and_files_open_separate_bridge_setup(self):
         page = self.page
         page.locator("#close-notes").click()
@@ -176,7 +347,7 @@ class NotebookInteractionTests(unittest.TestCase):
         page.mouse.down()
         page.mouse.move(box["x"] + 180, box["y"] + 120)
         page.mouse.up()
-        expect(page.locator("#client-batch-message")).to_contain_text(re.compile(r"Saving in \d+s"))
+        expect(page.locator("#client-batch-message")).to_contain_text("Switch to Browse")
 
         page.locator("#client-browse").click()
         expect(page.locator("#client-notes-count")).to_have_text("1", timeout=5000)
@@ -190,7 +361,7 @@ class NotebookInteractionTests(unittest.TestCase):
         editor = page.locator(".canvas-note-editor").first
         expect(editor).to_be_visible()
         editor.fill("Tighten this heading")
-        expect(page.locator("#client-batch-message")).to_contain_text(re.compile(r"Saving in \d+s|Saving when you finish"))
+        expect(page.locator("#client-batch-message")).to_contain_text("Switch to Browse")
 
         page.locator("#client-browse").click()
         expect(page.locator("#client-notes-count")).to_have_text("2", timeout=5000)

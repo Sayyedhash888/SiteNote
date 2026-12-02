@@ -127,7 +127,7 @@ function frameSize(bytes, type, offset, end) {
   }
 }
 
-function webpSize(bytes) {
+function webpSize(bytes, maxEdge = 1280) {
   if (bytes.length < 26 || bytes.toString('ascii', 0, 4) !== 'RIFF' ||
       bytes.toString('ascii', 8, 12) !== 'WEBP' || bytes.readUInt32LE(4) !== bytes.length - 8) return;
   let frame, canvas;
@@ -158,7 +158,7 @@ function webpSize(bytes) {
           (canvas && frame.some((n, i) => n !== canvas[i]))) return;
     }
   }
-  if (frame?.every(n => n > 0 && n <= 1280)) return frame;
+  if (frame?.every(n => n > 0 && n <= maxEdge)) return frame;
 }
 
 function readSnapshot(value, viewport, matchAspect, noteId, kind) {
@@ -294,17 +294,25 @@ function createStore(storage, credential = id) {
       console.error('Review store write failed', error.code || error.name);
       throw new ReviewError(503, 'The notebook could not save this change. Try again in a moment.');
     }
-    metadataSize += changeSize;
-    if (previous?.guest && previous.guest !== session.guest) byKey.delete(previous.guest);
-    if (previous?.guestPreviewId && previous.guestPreviewId !== session.guestPreviewId) byPreviewAccess.delete(previous.guestPreviewId);
-    if (session.previewAccessId && session.previewAccessId !== (previous?.previewAccessId ?? previous?.previewId)) {
-      byPreviewAccess.delete(previous?.previewAccessId ?? previous?.previewId);
-    }
-    sessions[session.owner] = session;
-    index(session);
+    const publish = () => {
+      metadataSize += changeSize;
+      if (previous?.guest && previous.guest !== session.guest) byKey.delete(previous.guest);
+      if (previous?.guestPreviewId && previous.guestPreviewId !== session.guestPreviewId) byPreviewAccess.delete(previous.guestPreviewId);
+      if (previous?.previewId && (!session.local || previous.previewId !== session.previewId)) {
+        byPreview.delete(previous.previewId);
+        byPreviewAccess.delete(previous.previewAccessId ?? previous.previewId);
+      }
+      if (session.previewAccessId && session.previewAccessId !== (previous?.previewAccessId ?? previous?.previewId)) {
+        byPreviewAccess.delete(previous?.previewAccessId ?? previous?.previewId);
+      }
+      sessions[session.owner] = session;
+      index(session);
+    };
+    if (storage.afterCommit) storage.afterCommit(publish);
+    else publish();
   }
 
-  function create({ name, url, source = url ? 'url' : 'local', port, mode = 'client', operationId }) {
+  function create({ name, url, source = url ? 'url' : 'local', port, mode = 'client', operationId, notebook, linkTtl }) {
     if (operationId !== undefined && (typeof operationId !== 'string' || !/^[\w-]{16,80}$/.test(operationId))) {
       throw new ReviewError(400, 'A valid request ID is required.');
     }
@@ -322,6 +330,16 @@ function createStore(storage, credential = id) {
     if (Object.keys(sessions).length >= 1000) throw new ReviewError(503, 'This notebook has reached its session limit.');
     const session = { owner: credential(), guest: mode === 'solo' ? null : credential(), name, source, url, port, mode, local: !url, notes: [],
       previewId: url ? undefined : credential(), creationId: operationId };
+    if (notebook) {
+      session.notebook = { created_at: Date.now(), ...notebook };
+      if (session.guest) {
+        session.guestExpiresAt = Date.now() + linkTtl;
+        if (session.local) {
+          session.previewAccessId = credential();
+          session.guestPreviewId = credential();
+        }
+      }
+    }
     commit(session);
     return { owner: session.owner, guest: session.guest };
   }
@@ -342,6 +360,77 @@ function createStore(storage, credential = id) {
     return next;
   }
 
+  function notebookAccess(session, action, ttl, expected = session.guest) {
+    if (session.mode === 'solo') throw new ReviewError(403, 'Flight Deck does not issue client links.');
+    if (expected !== session.guest) throw new ReviewError(409, 'The client link changed. Reopen sharing and try again.');
+    if (action === 'get' || (action === 'renew' && session.guest && !expired(session))) return session;
+    if (!['renew', 'regenerate', 'extend', 'end'].includes(action)) throw new ReviewError(400, 'Choose an access action.');
+    if (action === 'extend' && !session.guest) throw new ReviewError(409, 'Create a client link first.');
+    const next = { ...session };
+    if (action === 'extend') {
+      next.guestExpiresAt = Math.max(Date.now(), session.guestExpiresAt || 0) + ttl;
+    } else {
+      next.guest = action === 'end' ? null : credential();
+      next.guestExpiresAt = next.guest ? Date.now() + ttl : undefined;
+      if (session.local) {
+        next.guestPreviewId = next.guest ? credential() : undefined;
+        // Replace an old, shared preview credential when migrating legacy rooms.
+        next.previewAccessId = session.previewAccessId ?? credential();
+      }
+    }
+    commit(next);
+    return next;
+  }
+
+  function updateNotebook(session, notebook, input, ttl) {
+    const next = { ...session, notebook: { created_at: session.notebook?.created_at || Date.now(), ...notebook } };
+    if (input) {
+      Object.assign(next, { source: input.source, url: input.url, port: input.port, local: !input.url });
+      if (next.local && (!session.local || session.source !== input.source || session.port !== input.port ||
+          (input.source === 'file' && session.notebook?.normalized_source !== notebook.normalized_source))) {
+        Object.assign(next, { previewId: credential(), previewAccessId: credential(),
+          guestPreviewId: next.guest ? credential() : undefined });
+      }
+    }
+    if (!session.notebook && next.guest && !next.guestExpiresAt) next.guestExpiresAt = Date.now() + ttl;
+    if (!session.notebook && next.local && next.guest && !next.guestPreviewId) {
+      next.previewAccessId = credential();
+      next.guestPreviewId = credential();
+    }
+    commit(next);
+    return next;
+  }
+
+  function attachNotebookAsset(session, noteId, asset) {
+    const note = session.notes.find(item => item.id === noteId);
+    if (!note) throw new ReviewError(404, 'This review item could not be found.');
+    const field = asset.kind === 'crop' ? 'crop' : 'before';
+    const previous = note[field];
+    if (previous?.id === asset.screenshot_id) return note;
+    if (previous) throw new ReviewError(409, 'This note already has that screenshot.', publicNote(note));
+    const { width, height } = note.viewport || {};
+    if (field === 'before' && width && height && (note.strokes.length || note.textPosition || note.textAnnotations?.length) &&
+        Math.abs(asset.width * height - asset.height * width) > Math.max(asset.width * height * .03, width, height)) {
+      throw new ReviewError(400, 'Crop to the same proportions as the annotated preview.');
+    }
+    const updated = { ...note, version: note.version + 1, [field]: {
+      id: asset.screenshot_id, bytes: asset.byte_size, width: asset.width, height: asset.height, viewport: note.viewport
+    } };
+    commit({ ...session, notes: session.notes.map(item => item === note ? updated : item) });
+    return updated;
+  }
+
+  function repin(session, noteId, data) {
+    const note = session.notes.find(item => item.id === noteId);
+    if (!note) throw new ReviewError(404, 'This review item could not be found.');
+    if (data.version !== note.version) throw new ReviewError(409, 'This item changed. Check the latest version.', publicNote(note));
+    const pin = readNotebookPin(data.pin);
+    if (!pin) throw new ReviewError(400, 'Choose a point in the current preview.');
+    const updated = { ...note, livePin: pin, version: note.version + 1 };
+    commit({ ...session, notes: session.notes.map(item => item === note ? updated : item) });
+    return updated;
+  }
+
   function operation(data, role) {
     if (typeof data.operationId !== 'string' || !/^[\w-]{16,80}$/.test(data.operationId)) {
       throw new ReviewError(400, 'A valid request ID is required.');
@@ -355,7 +444,7 @@ function createStore(storage, credential = id) {
     return true;
   }
 
-  function add(session, role, data, { widget = false } = {}) {
+  function add(session, role, data, { widget = false, reviewSessionId } = {}) {
     const op = operation(data, role);
     const text = typeof data.text === 'string' ? data.text.trim() : '';
     if (!text || text.length > 500) throw new ReviewError(400, 'Enter a note between 1 and 500 characters.');
@@ -369,10 +458,13 @@ function createStore(storage, credential = id) {
     }
     const author = authorName(data.author, role);
     const contents = [text, viewport, strokes, data.snapshot];
+    if (data.canvas_composited === true) contents.push('composited');
     if (data.author !== undefined) contents.push(author);
     if (textPosition || textAnnotations) contents.push(textPosition || textAnnotations);
     const sendToAi = role === 'owner' && data.sendToAi === true;
     if (sendToAi) contents.push(true);
+    const pin = readNotebookPin(data.pin);
+    if (pin) contents.push(pin);
     let anchor;
     if (widget && data.anchor !== undefined) {
       const { path, page, tag, elementId } = data.anchor || {};
@@ -393,7 +485,8 @@ function createStore(storage, credential = id) {
     const before = data.snapshot === undefined ? undefined :
       readSnapshot(data.snapshot, viewport, strokes.length > 0 || !!textPosition || !!textAnnotations?.length, noteId, 'before');
     const note = { id: noteId, text, strokes, textPosition, textAnnotations, anchor, viewport, before: before?.meta, status: 'open', author, role, replies: [], version: 1,
-      created: new Date().toISOString(), history: [], operation: op };
+      created: new Date().toISOString(), history: [], operation: op, pin, sessionId: reviewSessionId,
+      ...(data.canvas_composited === true ? { canvasComposited: true } : {}) };
     if (sendToAi) Object.assign(note, { aiRequestedAt: note.created, aiRequestId: op.id });
     const next = { ...session, notes: [...session.notes, note] };
     if (next.liveDraft && (role === 'guest' || next.liveDraft.role === role)) next.liveDraft = null;
@@ -475,6 +568,13 @@ function createStore(storage, credential = id) {
     const needsImage = status === 'fixed' && (!agent || data.snapshot !== undefined);
     const after = needsImage ? readSnapshot(data.snapshot,
       agent && data.viewport === undefined ? undefined : readViewport(data.viewport), false, noteId, 'after') : undefined;
+    if (after && !after.image && session.notebook) {
+      const staged = storage.readAsset(after.meta.id, noteId);
+      if (!staged || staged.kind !== 'session_snapshot' || staged.width !== after.meta.width || staged.height !== after.meta.height) {
+        throw new ReviewError(400, 'Upload the after snapshot before marking the note fixed.');
+      }
+      after.meta.bytes = staged.byte_size;
+    }
     const event = { by: role, from: current.status, to: status, at: new Date().toISOString(), operation: op };
     if (after) event.snapshot = after.meta;
     if (agent) { event.summary = summary; event.agent = true; }
@@ -573,7 +673,30 @@ function createStore(storage, credential = id) {
     const session = byPreviewAccess.get(id);
     return session && (id !== session.guestPreviewId || !expired(session)) ? session : undefined;
   },
-    create, add, addReply, transition, requestAi, updateAiClaim, acceptAi, deleteNote, snapshotBytes, recordPacket, setClientAccess };
+    create, add, addReply, transition, requestAi, updateAiClaim, acceptAi, deleteNote, snapshotBytes, recordPacket, setClientAccess,
+    notebookAccess, updateNotebook, attachNotebookAsset, repin };
 }
 
-module.exports = { activeAiClaim, defaultLeaseSeconds, maxLeaseSeconds, agentIdPattern, createStore, schema, snapshotSchema, snapshotInsert, ReviewError, publicNote, readLiveDraft, packetVersion };
+function readNotebookPin(value) {
+  if (value === undefined) return;
+  const { point, route, viewport, visual_patch: patch, dom, scroll } = value || {};
+  const short = (text, n) => typeof text === 'string' && text.length <= n;
+  if (!isPosition(point) || !short(route, 1024) || !/^\/(?![\/\\])[^\s\\]*$/.test(route)) {
+    throw new ReviewError(400, 'Invalid preview pin.');
+  }
+  let visual_patch;
+  if (patch) {
+    if (patch.patchSize !== 24 || !/^[a-f0-9]{16}$/.test(patch.dhash) || !/^[A-Za-z0-9+/]{768}$/.test(patch.lumaB64) ||
+        ![patch.mean, patch.std].every(n => Number.isFinite(n) && n >= 0 && n <= 255)) {
+      throw new ReviewError(400, 'Invalid visual patch.');
+    }
+    const { dhash, mean, std, lumaB64 } = patch;
+    visual_patch = { patchSize: 24, searchRadiusCssPx: 160, dhash, mean, std, lumaB64 };
+  }
+  const dpr = Number.isFinite(viewport?.dpr) && viewport.dpr > 0 && viewport.dpr <= 10 ? viewport.dpr : 1;
+  const position = readScroll(scroll);
+  return { point, route, viewport: { ...readViewport(viewport), dpr }, dom: readWitness(dom, false) || { available: false },
+    ...(visual_patch ? { visual_patch } : {}), ...(position ? { scroll: position } : {}) };
+}
+
+module.exports = { activeAiClaim, defaultLeaseSeconds, maxLeaseSeconds, agentIdPattern, createStore, schema, snapshotSchema, snapshotInsert, ReviewError, publicNote, readLiveDraft, packetVersion, webpSize };

@@ -9,9 +9,15 @@
     "run_worker_first": ["/mcp", "/api/*", "/preview/*", "/relay/*", "/live", "/__sitenote_notebook/*", "/__scopeshield_notebook/*", "/r/*", "/owner/*", "/bridge.js", "/sitenote-widget.js"]
   },
   "durable_objects": {
-    "bindings": [{ "name": "REVIEW_ROOM", "class_name": "ReviewRoomDO" }]
+    "bindings": [
+      { "name": "REVIEW_ROOM", "class_name": "ReviewRoomDO" },
+      { "name": "DEVELOPER_REGISTRY", "class_name": "DeveloperRegistryDO" }
+    ]
   },
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["ReviewRoomDO"] }],
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["ReviewRoomDO"] },
+    { "tag": "v2", "new_sqlite_classes": ["DeveloperRegistryDO"] }
+  ],
   "build": { "command": "node scripts/build-worker.cjs", "watch_dir": ["scripts", "public"] },
   "rules": [{ "type": "Text", "globs": ["**/*.bundle.txt"], "fallthrough": true }]
 }

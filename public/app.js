@@ -4,7 +4,26 @@ const reviewRoute = /^\/(owner|r)\/([^/]+)\/?$/.exec(location.pathname);
 const key = reviewRoute?.[2];
 const localSnapshots = import('./local-snapshots.js');
 const reviewApi = '/api/session/' + encodeURIComponent(key || '');
+const notebookModules = import('./notebook-library.js');
+const notebookEvidenceModule = import('./notebook-evidence.js');
+const notebookNormalization = import('./notebook-normalize.mjs');
+let notebooks, evidenceSync, evidenceReady, notebookInitialization;
+let historyMode = 'all';
+let folderHandle, folderNotebook, folderPermissionNeeded;
+const pinMatches = new Map();
+const pixelMatches = new Map();
+let pixelMatchKey, pixelMatchTimer, historyRoute;
+let layoutMismatch = (saved, current) => saved?.width && Math.abs(saved.width - current.width) / saved.width > .35;
+let reviewSessionId;
+if (key) {
+  const sessionKey = 'sitenote.tab.' + key.slice(0, 32);
+  try {
+    reviewSessionId = sessionStorage.getItem(sessionKey) || crypto.randomUUID();
+    sessionStorage.setItem(sessionKey, reviewSessionId);
+  } catch { reviewSessionId = crypto.randomUUID(); }
+}
 let draftKey, clientReview;
+let canvasEditor, canvasModules;
 let state, filter = 'all', toastTimer, createRequest;
 let guestName = '';
 try { guestName = localStorage.getItem('sitenote.guestName.v1') || ''; } catch {}
@@ -50,16 +69,17 @@ async function api(path, body, method = 'POST', keepalive = false) {
   let response;
   try {
     const json = body && JSON.stringify(body);
+    const scoped = reviewSessionId ? { 'X-Review-Session': reviewSessionId } : {};
     response = await fetch(root + path, body ? {
-      method, headers: { 'Content-Type': 'application/json' },
+      method, headers: { 'Content-Type': 'application/json', ...scoped },
       body: json, signal: AbortSignal.timeout(20000),
       ...(keepalive && new Blob([json]).size <= 60 * 1024 ? { keepalive: true } : {})
-    } : { signal: AbortSignal.timeout(10000) });
+    } : { headers: scoped, signal: AbortSignal.timeout(10000) });
   } catch {
     throw Error('The notebook could not be reached. Check your connection and try again.');
   }
   const data = await response.json().catch(() => ({}));
-  if (!response.ok) throw Object.assign(Error(data.error || 'SiteNote could not complete this request. Try again.'), { status: response.status, note: data.note });
+  if (!response.ok) throw Object.assign(Error(data.error || 'SiteNote could not complete this request. Try again.'), { status: response.status, ...data });
   return data;
 }
 function newId() { return crypto.randomUUID(); }
@@ -70,14 +90,20 @@ function updateSource() {
   $('url').required = source === 'url';
   $('port').required = source === 'local';
   $('file-hint').hidden = source !== 'file';
+  $('file-fields').hidden = source !== 'file';
+  $('local-client-warning').hidden = source !== 'local' || $('create').elements.mode.value === 'solo';
   for (const id of ['url', 'port']) $(id).removeAttribute('aria-invalid');
   $('create-error').textContent = '';
 }
 function updateCreateButton() {
-  $('create-button').firstChild.textContent = $('create').elements.mode.value === 'solo' ? 'Open Flight Deck' : 'Create client review';
+  if ($('create-button').disabled) return;
+  const match = notebooks?.syncLabel();
+  const solo = $('create').elements.mode.value === 'solo';
+  $('create-button').firstChild.textContent = match ? (solo ? 'Resume Flight Deck' : 'Resume client review') :
+    (solo ? 'Create Flight Deck' : 'Create client review');
 }
 $('create').addEventListener('change', event => {
-  if (event.target.name === 'source') updateSource();
+  if (['mode', 'source'].includes(event.target.name)) updateSource();
   if (event.target.name === 'mode' && !$('create-button').disabled) updateCreateButton();
 });
 updateSource();
@@ -98,42 +124,62 @@ for (const id of ['name', 'url', 'port', 'note', 'feedback', 'reviewer-name']) {
   });
 }
 
-$('create').onsubmit = async event => {
-  event.preventDefault();
+async function submitNotebook(extra = {}) {
   if ($('create-button').disabled) return;
   const source = $('create').elements.source.value;
   const name = $('name').value.trim();
-  const url = $('url').value.trim();
-  const port = $('port').valueAsNumber;
-  if (!name) return fieldError('name', 'Enter a project name.', 'create-error');
-  if (source === 'url') {
-    let previewUrl;
-    try { previewUrl = new URL(url); } catch {}
-    if (previewUrl?.protocol !== 'https:' || previewUrl.origin === location.origin) {
-      return fieldError('url', 'Enter a public HTTPS preview URL.', 'create-error');
-    }
-  }
-  if (source === 'local' && (!Number.isInteger(port) || port < 1 || port > 65535)) {
-    return fieldError('port', 'Enter a port between 1 and 65535.', 'create-error');
-  }
-  const mode = $('create').elements.mode.value;
-  const details = { name, source, mode };
-  if (source === 'url') details.url = url;
-  if (source === 'local') details.port = port;
-  const signature = JSON.stringify(details);
-  if (createRequest?.signature !== signature) createRequest = { signature, operationId: newId() };
   const button = $('create-button');
+  if (!name) return fieldError('name', 'Enter a project name.', 'create-error');
   button.disabled = true;
   $('create-error').textContent = '';
-  button.firstChild.textContent = 'Creating notebook…';
+  button.firstChild.textContent = 'Opening notebook…';
   try {
-    const result = await api('/api/sessions', { ...details, operationId: createRequest.operationId });
+    const enabled = await (await notebookInitialization).ready;
+    if (enabled) await notebooks.readyFolder();
+    const { normalizeSource } = await notebookNormalization;
+    const draft = notebooks.input();
+    const existing = notebooks.matching().match;
+    const owner = notebooks.localOwner(existing);
+    if (owner) {
+      location.assign('/owner/' + encodeURIComponent(owner));
+      return;
+    }
+    let url = $('url').value.trim();
+    if (url && !url.includes('://')) url = 'https://' + url;
+    const local = normalizeSource('localhost', $('port').value);
+    const port = Number(local.source_origin?.split(':').at(-1));
+    if (!existing) {
+      if (source === 'url' && url) {
+        let previewUrl;
+        try { previewUrl = new URL(url); } catch {}
+        if (previewUrl?.protocol !== 'https:' || previewUrl.origin === location.origin) {
+          return fieldError('url', 'Enter a public HTTPS preview URL.', 'create-error');
+        }
+      }
+      if (source === 'local' && !port) return fieldError('port', 'Enter a loopback address or a port between 1 and 65535.', 'create-error');
+    }
+    const details = enabled ? { ...draft, ...extra } : { name, source, mode: $('create').elements.mode.value,
+      ...(source === 'url' ? { url } : source === 'local' ? { port } : {}) };
+    const signature = JSON.stringify(details);
+    if (createRequest?.signature !== signature) createRequest = { signature, operationId: newId() };
+    const result = enabled ? await notebooks.request('/api/notebooks/open-or-create', details, { idempotencyKey: createRequest.operationId }) :
+      await api('/api/sessions', { ...details, operationId: createRequest.operationId });
+    if (enabled) {
+      await notebooks.rememberFolder(result.notebook_id);
+      notebooks.changed(result.notebook_id);
+    }
     location.assign('/owner/' + result.owner);
   } catch (error) {
-    $('create-error').textContent = error.message;
+    if (error.code === 'SOURCE_CONFLICT') notebooks.conflict(error.notebook, submitNotebook);
+    else $('create-error').textContent = error.message;
+  } finally {
     button.disabled = false;
     updateCreateButton();
   }
+}
+$('create').onsubmit = event => {
+  event.preventDefault();
+  void submitNotebook();
 };
 
 function node(tag, className, text) {
@@ -161,7 +207,7 @@ function strokeOverlay(strokes, width, height) {
   }
   return overlay;
 }
-function snapshotFigure(label, snapshot, { strokes = [], text, textPosition, textAnnotations, viewport, thumbnail = false } = {}) {
+function snapshotFigure(label, snapshot, { strokes = [], text, textPosition, textAnnotations, viewport, thumbnail = false, pin, canvasComposited } = {}) {
   const labels = textAnnotations?.length ? textAnnotations : textPosition ? [{ text, position: textPosition }] : [];
   const hasMarkup = strokes.some(stroke => stroke.points?.length) || labels.length > 0;
   if (!snapshot && !hasMarkup) return node('p', 'hint snapshot-notice', 'No snapshot was saved for this view.');
@@ -195,11 +241,20 @@ function snapshotFigure(label, snapshot, { strokes = [], text, textPosition, tex
     figure.append(container);
   }
   if (!snapshot) showSketch();
+  if (snapshot && pin && !thumbnail) {
+    const point = node('span', 'historical-pin');
+    point.setAttribute('aria-label', 'Original pin location');
+    point.style.left = pin.point[0] + '%';
+    point.style.top = pin.point[1] + '%';
+    container.append(point);
+  }
   if (snapshot) {
     notice.hidden = true;
     localSnapshots.then(async storage => {
       const cachedId = snapshot.bytes && state?.roomId ? state.roomId + '/' + snapshot.id : snapshot.id;
-      let blob = snapshot.blob || snapshot.url ? storage.imageBlob(snapshot) : await storage.loadSnapshot(cachedId);
+      let blob = snapshot.blob || snapshot.url ? storage.imageBlob(snapshot) : state?.notebookId
+        ? await (await notebookEvidenceModule).fetchNotebookAsset(state.notebookId, snapshot.id, key)
+        : await storage.loadSnapshot(cachedId);
       if (!blob && state?.roomId) {
         const response = await fetch(root + '/api/rooms/' + encodeURIComponent(state.roomId) +
           '/snapshots/' + encodeURIComponent(snapshot.id), {
@@ -220,6 +275,7 @@ function snapshotFigure(label, snapshot, { strokes = [], text, textPosition, tex
         image.src = url;
         await image.decode();
         if (!figure.isConnected) return;
+        if (canvasComposited) for (const visual of container.querySelectorAll('svg, .snapshot-text')) visual.remove();
         container.prepend(image);
         if (!container.isConnected) figure.append(container);
         if (snapshot.id && !thumbnail) {
@@ -290,6 +346,8 @@ function renderNotes() {
   }
   const search = $('search').value.trim().toLocaleLowerCase();
   const notes = state.notes.filter(note => (filter === 'all' || filter === note.status) &&
+    (historyMode !== 'resolved' || note.status !== 'open') &&
+    (historyMode !== 'page' || (note.livePin?.route || note.pin?.route || note.anchor?.page || '/') === currentNotebookRoute()) &&
     (!search || [note.text, note.author, ...(note.textAnnotations || []).map(label => label.text),
       ...(note.replies || []).flatMap(reply => [reply.text, reply.author]),
       ...note.history.flatMap(event => [event.feedback, event.summary, event.reviewerName])].some(text => text?.toLocaleLowerCase().includes(search))));
@@ -312,15 +370,34 @@ function renderNotes() {
     }
     cards.push(blank);
   }
-  for (const note of [...notes].reverse()) {
+  const seenSessions = new Set();
+  const order = [...notes].reverse();
+  function sessionLabel(entry, count) {
+    const actor = { dev: 'Dev', client: 'Client', guest: 'Client', mcp: 'Agent' }[entry?.actor_role];
+    return entry ? [dateLabel(new Date(entry.started_at).toISOString()), actor, count + (count === 1 ? ' note' : ' notes')].join(' · ') :
+      'Earlier feedback · ' + count;
+  }
+  if (historyMode === 'sessions') {
+    const started = new Map((state.sessions || []).map(session => [session.session_id, session.started_at]));
+    order.sort((a, b) => (started.get(b.sessionId) || 0) - (started.get(a.sessionId) || 0));
+  }
+  for (const note of order) {
+    if (historyMode === 'sessions' && !seenSessions.has(note.sessionId)) {
+      const entry = state.sessions?.find(session => session.session_id === note.sessionId);
+      const count = order.filter(item => item.sessionId === note.sessionId).length;
+      cards.push(node('h3', 'session-group', sessionLabel(entry, count)));
+      seenSessions.add(note.sessionId);
+    }
     const card = node('article', 'note-card');
     card.dataset.id = note.id;
     card.dataset.status = note.status;
     card.classList.toggle('selected-markup', preferredMarkup === 'note:' + note.id);
-    card.addEventListener('click', () => {
+    card.addEventListener('click', event => {
       preferredMarkup = 'note:' + note.id;
       for (const other of list.querySelectorAll('.note-card')) other.classList.toggle('selected-markup', other === card);
       renderLiveDrafts();
+      if (note.pin && !event.target.closest('a, button, input, textarea, select, summary, details') &&
+          event.target.closest('.note-description')) openPin();
     });
     const meta = node('div', 'note-meta');
     const timestamp = node('time', '', dateLabel(note.created));
@@ -363,18 +440,46 @@ function renderNotes() {
       $('compare-title').textContent = title;
       $('compare-note').textContent = note.text;
       comparison($('compare-body'), note, after);
+      $('historical-actions').hidden = !note.pin;
+      $('repin-note').hidden = state.role !== 'owner';
+      $('compare-live').textContent = 'Compare with live view';
+      $('compare-live').onclick = () => void compareLiveNote(note);
+      $('repin-note').onclick = () => repinNote(note);
       dialog.showModal();
       renderLiveDrafts();
+    }
+    const pin = note.livePin || note.pin;
+    function openPin() {
+      if (!pin) return;
+      if (pin.route === currentNotebookRoute() && pinMatches.has(note.id)) {
+        if (pin.dom?.key && preview.focusTarget({ ...pin.dom, notebookPin: true })) {
+          pulsePin(note.id);
+        } else pulsePin(note.id);
+      } else compare('Historical snapshot', note.after);
+    }
+    if (pin) {
+      const status = pin.route !== currentNotebookRoute() ? 'Other page · ' + pin.route :
+        layoutMismatch(pin.viewport, preview.viewport()) ? 'Captured at ' + pin.viewport.width + '×' + pin.viewport.height :
+          pinMatches.has(note.id) ? 'On current view' : 'Layout changed';
+      const badge = node('span', 'pin-status hint', status);
+      badge.dataset.pinStatus = note.id;
+      card.append(badge, button('Locate pin', 'locate', openPin));
+      if (pin.route !== currentNotebookRoute() && state.local) card.append(button('Open marked page', 'route', () => {
+        guardViewChange(() => { if (!preview.navigate(pin.route)) compare('Historical snapshot', note.after); });
+      }));
     }
     const hasMarkup = note.strokes.length || labels.length || note.textPosition;
     if (note.before || note.after || hasMarkup) {
       const title = note.after ? 'Snapshot comparison' : note.before ? 'Before snapshot' : 'Saved markup';
       const view = button(note.after ? 'Compare snapshots' : note.before ? 'View snapshot' : 'View markup', 'view',
         () => compare(title, note.after));
-      if (state.role === 'owner' && note.before) {
-        const thumb = existingThumbs.get(note.id) || node('div', 'snapshot-thumb');
+      if ((state.role === 'owner' || state.notebookId) && note.before) {
+        const thumbAsset = note.crop || note.before;
+        const previous = existingThumbs.get(note.id);
+        const thumb = previous?.dataset.asset === thumbAsset.id ? previous : node('div', 'snapshot-thumb');
+        thumb.dataset.asset = thumbAsset.id;
         if (!thumb.hasChildNodes()) {
-          const load = () => thumb.replaceChildren(snapshotFigure('Before', note.before, { ...note, thumbnail: true }));
+          const load = () => thumb.replaceChildren(snapshotFigure('Before', thumbAsset, { ...(note.crop ? {} : note), thumbnail: true }));
           if (thumbnailObserver) {
             pendingThumbnails.set(thumb, load);
             thumbnailObserver.observe(thumb);
@@ -461,6 +566,11 @@ function renderNotes() {
     }
     cards.push(card);
   }
+  if (historyMode === 'sessions' && filter === 'all' && !search) {
+    for (const entry of state.sessions || []) {
+      if (!seenSessions.has(entry.session_id)) cards.push(node('p', 'session-group hint', sessionLabel(entry, 0)));
+    }
+  }
   const panel = $('review-panel');
   const scroll = panel.scrollTop;
   list.replaceChildren(...cards);
@@ -537,13 +647,14 @@ function replyComposer(noteId) {
   return group;
 }
 for (const button of document.querySelectorAll('[data-filter]')) button.onclick = () => { filter = button.dataset.filter; renderNotes(); };
+$('history-filter').onchange = event => { historyMode = event.target.value; renderNotes(); };
 $('search').addEventListener('input', renderNotes);
 
 let pending = {};
 let draftReady = false, persistTimer;
 function persist(typing = false) {
   if (!draftReady) return;
-  queueLiveDraft();
+  clientReview?.update();
   if (typing === true) {
     clientReview?.update();
     clearTimeout(persistTimer);
@@ -553,11 +664,11 @@ function persist(typing = false) {
   clearTimeout(persistTimer);
   persistTimer = undefined;
   const text = $('note').value;
-  const annotations = preview.draftAnnotations().filter(mark => clientReview?.includesInDraft(mark) ?? true);
+  const annotations = clientReview ? [] : preview.draftAnnotations();
   const hiddenNotes = preview.hiddenNotes();
   const hasDraft = text || annotations.length || Object.keys(pending).length;
   try {
-    if (hasDraft || hiddenNotes.length) sessionStorage.setItem(draftKey, JSON.stringify({ text, annotations, hiddenNotes, pending: Object.entries(pending).map(([name, draft]) => {
+    if (Object.keys(pending).length || hiddenNotes.length || (!clientReview && hasDraft)) sessionStorage.setItem(draftKey, JSON.stringify({ text: clientReview ? '' : text, annotations, hiddenNotes, pending: Object.entries(pending).map(([name, draft]) => {
       if (!draft.snapshot?.data) return [name, draft];
       const { data, ...snapshot } = draft.snapshot;
       return [name, { ...draft, snapshot }];
@@ -572,18 +683,106 @@ function persist(typing = false) {
 }
 window.addEventListener('pagehide', () => { if (persistTimer) persist(); });
 const preview = createPreview({
-  changed: persist, moved: queueLiveDraft, resized: () => { queueLiveDraft(); renderLiveDrafts(); },
+  notebook: () => !!state?.notebookId,
+  startDrawing: tool => {
+    if (!canvasEditor?.usesTools()) return false;
+    canvasEditor.begin(tool);
+    return true;
+  },
+  drawingTool: () => canvasEditor?.tool(),
+  drawingDraft: () => canvasEditor?.isDirty(),
+  clearDrawing: () => {
+    if (!canvasEditor?.isDirty()) return;
+    const draft = canvasEditor.draft();
+    canvasEditor.wipe();
+    return draft;
+  },
+  restoreDrawing: draft => canvasEditor?.restore(draft),
+  changed: persist, moved: () => {
+    if (['marker', 'text'].includes(preview.mode())) canvasEditor?.legacy();
+    canvasEditor?.render();
+    clientReview?.update();
+  }, resized: renderLiveDrafts,
   notify: statusMessage, health: renderPreviewStatus, editingText: () => setNotesOpen(false), liveChanged: renderLiveDrafts,
-  clientMark: id => clientReview?.mark(id), clientBrowse: () => clientReview?.browse()
+  clientMark: () => clientReview?.mark(), clientBrowse: () => {
+    if (!clientReview) return;
+    void clientReview.browse();
+    return false;
+  },
+  beforeViewChange: guardViewChange, canEdit: () => clientReview?.phase() !== 'COMMITTING_TO_BROWSE'
+});
+function guardViewChange(action) {
+  if (!clientReview?.dirty() && clientReview?.phase() !== 'COMMITTING_TO_BROWSE') return action();
+  const dialog = $('switch-view-dialog');
+  if (dialog.open) return;
+  dialog.returnValue = 'cancel';
+  dialog.addEventListener('close', async () => {
+    if (dialog.returnValue === 'save' && await clientReview.browse()) action();
+    if (dialog.returnValue === 'discard' && clientReview.discard(false)) action();
+  }, { once: true });
+  dialog.showModal();
+}
+async function setupDrawing() {
+  const { compositeEvidence } = await import('./canvas-render.mjs');
+  const { pinPosition } = await notebookEvidenceModule;
+  clientReview = createClientReview({ preview, getCanvas: () => canvasEditor, getRoute: currentNotebookRoute,
+    getText: () => $('note').value, clearText: setDraftText, storage: localSnapshots,
+    saved: note => {
+      if (note && state && !state.notes.some(item => item.id === note.id)) render({ ...state, notes: [...state.notes, note] });
+      void refreshState();
+    },
+    author: () => state.role === 'guest' ? identity() : 'Dev',
+    label: () => state.mode === 'solo' ? 'Note saved' : 'Note saved & shared',
+    onUnavailable: showReviewUnavailable, notify: statusMessage, managed: () => !!state.notebookId,
+    capturePreview: (viewport, point) => !state.local && screenshots.canCapturePreview() &&
+      screenshots.capturePreview(preview.frame, viewport, state.notebookId ? 'context' : 'legacy', point),
+    composite: (image, canvas, legacy, managed) => compositeEvidence(image, canvas.view, canvas.shapes, canvas.pins, legacy, managed),
+    pinFor: pinPosition, send: (body, beforeSend) => sendReviewNote(body, undefined, true, beforeSend) });
+  if (!state.canvasEnabled) return;
+  canvasModules ??= import('./canvas-editor.js');
+  const { createCanvasEditor } = await canvasModules;
+  const guest = state.role === 'guest';
+  canvasEditor = createCanvasEditor({ wrap: $('preview-wrap'), dock: $(guest ? 'client-drawing-tools' : 'owner-drawing-tools'),
+    preview, getRoute: currentNotebookRoute,
+    primary: { browse: $(guest ? 'client-browse' : 'browse'), draw: $(guest ? 'client-mark' : 'marker'),
+      text: $(guest ? 'client-text' : 'text-mode') },
+    simpleOnPhone: state.role === 'guest',
+    canEdit: () => clientReview.phase() !== 'COMMITTING_TO_BROWSE',
+    getPins: () => state.notes.flatMap(note => {
+      const pin = note.livePin || note.pin;
+      return pin ? [{ ...pin, id: note.id, live: pinMatches.get(note.id)?.point }] : [];
+    }),
+    onChange: () => { preview.update(); clientReview.update(); }, browse: () => clientReview.browse(), begin: () => clientReview.begin(),
+    sendLaser: message => {
+      if (socket?.readyState === WebSocket.OPEN && socket.bufferedAmount < 8192) socket.send(JSON.stringify(message));
+    },
+    load: async route => {
+      if (!state.notebookId) return (await api(reviewApi + '/canvas?route=' + encodeURIComponent(route))).shapes;
+      const response = await fetch(root + '/api/notebooks/' + state.notebookId + '/canvas?route=' + encodeURIComponent(route),
+        { headers: { Authorization: 'Bearer ' + key }, signal: AbortSignal.timeout(8000) });
+      if (!response.ok) throw Error('Could not open the drawing layer.');
+      return (await response.json()).shapes;
+    } });
+}
+window.addEventListener('keydown', event => {
+  if (!clientReview || event.defaultPrevented || event.isComposing || event.altKey ||
+      event.target.closest?.('input, textarea, select, [contenteditable], dialog[open]') || document.querySelector('dialog[open]')) return;
+  if (event.key.toLowerCase() === 'i' && !canvasEditor?.usesTools() && !event.ctrlKey && !event.metaKey) {
+    event.preventDefault();
+    void clientReview.browse();
+  }
+  if (event.key.toLowerCase() === 'z' && (event.ctrlKey || event.metaKey) && !event.shiftKey && clientReview.legacyUndo()) {
+    event.preventDefault();
+  }
 });
 function restoreDraft() {
   draftKey = 'scopeshield.draft.' + state.draftId;
   try {
     const saved = JSON.parse(sessionStorage.getItem(draftKey));
     if (saved) {
-      if (clientReview && saved.text?.trim() && Array.isArray(saved.annotations)) {
+      if (state.role === 'guest' && saved.text?.trim() && Array.isArray(saved.annotations)) {
         saved.annotations.push({ type: 'text', id: newId(), text: saved.text.trim(), x: .5, y: .5 });
-      } else if (!clientReview) setDraftText(saved.text || '');
+      } else if (state.role === 'owner') setDraftText(saved.text || '');
       pending = Object.fromEntries((saved.pending || []).map(([key, draft]) => {
         if (typeof draft.snapshot === 'string') {
           const { snapshot, image, operationId, ...note } = draft;
@@ -663,7 +862,7 @@ $('client-notes').onclick = $('toggle-notes').onclick = event => {
 function closeNotes() {
   setNotesOpen(false);
   const addNote = $('quick-attach').hidden ? $('focus-note') : $('quick-attach');
-  const fallback = clientReview ? $('client-notes') : previewFullscreen() ? addNote : $('toggle-notes');
+  const fallback = state?.role === 'guest' ? $('client-notes') : previewFullscreen() ? addNote : $('toggle-notes');
   (notesOpener?.getClientRects().length ? notesOpener : fallback).focus({ preventScroll: true });
 }
 $('close-notes').onclick = $('client-notes-backdrop').onclick = closeNotes;
@@ -681,12 +880,18 @@ $('review-panel').addEventListener('keydown', event => {
   (event.shiftKey ? last : first)?.focus();
 });
 $('focus-note').onclick = event => {
-  primeBeforeSnapshot();
+  if (!state?.notebookId) primeBeforeSnapshot();
+  else preview.setMode('text', true);
   setNotesOpen(true, event.currentTarget);
   $('note').focus();
 };
 function startNote(opener, manual = false) {
-  if (clientReview) return;
+  if (state?.role === 'guest') return;
+  if ((state.notebookId || canvasEditor?.isDirty()) && !manual && clientReview?.dirty()) {
+    setNotesOpen(false);
+    void clientReview.browse({ sendToAi: opener === $('send-note-to-ai') });
+    return;
+  }
   if (!draftNoteText()) {
     if (preview.captureIds().strokes.length) return openAction('add', null, opener, { automatic: !manual, text: 'Review the marked area.' });
     const message = 'Describe the change before sending the note.';
@@ -702,6 +907,7 @@ function startNote(opener, manual = false) {
 $('quick-attach').onclick = () => startNote($('quick-attach'));
 $('attach-note-image').onclick = () => startNote($('attach-note-image'), true);
 $('send-note-to-ai').onclick = event => {
+  if ((state.notebookId || canvasEditor?.isDirty()) && clientReview?.dirty()) return startNote(event.currentTarget);
   if (draftNoteText()) return startNote(event.currentTarget);
   const visible = preview.captureIds();
   if (visible.strokes.length || visible.labels.length) {
@@ -734,7 +940,7 @@ function showPreviewFullscreen(active) {
   } else if (focus === $('exit-fullscreen')) $('enter-fullscreen').focus({ preventScroll: true });
 }
 async function togglePreviewFullscreen() {
-  if (clientReview || switchingFullscreen || $('workspace').hidden || document.querySelector('dialog[open]')) return;
+  if (state?.role === 'guest' || switchingFullscreen || $('workspace').hidden || document.querySelector('dialog[open]')) return;
   switchingFullscreen = true;
   try {
     if (previewFullscreen()) {
@@ -761,7 +967,7 @@ $('enter-fullscreen').onclick = $('exit-fullscreen').onclick = togglePreviewFull
 let firstF = 0, fPresses = 0;
 window.addEventListener('blur', () => { fPresses = 0; });
 window.addEventListener('keydown', event => {
-  if (clientReview || $('workspace').hidden || event.defaultPrevented || event.isComposing ||
+  if (state?.role === 'guest' || $('workspace').hidden || event.defaultPrevented || event.isComposing ||
       event.ctrlKey || event.altKey || event.metaKey || event.shiftKey ||
       document.querySelector('dialog[open]') || event.target.closest?.('input, textarea, select, [contenteditable], [role="textbox"]')) {
     fPresses = 0;
@@ -824,7 +1030,7 @@ function aiDeliveryMessage({ delivery }) {
   if (delivery === 'unavailable') return 'OpenCode unavailable. Note saved in AI inbox.';
   return 'Note ready in AI inbox.';
 }
-let changingClientAccess = false;
+let changingClientAccess = false, pendingClientAccess, clientAccessTimer;
 function renderClientAccess() {
   const expired = state.guestExpiresAt && Date.now() >= state.guestExpiresAt;
   const active = !!state.guest && !expired;
@@ -834,10 +1040,19 @@ function renderClientAccess() {
       'Client access is off. Create a new link when you’re ready to invite a client again.';
   if (active && state.guestExpiresAt) $('client-access-description').textContent +=
     ' Expires ' + new Date(state.guestExpiresAt).toLocaleString() + '.';
+  if (state.notebookId && active && state.guestExpiresAt) {
+    void notebookModules.then(({ linkTime }) => {
+      if ($('share-link').value && state.guestExpiresAt > Date.now()) $('client-access-description').append(' ' + linkTime(state.guestExpiresAt) + ' left.');
+    });
+  }
   $('share-link').value = active ? location.origin + '/r/' + state.guest : '';
   for (const id of ['client-link-fields', 'copy-link', 'end-client-access']) $(id).hidden = !active;
   $('new-client-link').hidden = active;
-  $('invite-expiry-field').hidden = active;
+  $('invite-expiry-field').hidden = active || !!state.notebookId;
+  $('new-client-link').textContent = state.notebookId ? 'Generate new 7-day link' : 'Create new client link';
+  $('extend-client-link').hidden = !state.notebookId || !state.guest;
+  $('extend-client-link').textContent = expired ? 'Reactivate previous link (+7d)' : 'Extend +7 days';
+  $('regenerate-client-link').hidden = !state.notebookId || !active;
   $('widget-setup').hidden = !(active && state.widgetId);
   if (!$('widget-setup').hidden) {
     const launch = new URL(state.url);
@@ -852,13 +1067,18 @@ function renderClientAccess() {
   }
   $('confirm-client-access').hidden = true;
   $('client-access-actions').hidden = false;
+  clearTimeout(clientAccessTimer);
+  if (active && state.guestExpiresAt && $('share-dialog').open) {
+    clientAccessTimer = setTimeout(renderClientAccess, Math.min(3600000, state.guestExpiresAt - Date.now()));
+  }
 }
 $('share').onclick = () => {
+  $('share-dialog').showModal();
   renderClientAccess();
   $('share-hint').textContent = state.guest && ['127.0.0.1', 'localhost', '[::1]'].includes(location.hostname) ?
     'This localhost link works on this computer. Use a hosted HTTPS notebook to invite someone remotely.' : '';
-  $('share-dialog').showModal();
 };
+$('share-dialog').addEventListener('close', () => clearTimeout(clientAccessTimer));
 $('compare-dialog').addEventListener('close', renderLiveDrafts);
 $('compare-dialog').addEventListener('click', event => { if (event.target === $('compare-dialog')) $('compare-dialog').close(); });
 $('copy-update').onclick = async () => {
@@ -867,12 +1087,25 @@ $('copy-update').onclick = async () => {
 };
 $('copy-link').onclick = () => copy($('share-link'), 'Copied. Share this link privately.', $('share-hint'));
 $('copy-widget-link').onclick = () => copy($('widget-link'), 'Copied widget link. Share it privately.', $('share-hint'));
-$('end-client-access').onclick = () => {
+function confirmClientAccess(action) {
+  pendingClientAccess = action;
+  const regenerate = action === 'regenerate';
+  $('end-client-copy').textContent = regenerate
+    ? 'Generating a new link will immediately disconnect and invalidate the current client link. Existing notes and screenshots will be kept.'
+    : 'This closes every client tab’s access and invalidates the current link. Saved notes stay in this notebook.';
+  $('confirm-end-client').textContent = regenerate ? 'Regenerate link now' : 'End access now';
+  $('cancel-end-client').textContent = regenerate ? 'Cancel' : 'Keep access';
   $('client-access-actions').hidden = true;
   $('confirm-client-access').hidden = false;
   $('cancel-end-client').focus();
+}
+$('end-client-access').onclick = () => confirmClientAccess('end');
+$('regenerate-client-link').onclick = () => confirmClientAccess('regenerate');
+$('cancel-end-client').onclick = () => {
+  const opener = pendingClientAccess === 'regenerate' ? 'regenerate-client-link' : 'end-client-access';
+  renderClientAccess();
+  $(opener).focus();
 };
-$('cancel-end-client').onclick = () => { renderClientAccess(); $('end-client-access').focus(); };
 async function changeClientAccess(action, button) {
   if (changingClientAccess) return;
   changingClientAccess = button.disabled = true;
@@ -883,7 +1116,8 @@ async function changeClientAccess(action, button) {
     state.guest = result.guest;
     state.guestExpiresAt = result.guestExpiresAt;
     renderClientAccess();
-    changeText($('share-hint'), result.guest ? 'New client link ready.' : 'Client access ended.');
+    changeText($('share-hint'), action === 'extend' ? 'Client link extended.' : result.guest ? 'New client link ready.' : 'Client access ended.');
+    notebooks?.changed(state.notebookId);
     (result.guest ? $('copy-link') : $('new-client-link')).focus();
   } catch (error) {
     changeText($('share-hint'), error.message);
@@ -892,7 +1126,8 @@ async function changeClientAccess(action, button) {
     refreshState();
   }
 }
-$('confirm-end-client').onclick = event => changeClientAccess('end', event.currentTarget);
+$('extend-client-link').onclick = event => changeClientAccess('extend', event.currentTarget);
+$('confirm-end-client').onclick = event => changeClientAccess(pendingClientAccess, event.currentTarget);
 $('new-client-link').onclick = event => changeClientAccess('invite', event.currentTarget);
 function updateCommand(event) {
   const fileMode = state.source ? state.source === 'file' : $('bridge-source').querySelector('input:checked').value === 'file';
@@ -931,6 +1166,18 @@ $('copy-command').onclick = () => copy($('command'), 'Command copied. Run it in 
 $('copy-mcp-config').onclick = () => copy($('mcp-config'), 'Config copied. Keep it private.', $('mcp-config-status'));
 
 function updateMcpConfig() {
+  const devKey = notebooks?.key();
+  $('mcp-workspace').hidden = !devKey;
+  if (devKey) {
+    const env = { SITENOTE_API_URL: location.origin, SITENOTE_DEV_KEY: devKey };
+    if ($('mcp-scope').value === 'pinned') env.SITENOTE_NOTEBOOK_ID = state.notebookId;
+    const args = ['/path/to/sitenote-mcp.cjs'];
+    $('mcp-config').value = $('mcp-format').value === 'json'
+      ? JSON.stringify({ mcpServers: { sitenote: { command: 'node', args, env } } }, null, 2)
+      : '[mcp_servers.sitenote]\ncommand = "node"\nargs = ' + JSON.stringify(args) + '\n\n[mcp_servers.sitenote.env]\n' +
+        Object.entries(env).map(([name, value]) => name + ' = ' + JSON.stringify(value)).join('\n');
+    return;
+  }
   const endpoint = new URL('/mcp', location.origin);
   endpoint.searchParams.set('token', key);
   const url = endpoint.href;
@@ -939,6 +1186,12 @@ function updateMcpConfig() {
     '[mcp_servers.sitenote]\nurl = ' + JSON.stringify(url);
 }
 $('mcp-format').onchange = updateMcpConfig;
+$('mcp-scope').onchange = updateMcpConfig;
+$('mcp-connection').onclick = () => {
+  $('owner-settings-open').click();
+  $('mcp-setup').open = true;
+  $('mcp-setup').scrollIntoView({ block: 'nearest' });
+};
 
 const packetPath = root + reviewApi + '/packet';
 let packetBlob, packetRequest, offeredPacket, pendingPacket;
@@ -1035,7 +1288,7 @@ function renderPreviewStatus() {
   $('direct-preview-hint').hidden = !available || state.local;
   $('live-capture-hint').hidden = !available || state.local;
   changeText($('live-capture-hint'), screenshots.canCapturePreview() ?
-    'Use ' + (state?.role === 'guest' ? 'Save with snapshot' : 'Capture preview') + ' and choose This Tab when the browser asks.' :
+    'Use ' + (state?.role === 'guest' ? 'Browse' : 'Capture preview') + ' and choose This Tab when the browser asks.' :
     'To capture directly, open SiteNote in desktop Chrome or Edge. The owner can also attach an image.');
   if ($('owner-settings-dialog').open) updateSettingsContext();
 }
@@ -1066,6 +1319,9 @@ function updateSettingsContext() {
   const shared = state.mode !== 'solo';
   if (shared) renderClientAccess();
   $('settings-session-mode').textContent = shared ? 'Shared review' : 'Solo review';
+  $('settings-storage-usage').hidden = !state.notebookId;
+  $('settings-storage-usage').textContent = state.notebookId ? 'Shared screenshot storage ' +
+    new Intl.NumberFormat(undefined, { maximumFractionDigits: 1, style: 'unit', unit: 'megabyte' }).format(state.storageBytes / 1000000) : '';
   $('settings-share-fields').hidden = !shared || !$('share-link').value;
   $('settings-share-link').value = shared ? $('share-link').value : '';
   $('settings-access').hidden = !shared;
@@ -1150,6 +1406,24 @@ function render(next) {
   $('project').hidden = false;
   $('share').hidden = state.role !== 'owner' || state.mode === 'solo';
   $('owner-settings-open').hidden = state.role !== 'owner' || reviewRoute?.[1] !== 'owner';
+  if (state.role === 'owner') {
+    if (state.notebookId) notebooks?.setActive(state.notebookId);
+    else void notebooks?.rememberLocal(state);
+  }
+  $('folder-resume').hidden = !(state.role === 'owner' && state.notebookId && state.source === 'file' && (!state.url || folderPermissionNeeded));
+  if (state.role === 'owner' && state.notebookId && state.source === 'file' && folderNotebook !== state.notebookId) {
+    folderNotebook = state.notebookId;
+    void localSnapshots.then(async storage => {
+      folderHandle = await storage.notebookMeta('folder:' + folderNotebook);
+      if (await folderHandle?.queryPermission({ mode: 'read' }) !== 'granted' && folderHandle) {
+        folderPermissionNeeded = true;
+        $('folder-resume-text').textContent = 'Re-grant folder access to resume live preview';
+        $('reconnect-folder').textContent = 'Re-grant folder access';
+        $('folder-resume').hidden = false;
+      }
+    }).catch(() => {});
+  }
+  $('history-filter-field').hidden = !state.notebookId;
   if (state.role === 'owner') applyOwnerSettings();
   if (state.role === 'owner' && (previous?.guest !== state.guest ||
       previous?.guestExpiresAt !== state.guestExpiresAt) && $('share-dialog').open) renderClientAccess();
@@ -1161,15 +1435,16 @@ function render(next) {
       document.body.classList.add('client-review');
       renderIdentity();
       document.querySelector('meta[name="viewport"]').content += ', viewport-fit=cover';
-      clientReview = createClientReview({ preview, persist, saved: note => {
-        if (note && state && !state.notes.some(item => item.id === note.id)) render({ ...state, notes: [...state.notes, note] });
-        void refreshState();
-      }, snapshots: localSnapshots, author: identity, onUnavailable: showReviewUnavailable, clearLive: clearLiveDraft,
-        capturePreview: !state.local && screenshots.canCapturePreview() ? viewport => screenshots.capturePreview(preview.frame, viewport) : undefined,
-        send: body => api(reviewApi + '/notes', body, 'POST', true) });
       preview.enableClient();
     }
     $('send-note-to-ai').hidden = !developer;
+    if (developer && state.notebookId) {
+      for (const [id, label] of [['send-note-to-ai', 'Browse & send to AI'], ['quick-attach', 'Browse & share'], ['review-note', 'Browse & share']]) {
+        const button = $(id);
+        const text = [...button.childNodes].find(child => child.nodeType === Node.TEXT_NODE && child.textContent.trim());
+        if (text) text.textContent = label;
+      }
+    }
     $('auto-packet-control').hidden = !developer || state.mode === 'solo';
     if (developer) {
       $('download-mcp-launcher').href = root + reviewApi + '/mcp-launcher';
@@ -1178,15 +1453,30 @@ function render(next) {
       startPendingPacket();
     }
     if (!developer) $('review-context').textContent = 'Check saved feedback and review fixes here.';
+  }
+  if (!previous || previous.source !== state.source || previous.port !== state.port || previous.local !== state.local) {
     $('bridge-box').hidden = !(state.local && state.role === 'owner');
     if (!$('bridge-box').hidden) {
       // Older rooms could use either bridge mode without recording the selection.
       $('bridge-source').hidden = !!state.source;
       let lastPort;
       try { lastPort = sessionStorage.getItem('scopeshield.port.' + state.draftId); } catch {}
-      $('bridge-port').value = lastPort || state.port || 8000;
+      $('bridge-port').value = (previous?.port === state.port && lastPort) || state.port || lastPort || 8000;
       updateCommand();
     }
+  }
+  if (state.notebookId && !evidenceReady) {
+    const notebookId = state.notebookId;
+    evidenceReady = notebookEvidenceModule.then(({ notebookEvidence }) => {
+      if (terminated) return;
+      evidenceSync = notebookEvidence({ notebookId, credential: key, update: refreshState, message: (text, retry) => {
+        $('asset-sync-status').textContent = text;
+        $('asset-sync').hidden = !text || terminated;
+        $('asset-sync-retry').hidden = !retry;
+        clientReview?.evidencePending(!!text);
+      } });
+      return evidenceSync;
+    });
   }
   let url = '';
   try {
@@ -1214,13 +1504,129 @@ function render(next) {
     preview.setSource(url, state.local);
     renderPreviewStatus();
   }
-  if (!previous || JSON.stringify(previous.notes) !== JSON.stringify(state.notes)) renderNotes();
+  if (!previous || previous.notebookId !== state.notebookId || JSON.stringify(previous.notes) !== JSON.stringify(state.notes) ||
+      (historyMode === 'sessions' && JSON.stringify(previous.sessions) !== JSON.stringify(state.sessions))) renderNotes();
   renderLiveDrafts();
   watchActionVersion();
 }
 
+async function sendReviewNote(body, noteId, keepalive = false, beforeSend = persist) {
+  const path = reviewApi + '/notes' + (noteId ? '/' + noteId : '');
+  if (!state?.notebookId) return api(path, body, 'POST', keepalive);
+  const { snapshot, ...details } = body;
+  try {
+    if (details.status === 'fixed' && snapshot?.data) {
+      const storage = await localSnapshots;
+      const blob = storage.imageBlob({ url: 'data:image/webp;base64,' + snapshot.data });
+      details.snapshot = await (await evidenceReady).upload({ id: snapshot.id, noteId, kind: 'session_snapshot', blob, dpr: devicePixelRatio || 1 });
+      return await api(path, details);
+    }
+    if (noteId) return await api(path, body, 'POST', keepalive);
+    const { pinPosition, pinWithPatch } = await notebookEvidenceModule;
+    const view = preview.clientView();
+    const page = currentNotebookRoute();
+    const pin = body.pin || pinPosition(body, { ...view, page });
+    if (snapshot?.visual_patch) pin.visual_patch = snapshot.visual_patch;
+    if (snapshot?.data && !pin.visual_patch && !body.canvas_composited) {
+      try {
+        const blob = (await localSnapshots).imageBlob({ url: 'data:image/webp;base64,' + snapshot.data });
+        details.pin = await pinWithPatch(pin, blob);
+      } catch { details.pin = pin; }
+    } else details.pin = pin;
+    body.pin = details.pin;
+    beforeSend();
+    const result = await api(path, details, 'POST', keepalive);
+    if (snapshot?.data) await (await evidenceReady)?.queue(result.note.id, snapshot, details.pin);
+    notebooks?.changed(state.notebookId);
+    return result;
+  } catch (error) {
+    if (error.status === 410) showReviewUnavailable(error.code);
+    throw error;
+  }
+}
+$('asset-sync-retry').onclick = () => evidenceSync?.drain();
+$('reconnect-folder').onclick = async () => {
+  if (folderHandle) {
+    try {
+      if (await folderHandle.requestPermission({ mode: 'read' }) !== 'granted') return;
+      folderPermissionNeeded = false;
+      $('folder-resume-text').textContent = 'Reconnect the folder to resume the live preview.';
+      $('reconnect-folder').textContent = 'Reconnect folder';
+      if (state.url) $('folder-resume').hidden = true;
+    } catch { statusMessage('Folder access could not be restored.'); }
+  }
+  $('open-setup').click();
+};
+
+function currentNotebookRoute() {
+  if (state?.local) return preview.localPage() || '/';
+  try {
+    const url = new URL(state?.url);
+    return url.pathname + url.search + url.hash;
+  } catch { return '/'; }
+}
+
+function pulsePin(id) {
+  preview.frame.scrollIntoView({ block: 'nearest' });
+  document.querySelector('[data-live-pin="' + CSS.escape(id) + '"]')?.animate(
+    [{ outline: '1px solid currentColor' }, { outline: '8px solid transparent' }], { duration: 800 });
+}
+
+async function compareLiveNote(note) {
+  const dialog = $('compare-dialog');
+  dialog.close();
+  try {
+    const view = preview.clientView();
+    const image = state.local ? await preview.takeSnapshot() : await screenshots.capturePreview(preview.frame, view.viewport);
+    if (!image) throw Error('The current preview could not be captured.');
+    const livePin = note.livePin || note.pin;
+    if (livePin.route === currentNotebookRoute()) {
+      const { visualPinMatcher } = await notebookEvidenceModule;
+      const matchPin = await visualPinMatcher(image, view);
+      const match = matchPin(livePin);
+      if (match) pixelMatches.set(note.id, match);
+    }
+    comparison($('compare-body'), note, note.after);
+    $('compare-body').append(snapshotFigure('Current view', { ...image, viewport: view.viewport }));
+  } catch (error) {
+    statusMessage(error.message);
+  }
+  if (!dialog.open && !terminated) dialog.showModal();
+  renderLiveDrafts();
+}
+
+function repinNote(note) {
+  if (preview.frame.hidden) return statusMessage('Open the current preview before re-pinning.');
+  $('compare-dialog').close();
+  const target = node('button', 'repin-overlay', 'Select the new pin location. Press Enter for the center or Escape to cancel.');
+  target.type = 'button';
+  $('preview-wrap').append(target);
+  target.focus();
+  target.onkeydown = event => { if (event.key === 'Escape') { target.remove(); $('compare-dialog').showModal(); } };
+  target.onclick = async event => {
+    const r = preview.frame.getBoundingClientRect();
+    const point = event.detail ? [Math.max(0, Math.min(100, (event.clientX - r.left) / r.width * 100)),
+      Math.max(0, Math.min(100, (event.clientY - r.top) / r.height * 100))] : [50, 50];
+    target.remove();
+    const current = preview.clientView();
+    let pin = { point, route: currentNotebookRoute(), viewport: { ...current.viewport, dpr: devicePixelRatio || 1 }, scroll: current.scroll };
+    try {
+      if (state.local) {
+        const image = await preview.takeSnapshot();
+        if (image) pin = await (await notebookEvidenceModule).pinWithPatch(pin, (await localSnapshots).imageBlob(image));
+      }
+      const response = await fetch(root + '/api/notebooks/' + state.notebookId + '/feedback/' + note.id + '/repin',
+        { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + key },
+          body: JSON.stringify({ version: note.version, pin }) });
+      if (!response.ok) throw Error((await response.json()).error || 'Could not move the pin.');
+      pixelMatches.set(note.id, { point, match_state: 'reanchored', confidence: 1 });
+      notebooks?.changed(state.notebookId);
+      refreshState();
+    } catch (error) { statusMessage(error.message); }
+  };
+}
+
 let socket, reconnect, retrySync, refreshing = false, queued = false, terminated = false, wait = 800;
-let draftTimer, lastLiveDraft = 'null', liveReady = false;
 const liveDrafts = new Map();
 let preferredMarkup, draftCardsSignature;
 
@@ -1229,43 +1635,16 @@ function markupTarget(item) {
 }
 
 function jumpToMarkup(id, item) {
-  if (!preview.focusTarget(markupTarget(item))) return statusMessage('Open the preview to jump to this markup.');
-  preferredMarkup = id;
-  preview.showNote(id.startsWith('note:') ? id : undefined);
-  const notesWereOpen = !$('review-panel').hidden;
-  setNotesOpen(false);
-  preview.setMode('browse');
-  if (notesWereOpen && id.startsWith('note:')) $(clientReview ? 'client-browse' : 'browse').focus({ preventScroll: true });
-  renderLiveDrafts();
-}
-
-function clearLiveDraft() {
-  clearTimeout(draftTimer);
-  draftTimer = undefined;
-  if (liveReady && socket?.readyState === WebSocket.OPEN) {
-    socket.send('{"type":"draft","draft":null}');
-    lastLiveDraft = 'null';
-  }
-}
-
-function queueLiveDraft() {
-  if (!draftReady || state?.role !== 'guest' || !liveReady) return;
-  clearTimeout(draftTimer);
-  draftTimer = setTimeout(() => {
-    draftTimer = undefined;
-    if (!liveReady || socket?.readyState !== WebSocket.OPEN) return;
-    if (socket.bufferedAmount > 128 * 1024) return queueLiveDraft();
-    const viewport = preview.viewport();
-    if (!viewport.width || !viewport.height) return;
-    const strokes = preview.liveStrokes();
-    const textAnnotations = preview.textAnnotations(true).filter(item => item.witness || preview.isReady());
-    const text = $('note').value.trim();
-    const draft = strokes.length || textAnnotations.length || text ? { viewport, strokes, textAnnotations, text } : null;
-    const serialized = JSON.stringify(draft);
-    if (serialized === lastLiveDraft) return;
-    socket.send('{"type":"draft","draft":' + serialized + '}');
-    lastLiveDraft = serialized;
-  }, 400);
+  guardViewChange(() => {
+    if (!preview.focusTarget(markupTarget(item))) return statusMessage('Open the preview to jump to this markup.');
+    preferredMarkup = id;
+    preview.showNote(id.startsWith('note:') ? id : undefined);
+    const notesWereOpen = !$('review-panel').hidden;
+    setNotesOpen(false);
+    preview.setMode('browse', true);
+    if (notesWereOpen && id.startsWith('note:')) $(state.role === 'guest' ? 'client-browse' : 'browse').focus({ preventScroll: true });
+    renderLiveDrafts();
+  });
 }
 
 function receiveLiveDraft(message) {
@@ -1276,12 +1655,19 @@ function receiveLiveDraft(message) {
 }
 
 function renderLiveDrafts() {
+  canvasEditor?.render();
   const region = $('live-drafts');
   const own = preview.viewport();
   const planes = [], cards = [];
   const drafts = [...liveDrafts].map(([id, item]) => ({ id: 'draft:' + id, item, live: true }));
   const shown = preview.shownNote();
   const localPage = preview.localPage();
+  const route = currentNotebookRoute();
+  if (historyRoute !== route) {
+    historyRoute = route;
+    void canvasEditor?.refresh();
+    if (state && historyMode === 'page') renderNotes();
+  }
   const saved = (preview.hookConnected() ? state?.notes || [] : []).flatMap(item => {
     const fix = [...(item.history || [])].reverse().find(event => event.to === 'fixed' && !event.evidence);
     if (item.status === 'approved' || (item.status === 'fixed' && (fix?.agent || fix?.summary))) return [];
@@ -1300,7 +1686,79 @@ function renderLiveDrafts() {
       if (item.witness) targets.push({ ...item.witness, id: id + ':t:' + index });
     });
   }
+  const routePins = (state?.notes || []).flatMap(item => {
+    const pin = item.livePin || item.pin;
+    return pin && pin.route === route && !layoutMismatch(pin.viewport, own) ? [{ item, pin }] : [];
+  });
+  for (const { item, pin } of routePins) {
+    if (pin.dom?.key) targets.unshift({ ...pin.dom, id: 'pin:' + item.id, notebookPin: true });
+  }
   const matched = preview.checkLiveTargets(targets);
+  const view = preview.clientView();
+  const currentKey = [route, view.key, ...routePins.map(({ item }) => item.id + ':' + JSON.stringify(item.livePin || item.pin))].join('|');
+  if (pixelMatchKey !== currentKey) {
+    pixelMatchKey = currentKey;
+    pixelMatches.clear();
+    clearTimeout(pixelMatchTimer);
+    const unmatched = routePins.filter(({ item, pin }) => pin.visual_patch && !matched.has('pin:' + item.id)).slice(0, 20);
+    if (state?.local && preview.canSnapshot() && unmatched.length) {
+      pixelMatchTimer = setTimeout(async () => {
+        const image = await preview.takeSnapshot();
+        if (!image || pixelMatchKey !== currentKey) return;
+        try {
+          const { visualPinMatcher } = await notebookEvidenceModule;
+          const matchPin = await visualPinMatcher(image, view);
+          for (const { item, pin } of unmatched) {
+            const match = matchPin(pin);
+            if (pixelMatchKey !== currentKey) return;
+            if (match) pixelMatches.set(item.id, match);
+            await new Promise(resolve => setTimeout(resolve, 0));
+          }
+        } catch {}
+        renderLiveDrafts();
+      }, 500);
+    }
+  }
+  pinMatches.clear();
+  if (routePins.length && own.width && own.height) {
+    const plane = node('div', 'live-draft-view notebook-live-pins');
+    plane.style.width = own.width + 'px';
+    plane.style.height = own.height + 'px';
+    for (const { item, pin } of routePins) {
+      const match = matched.get('pin:' + item.id) || pixelMatches.get(item.id) ||
+        (item.livePin && pin.route === route && JSON.stringify(pin.scroll) === JSON.stringify(view.scroll)
+          ? { point: pin.point, match_state: 'reanchored', confidence: 1 } : undefined);
+      if (!match?.point.every(n => n >= 0 && n <= 100)) continue;
+      pinMatches.set(item.id, match);
+      const control = node('button', 'markup-badge', '#' + (state.notes.indexOf(item) + 1));
+      control.type = 'button';
+      control.dataset.livePin = item.id;
+      control.dataset.matchState = match.match_state;
+      control.setAttribute('aria-label', 'Open pin for ' + item.text);
+      control.style.left = match.point[0] + '%';
+      control.style.top = match.point[1] + '%';
+      control.onclick = () => {
+        filter = historyMode = 'all';
+        $('history-filter').value = 'all';
+        $('search').value = '';
+        renderNotes();
+        setNotesOpen(true);
+        const card = $('notes').querySelector('[data-id="' + CSS.escape(item.id) + '"]');
+        card?.scrollIntoView({ block: 'nearest' });
+        card?.querySelector('[data-action="locate"]')?.focus({ preventScroll: true });
+      };
+      plane.append(control);
+    }
+    if (plane.hasChildNodes()) planes.push(plane);
+  }
+  for (const badge of $('notes').querySelectorAll('[data-pin-status]')) {
+    const pin = state?.notes.find(item => item.id === badge.dataset.pinStatus);
+    const anchor = pin?.livePin || pin?.pin;
+    if (!anchor) continue;
+    changeText(badge, anchor.route !== route ? 'Other page · ' + anchor.route :
+      layoutMismatch(anchor.viewport, own) ? 'Captured at ' + anchor.viewport.width + '×' + anchor.viewport.height :
+        pinMatches.has(pin.id) ? 'On current view' : 'Layout changed');
+  }
   function project(item, match) {
     const source = item.witness;
     if (!source || !match || !own.width || !own.height) return;
@@ -1366,7 +1824,7 @@ function renderLiveDrafts() {
         };
         plane.onclick = open;
         const point = labels.find(label => inView(label.position))?.position || strokes.flatMap(stroke => stroke.points).find(inView);
-        if (point) {
+        if (point && !item.pin) {
           const badge = node('button', 'markup-badge', '#' + (state.notes.findIndex(note => note.id === item.id) + 1));
           badge.type = 'button';
           badge.setAttribute('aria-label', 'Open review note ' + (state.notes.findIndex(note => note.id === item.id) + 1));
@@ -1436,14 +1894,62 @@ function sessionMessage(title, message, retry) {
   $('retry-session').hidden = !retry;
   $('home-link').hidden = retry;
 }
+function exportExpiredEvidence(recovery) {
+  const button = $('download-expired-draft');
+  button.hidden = true;
+  const currentEvidence = clientReview?.exportEvidence();
+  void (async () => {
+    const storage = await localSnapshots;
+    let snapshot = await currentEvidence;
+    if (snapshot) await storage.notebookMeta(recovery + ':evidence', snapshot);
+    else snapshot = await storage.notebookMeta(recovery + ':evidence');
+    if (!clientReview) {
+      let scope;
+      try { scope = sessionStorage.getItem(recovery + ':scope'); } catch {}
+      if (scope) {
+        const route = await storage.notebookMeta('unsaved_route:' + scope);
+        const draft = route && await storage.notebookMeta('unsaved_draft:' + scope + ':' + route);
+        const pending = await storage.listPendingCommits(scope).catch(() => []);
+        snapshot ??= pending.findLast(entry => entry.body.snapshot)?.body.snapshot;
+        const notes = [...new Set([draft?.text, ...pending.map(entry => entry.body.text),
+          ...(draft?.annotations || []).map(annotation => annotation.text), draft?.canvas?.inline?.text,
+          ...(draft?.canvas?.changes || []).map(([, shape]) => shape?.props.text)].filter(Boolean))].join('\n\n');
+        if (notes && !$('expired-draft-text').value) {
+          $('expired-draft-text').value = notes;
+          $('expired-draft').hidden = $('copy-expired-draft').hidden = false;
+        }
+      }
+    }
+    if (!snapshot) return;
+    button.hidden = false;
+    button.textContent = snapshot.markupOnly ? 'Download markup WebP' : 'Download annotated screenshot';
+    $('expired-draft').hidden = false;
+    button.onclick = () => storage.downloadSnapshot(storage.imageBlob({ url: 'data:image/webp;base64,' + snapshot.data }), snapshot.id);
+  })().catch(() => {});
+}
+$('copy-expired-draft').onclick = () => copy($('expired-draft-text'), 'Draft text copied.', $('session-detail'));
 function showReviewUnavailable(ended = false) {
   if (terminated) return;
   terminated = true;
-  clientReview?.stop({ clearOutbox: true });
+  const linkEnded = typeof ended === 'string' && ended.startsWith('LINK_');
+  if (linkEnded) {
+    const recovery = 'sitenote.expired.' + key;
+    let text = clientReview?.draftText() || '';
+    try {
+      if (text) sessionStorage.setItem(recovery, text);
+      else text = sessionStorage.getItem(recovery) || '';
+    } catch {}
+    $('expired-draft-text').value = text;
+    $('expired-draft').hidden = !text;
+    $('copy-expired-draft').hidden = !text;
+    exportExpiredEvidence(recovery);
+  }
+  clientReview?.stop();
+  canvasEditor?.stop();
+  evidenceSync?.stop();
+  $('asset-sync').hidden = true;
   setNotesOpen(false);
   document.body.classList.remove('client-review');
-  liveReady = false;
-  clearTimeout(draftTimer);
   clearTimeout(retrySync);
   clearTimeout(reconnect);
   socket?.close();
@@ -1456,7 +1962,7 @@ function showReviewUnavailable(ended = false) {
   $('workspace').hidden = true;
   for (const id of ['project', 'share', 'client-presence', 'owner-settings-open']) $(id).hidden = true;
   $('connection').hidden = true;
-  sessionMessage(ended ? 'Client access ended' : 'Review link unavailable', ended ?
+  sessionMessage(ended === 'LINK_EXPIRED' ? 'Client link expired' : ended === 'LINK_REVOKED' ? 'Client link revoked' : ended ? 'Client access ended' : 'Review link unavailable', ended ?
     'Ask the developer for a new review link if you need to continue.' : 'Check the full link with the person who shared it.', false);
   $('home-link').focus({ preventScroll: true });
 }
@@ -1474,15 +1980,19 @@ async function refreshState() {
     $('workspace').hidden = false;
     render(next);
     if (initializing) {
+      await setupDrawing();
       restoreDraft();
-      clientReview?.start(draftKey);
+      const scope = state.roomId + ':' + state.draftId + ':' + reviewSessionId;
+      try { sessionStorage.setItem('sitenote.expired.' + key + ':scope', scope); } catch {}
+      void clientReview?.start(scope);
     }
+    void canvasEditor?.refresh();
     const live = socket?.readyState === WebSocket.OPEN;
     connection(live ? 'Live' : navigator.onLine ? 'Connecting' : 'Offline', live);
   } catch (error) {
     if (terminated) return;
-    if ([401, 403, 404].includes(error?.status)) {
-      showReviewUnavailable(error.status === 401 || error.status === 403);
+    if ([401, 403, 404, 410].includes(error?.status)) {
+      showReviewUnavailable(error.code || (error.status === 401 || error.status === 403));
     } else {
       connection('Offline');
       if (!state) sessionMessage('Could not open this review', error.message, true);
@@ -1500,10 +2010,12 @@ function connect() {
   const url = new URL(root + '/live', location.href);
   url.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
   url.searchParams.set('key', key);
+  if (reviewSessionId) url.searchParams.set('sid', reviewSessionId);
   socket = new WebSocket(url);
   socket.onmessage = event => {
     let message;
     try { message = JSON.parse(event.data); } catch { return; }
+    if (['LINK_REVOKED', 'LINK_EXPIRED'].includes(message.type)) return showReviewUnavailable(message.type);
     if (message.type === 'client_disconnected_packet_ready') {
       if (reviewRoute[1] === 'owner') downloadPacket(message.version);
       return;
@@ -1512,29 +2024,35 @@ function connect() {
       receiveLiveDraft(message);
       return;
     }
+    if (message.type === 'laser:point') { canvasEditor?.receive(message); return; }
     if (message.type === 'ready') {
       wait = 800;
-      liveReady = true;
-      lastLiveDraft = 'null';
-      queueLiveDraft();
     }
     if (message.type === 'ready' || message.type === 'changed') refreshState();
   };
   socket.onclose = event => {
-    liveReady = false;
-    clearTimeout(draftTimer);
-    draftTimer = undefined;
     if (liveDrafts.size) {
       liveDrafts.clear();
       renderLiveDrafts();
     }
     if (terminated) return;
     if (event.code === 4003) return showReviewUnavailable(true);
+    if ([4010, 4011].includes(event.code)) return showReviewUnavailable(event.code === 4010 ? 'LINK_REVOKED' : 'LINK_EXPIRED');
     connection('Reconnecting');
     reconnect = setTimeout(connect, wait);
     wait = Math.min(wait * 2, 12000);
   };
 }
+notebookInitialization = notebookModules.then(({ notebookLibrary }) => {
+  notebooks = notebookLibrary({ route: reviewRoute?.[1], ownerKey: reviewRoute?.[1] === 'owner' ? key : undefined,
+    update: source => { if (source) updateSource(); updateCreateButton(); },
+    refresh: refreshState, notify: statusMessage, mcpChanged: () => { if (state?.role === 'owner') updateMcpConfig(); } });
+  if (state?.role === 'owner') {
+    if (state.notebookId) notebooks.setActive(state.notebookId);
+    else void notebooks.rememberLocal(state);
+  }
+  return notebooks;
+});
 $('retry-session').onclick = () => { refreshState(); connect(); };
 function startReview() {
   if (!key) return;

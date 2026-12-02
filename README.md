@@ -4,6 +4,14 @@ SiteNote is a shared website review notebook for developers and clients. Share a
 
 Use the hosted notebook at [sitenote.dpdns.org](https://sitenote.dpdns.org/).
 
+## Version 0.4.1
+
+- The Worker landing page lists saved notebooks and matches typed project names and preview sources. **Developer Key / Sync** restores the list on another device. Opening a legacy developer URL imports that notebook while keeping its notes and evidence.
+- A Client Review link lasts seven days. Resuming the notebook keeps the same link. **Extend +7 days** preserves it, and **Regenerate link** immediately ends access through the previous link.
+- Session History includes route and viewport context, cropped thumbnails, and the original annotated view. A direct cross-origin preview needs user-consented tab capture for a visual comparison. Relayed sites can try DOM and visual matching as they render.
+- The Worker stores context and crop WebPs as deduplicated SQLite BLOBs and retries uploads separately from text. File / folder previews use the local bridge, including after a browser re-grants access to a remembered folder.
+- SiteNote on port 3000 remembers owner links opened in the current browser. Use the arrow next to **Project name** to resume a notebook. The full drawing toolbar is available in desktop reviews, and phones keep the familiar client pill.
+
 ## Version 0.4.0
 
 - Live URLs load directly from the original site. Desktop Chrome and Edge can save a still of the embedded preview with a note.
@@ -28,7 +36,7 @@ npm install
 npm start
 ```
 
-Open [SiteNote on localhost](http://localhost:3000). Enter a project name and choose a preview source.
+Open [SiteNote on localhost](http://localhost:3000). This is the only SiteNote server you need for local use. Enter a project name and choose a preview source. With **Localhost**, the website being reviewed still runs on its own port.
 
 | Preview source | How it works |
 | --- | --- |
@@ -38,7 +46,7 @@ Open [SiteNote on localhost](http://localhost:3000). Enter a project name and ch
 
 After creating the review, bookmark the developer page. Select **Invite client** → **Copy client link** to share client access. To invite someone outside your computer, open the review on a SiteNote deployment they can reach over HTTPS.
 
-Use **Invite client → End client access** to close every active client tab and invalidate the link. The developer keeps access to saved notes and the local bridge. Choose an optional expiry, then **Create new client link** when you want to invite a client again. A public Live URL remains accessible directly according to the website's own settings.
+Use **Invite client → End client access** to close every active client tab and invalidate the link. The developer keeps access to saved notes and the local bridge. For a Worker notebook, choose **Generate new 7-day link** when you want to invite a client again. The Express runtime offers an optional expiry. A public Live URL remains accessible directly according to the website's own settings.
 
 ### Connect a localhost server
 
@@ -62,25 +70,24 @@ The file preview supports HTML, PDF, PNG, JPEG, WebP, and SVG. `.designcraft` fi
 | Tool | What you can do |
 | --- | --- |
 | **Browse** | Navigate the website, open menus, and scroll normally. |
-| **Marker** | Draw with a mouse, pen, or touch. Choose **Fine**, **Medium**, or **Bold**, undo the last stroke, clear the drawing, or cancel and return to Browse. |
+| **Marker / Mark** | Draw with a mouse, pen, or touch. The desktop style panel adjusts freehand strokes. |
 | **Text** | Click or tap the site and type directly on it. Place multiple labels in one draft. Drag a label to move it, double-click or double-tap to edit it, or select it and use the trash button to remove it. |
+| **Shapes and Arrow** | Insert a shape or draw an arrow from the desktop review bar. Open **More drawing tools** for selection, highlighter, eraser, comment pins, and laser. |
 | **Add note** | Open the note composer and describe a change in words. Use the note by itself, combine it with marks, or let an on-page text label supply the note text. |
 | **Notes** | Open or close the review panel. Filter saved notes by **All**, **Open**, **Fixed**, or **Approved**. Search saved notes, on-page labels, replies, names, and feedback history. |
 | **Preview controls** | Switch between **Fit** and **Mobile (390 px)**, reload the preview, or select **Open site** to open it in another tab. |
-| **Fullscreen preview** | Keep the site and bottom review toolbar in view. Client reviews open in this layout by default. Use the toolbar button or press **F** three times quickly while focus is in the notebook. Exit with the bottom toolbar button, **Esc**, or the same shortcut. |
+| **Fullscreen preview** | The developer’s tools float over the preview in a pill, like the client’s dock. Use the toolbar button or press **F** three times quickly while focus is in the notebook. Exit with the dock button, **Esc**, or the same shortcut. |
 
 With a text label focused, press the arrow keys to move it, **Enter** to edit it, or **Delete** to remove it. While editing, press **Shift+Enter** for a new line and **Enter** or **Esc** to finish.
 
 ### See feedback live
 
-The developer sees the client's marker strokes, on-page labels, and typed notes while the client drafts. When anchoring is available, SiteNote places feedback over the corresponding element even when the two people scroll independently. If the element is offscreen, the dropdown is closed, or the page or layout differs, the developer sees the feedback in a **Live client draft** sketch.
-
-Client marks are grouped into a timed save, or saved right away when switching back to Browse. Developers can choose **Send note** to add an item to the shared review history. Unsent feedback and pending saves can be restored on reload in the same tab when browser storage is available. If a restored drawing has lost its page placement, redraw it on the current preview.
+On phones the client uses the original **Browse**, **Mark**, **Text**, and **Notes** pill. Select **Browse** to share a changed drawing draft. Unsent feedback and pending saves can be restored on reload in the same tab when browser storage is available.
 
 ## Send a note and review a fix
 
 1. **Add feedback.** Place an annotation or write a short description of what should change. Select **Send note**. The item starts **Open**.
-2. **Add evidence.** On a Live URL, select **Capture preview** as the owner or **Save with snapshot** as a client. Choose **This Tab** in desktop Chrome or Edge. SiteNote restricts capture to the iframe, takes a single still, and immediately stops the capture. Local Bridge attempts to capture the visible DOM automatically. Owners can also crop and confirm an existing PNG, JPEG, or WebP with **Attach image**.
+2. **Share the draft.** Select **Browse** or press **I** outside a text field. SiteNote attempts to capture the preview with its vector markup. On a Live URL, choose **This Tab** when a compatible browser prompts. Owners can also crop and confirm an existing PNG, JPEG, or WebP with **Attach image**.
 3. **Send a fix.** The developer reloads the updated site, selects **Mark fixed**, and attaches an after snapshot. **Send for approval** moves the item to **Fixed**.
 4. **Review the result.** The client checks the updated site and can select **Compare snapshots** to see the shared images. **Looks good** asks a client for their name on first approval in that browser and records it as self-reported. **Reopen note** asks for follow-up feedback and reopens the note. **Activity** keeps earlier fixes, feedback, actors, and timestamps. For further changes after approval, create a new note.
 
@@ -92,9 +99,13 @@ Open notes stay on their matching preview page while their anchors are visible. 
 
 ## Connect a coding agent with Dev MCP
 
-In the developer review, open **Settings → Workflow → Connect a coding agent**. Select **Generic JSON** or **Codex TOML**, then **Copy MCP config**. Paste the ready-to-use Streamable HTTP configuration into your MCP client. It connects directly to `/mcp`. Keep it private because it contains the developer credential. Clients that support custom headers can use `/mcp` with `Authorization: Bearer <ownerToken>`. See [Codex MCP configuration](https://developers.openai.com/codex/mcp).
+In the developer review, open **Settings → Workflow → Connect a coding agent**. Select **Generic JSON** or **Codex TOML**, then **Copy MCP config**.
 
-For clients that use stdio, open **Local stdio fallback** and download `sitenote-mcp.cjs`. Use Node.js 22 or newer and set `SITENOTE_REVIEW_URL` to the developer review URL in your client's environment. The following Codex example uses the script in a SiteNote checkout.
+For a Worker notebook, download `sitenote-mcp.cjs` and replace the example path in the copied config. It uses `SITENOTE_API_URL` and the private `SITENOTE_DEV_KEY` to follow the notebook focused in your browser. Choose **Pin to this notebook only** to add `SITENOTE_NOTEBOOK_ID`. The launcher provides `sitenote_list_notebooks`, `sitenote_select_notebook`, `sitenote_get_feedback`, `sitenote_get_annotation_screenshot`, `sitenote_reply_annotation`, `sitenote_resolve_annotation`, and `sitenote_get_share_link`.
+
+The per-review Streamable HTTP config uses `/mcp` with `Authorization: Bearer <ownerToken>` or the token URL. Keep credential-bearing configs private. [Codex MCP configuration](https://developers.openai.com/codex/mcp)
+
+For an existing per-review integration or the Express server, set `SITENOTE_REVIEW_URL` to the developer review URL. The launcher still accepts it and writes a deprecation notice to stderr. The following Codex example uses the script in a SiteNote checkout.
 
 ```toml
 [mcp_servers.sitenote]
@@ -136,7 +147,7 @@ Under **Settings → Export & Data**, turn off automatic downloads or choose **D
 | **Local preview is offline** | Start the website on the configured port and run the bridge command from the developer review. If the bridge is connected but the preview shows a port error, check the website's port and reload the preview. |
 | **Next.js development preview stays on its loading screen** | For Next.js versions that use the React development debug channel, set `experimental.reactDebugChannel: false` in the local app's Next.js config and restart it. The relay carries HTTP assets, while Next.js hot reload uses a separate WebSocket. Use the notebook's refresh button after edits. |
 | **Live URL is blank or sign-in fails** | The site may restrict embedding, redirect to a different origin, or depend on cookies. Use **Open site** to browse separately. For a local copy of the project, use Local Bridge. |
-| **No snapshot or missing page details** | For Live URLs, use **Capture preview** or **Save with snapshot** and choose **This Tab**. On other browsers, the owner can use **Attach image** to crop and confirm an existing screenshot. |
+| **No snapshot or missing page details** | Choose **This Tab** when a Live URL review prompts for capture on returning to **Browse**. Owners can use **Attach image** to crop an existing screenshot. |
 | **A mark is outside the current view or the viewport changed** | Return to the marked area and original preview size before capturing, or redraw the annotation in the current view. A saved snapshot remains available for comparison. |
 | **A save failed or the notebook went offline** | Reconnect and retry from the same tab. A previously confirmed snapshot can be reused when the matching pending save is still available. |
 
@@ -150,7 +161,7 @@ Local Bridge previews run in a sandbox with an opaque origin and relay ordinary 
 
 ## Deploy on Cloudflare Workers
 
-Run `npm ci` and `npm run dev:cf`, then open [SiteNote on Wrangler](http://127.0.0.1:8787). Use the usual copied bridge command for local projects. Regenerate binding types with `npx wrangler types --include-runtime false`. Run `npx wrangler deploy --dry-run` to check the bundle and `npm run deploy` from a Cloudflare-authenticated terminal to deploy.
+For Cloudflare-specific development, run `npm ci` and `npm run dev:cf`, then open [SiteNote on Wrangler](http://127.0.0.1:8787). Regenerate binding types with `npx wrangler types --include-runtime false`. Run `npx wrangler deploy --dry-run` to check the bundle and `npm run deploy` from a Cloudflare-authenticated terminal to deploy.
 
 The GitHub Actions workflow tests and deploys with `npx wrangler deploy` on pushes to `master`. Add `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` under **Settings → Secrets and variables → Actions** in GitHub. Use a token scoped to the target account with Workers Scripts edit permission. [Cloudflare GitHub Actions setup](https://developers.cloudflare.com/workers/ci-cd/external-cicd/github-actions/)
 
@@ -165,7 +176,7 @@ Cloudflare serves the frontend as Worker assets. Each room has its own SQLite da
 
 ## Development
 
-SiteNote has Workers and Node runtimes with a shared review model and browser frontend. The notebook persists notes and compressed snapshots. A local bridge opens an outbound authenticated WebSocket and forwards preview requests to the selected loopback port. Saved review changes and live drafts use a separate WebSocket connection.
+SiteNote has Workers and Node runtimes with a shared review model and browser frontend. Both persist drawings, notes, and compressed snapshots in SQLite. A local bridge opens an outbound authenticated WebSocket and forwards preview requests to the selected loopback port. Committed review changes and ephemeral laser trails use a separate room connection.
 
 ```sh
 npm test
@@ -173,6 +184,10 @@ npm test
 
 For the notebook interaction regressions, run `python test/notebook_ui.py` with Python Playwright and its Chromium browser installed.
 
+With the local Worker running, run `python test/notebook_041_ui.py` to verify notebook resume, relayed and direct previews, and screenshot hydration in a fresh Chromium context. Set `SITENOTE_TEST_ORIGIN` if the Worker uses a different port.
+
+Run `python test/canvas_ui.py` against the Worker for drawing tools, private draft recovery, Browse commits, and screenshot compositing. The private drafting test waits 31 seconds before selecting Browse.
+
 To run the relay suite against an already running Wrangler instance in PowerShell, set `$env:SITENOTE_TEST_ORIGIN = 'http://127.0.0.1:8787'` and run `node --test test/relay.test.cjs`.
 
-The suite covers local relay isolation, binary assets, live draft delivery, review permissions, concurrent and retried decisions, persistence across restarts, MCP tools over stdio, snapshot metadata and ZIP exports, and the client disconnect grace period. See the [product specification](docs/SPEC.md), [build plan and verification notes](PLANS.md), and [architecture diagram](docs/architecture.svg) for more detail.
+The suite covers local relay isolation, binary assets, Browse commit privacy and retries, review permissions, concurrent decisions, persistence across restarts, MCP tools over stdio, snapshot metadata and ZIP exports, and the client disconnect grace period. See the [product specification](docs/SPEC.md), [build plan and verification notes](PLANS.md), and [architecture diagram](docs/architecture.svg) for more detail.
