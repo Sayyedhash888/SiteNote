@@ -1,4 +1,4 @@
-function createClientReview({ preview, send, storage, saved, onUnavailable, author, capturePreview, composite,
+function createClientReview({ preview, send, storage, saved, onUnavailable, author, capturePreview, composite, onCaptureRequired,
   getRoute, getCanvas, getText, clearText, label, managed, pinFor, notify }) {
   const $ = id => document.getElementById(id);
   const queue = new Map();
@@ -9,6 +9,7 @@ function createClientReview({ preview, send, storage, saved, onUnavailable, auth
   const phaseNames = { browse: 'BROWSE_IDLE', clean: 'MARKUP_CLEAN', dirty: 'MARKUP_DIRTY', committing: 'COMMITTING_TO_BROWSE' };
   const retry = $('client-batch-retry');
   const discard = $('client-batch-undo');
+  const share = $('client-batch-share');
   const recover = $('client-batch-recover');
   const dismiss = $('client-batch-dismiss');
   const delay = time => new Promise(resolve => setTimeout(resolve, time));
@@ -23,8 +24,7 @@ function createClientReview({ preview, send, storage, saved, onUnavailable, auth
     $('client-batch').hidden = stopped || !(active || status || queue.size || committing);
     $('client-batch').dataset.phase = phase;
     const message = committing ? 'Capturing preview…' : failed ? failed.blocked || 'Couldn’t share note. Retry when connected.' :
-      recovered && active ? 'Recovered unsaved draft · Switch to Browse when ready to share' :
-        active ? 'Switch to Browse to save & share' : queue.size ? 'Saving note…' : status || '';
+      recovered && active ? 'Recovered unsaved draft' : active ? 'Draft · Only you can see this' : queue.size ? 'Saving note…' : status || '';
     if (message !== lastMessage) {
       $('client-batch-message').textContent = message;
       lastMessage = message;
@@ -33,7 +33,7 @@ function createClientReview({ preview, send, storage, saved, onUnavailable, auth
     recover.hidden = dismiss.hidden = !failed?.blocked;
     recover.disabled = active || !!committing || restoring;
     dismiss.disabled = restoring;
-    discard.hidden = !active;
+    share.hidden = discard.hidden = !active;
     for (const button of document.querySelectorAll('#browse, #client-browse, [data-tool="browse"]')) {
       button.classList.toggle('has-unsaved-draft', active);
       if (active) button.title = 'Browse and share (I)';
@@ -126,6 +126,12 @@ function createClientReview({ preview, send, storage, saved, onUnavailable, auth
       }
       for (const entry of queue.values()) {
         if (entry.blocked) return;
+        if (!entry.body.snapshot?.data) {
+          entry.failed = true;
+          entry.blocked = 'Recover this draft to attach a before snapshot.';
+          await remember(entry);
+          return;
+        }
         entry.failed = false;
         paint();
         for (let attempt = 0; attempt < 3 && !stopped; attempt++) {
@@ -153,7 +159,7 @@ function createClientReview({ preview, send, storage, saved, onUnavailable, auth
     })();
     try { await drainPromise; } finally { drainPromise = undefined; paint(); }
   }
-  async function transitionToBrowse({ image: chosen, skipCapture = false, sendToAi = false } = {}) {
+  async function transitionToBrowse({ image: chosen, imageViewport, sendToAi = false, afterCapture } = {}) {
     if (stopped) return false;
     if (committing) return committing;
     getCanvas()?.finish();
@@ -161,6 +167,7 @@ function createClientReview({ preview, send, storage, saved, onUnavailable, auth
     if (!dirty()) {
       useBrowse();
       update();
+      afterCapture?.();
       return true;
     }
     persistDraft();
@@ -171,12 +178,18 @@ function createClientReview({ preview, send, storage, saved, onUnavailable, auth
     const data = { viewport, strokes: preview.drawing(undefined, true), textAnnotations: preview.textAnnotations(false, true) };
     const canvas = getCanvas()?.freeze() || { route_path: draftRoute || getRoute(), ops: [], shapes: [],
       view: { ...viewport, scrollX: current.scroll?.x || 0, scrollY: current.scroll?.y || 0 } };
+    if (canvas.matchesView === false || (draftRoute && draftRoute !== getRoute())) {
+      notify('Return to the original preview page to save this draft.');
+      update();
+      return false;
+    }
     const text = (getText().trim() || data.textAnnotations.map(label => label.text).join('\n') ||
       canvas.ops.map(op => op.shape?.props.text).filter(Boolean).join('\n') || 'Review the marked areas.').slice(0, 500);
     const id = crypto.randomUUID();
     const body = { ...data, text, author: author(), operationId: id };
     if (sendToAi) body.sendToAi = true;
     const hasCanvas = !!getCanvas();
+    const hasMarks = !!(data.strokes.length || data.textAnnotations.length || canvas.ops.length);
     if (managed() || hasCanvas) Object.assign(body, { commit_id: id, canvas_ops: canvas.ops, route_path: canvas.route_path });
     const firstShape = canvas.ops.find(op => op.shape)?.shape;
     const position = data.textAnnotations[0]?.position || data.strokes[0]?.points[0] ||
@@ -185,25 +198,27 @@ function createClientReview({ preview, send, storage, saved, onUnavailable, auth
     $('preview-wrap').classList.add('capturing-draft');
     let capture;
     try {
-      capture = chosen || (!skipCapture && canvas.matchesView !== false && viewport.width && viewport.height &&
+      capture = chosen || (viewport.width && viewport.height &&
         (preview.canSnapshot() ? preview.takeSnapshot({ point: position }) : capturePreview?.(viewport, position)));
-    } catch { /* A synchronous capture failure still allows markup to be shared. */ }
+    } catch { /* Offer a manual screenshot if capture is unavailable. */ }
     committing = (async () => {
       let image;
       try {
         const source = await capture;
-        if (source) image = await composite(source, canvas, data, managed());
-      } catch { /* Feedback can still be shared when the browser cannot capture the site. */ }
-      if (stopped) return false;
-      if (image) {
+        if (!source) return false;
+        if (!chosen && preview.clientView().key !== current.key) return false;
+        if (chosen && !hasMarks && imageViewport) {
+          body.viewport = imageViewport;
+          image = source;
+        } else {
+          image = await composite(source, canvas, data, managed());
+        }
+        body.snapshot = await (await storage).prepareSnapshot(image, managed());
         body.canvas_composited = true;
-        const snapshots = await storage;
-        try {
-          body.snapshot = await snapshots.prepareSnapshot(image, managed());
-        } catch { body.canvas_composited = false; }
-      }
+      } catch { return false; }
+      if (stopped) return false;
       if (managed() || hasCanvas) {
-        body.pin = pinFor(body, { ...current, page: canvas.route_path }, position);
+        body.pin = pinFor(body, { ...current, page: draftRoute || getRoute() }, position);
         if (image?.visual_patch) body.pin.visual_patch = image.visual_patch;
       }
       const entry = { id, order: ++nextOrder, body, canvas: { ops: canvas.ops, route_path: canvas.route_path } };
@@ -219,13 +234,17 @@ function createClientReview({ preview, send, storage, saved, onUnavailable, auth
       return true;
     })();
     paint();
-    try { return await committing; }
+    let savedDraft;
+    try { savedDraft = await committing; }
     finally {
       committing = undefined;
       $('preview-wrap').classList.remove('capturing-draft');
       update();
       if (!stopped) void drain();
     }
+    if (savedDraft) afterCapture?.();
+    else if (!stopped) onCaptureRequired({ sendToAi, afterCapture });
+    return savedDraft;
   }
 
   async function start(id) {
@@ -329,6 +348,7 @@ function createClientReview({ preview, send, storage, saved, onUnavailable, auth
     return { ...(await (await storage).prepareSnapshot(image, managed())), markupOnly: true };
   }
   discard.onclick = () => discardDraft();
+  share.onclick = () => void transitionToBrowse();
   retry.onclick = () => void drain();
   recover.onclick = () => void resolveBlocked(true);
   dismiss.onclick = () => void resolveBlocked(false);

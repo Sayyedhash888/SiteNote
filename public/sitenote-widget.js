@@ -28,7 +28,7 @@ function mount() {
   const host = document.createElement('div');
   const shadow = host.attachShadow({ mode: 'open' });
   shadow.innerHTML = '<style>:host{position:fixed;z-index:2147483647;right:16px;bottom:16px;color:#111;font:15px system-ui}button,textarea{font:inherit}button{cursor:pointer;min-height:44px;border:1px solid #777;border-radius:6px;padding:6px 12px;background:white;color:#111}button:focus-visible,textarea:focus-visible{outline:2px solid #111;outline-offset:2px}button[type=submit],#toggle{background:#111;color:white}form{width:min(310px,calc(100vw - 64px));padding:14px;border:1px solid #777;border-radius:8px;background:white;box-shadow:0 4px 18px #0003;margin-bottom:8px}textarea{display:block;box-sizing:border-box;width:100%;margin:8px 0;padding:8px}p{margin:8px 0;max-width:310px}#status:not(:empty){background:white;padding:6px}#mark{position:fixed;pointer-events:none;border:3px solid white;outline:2px solid #111;box-sizing:border-box}</style>' +
-    '<div id="mark" hidden></div><p id="status" role="status"></p><p id="sync" role="status"></p><button id="retry" hidden>Retry screenshots</button><button id="download" hidden>Download WebP</button><form hidden><label>Feedback<textarea required maxlength="500" rows="3"></textarea></label><p>Sending attempts to save a still image of this view in this browser.</p>' +
+    '<div id="mark" hidden></div><p id="status" role="status"></p><p id="sync" role="status"></p><button id="retry" hidden>Retry screenshots</button><button id="download" hidden>Download WebP</button><form hidden><label>Feedback<textarea required maxlength="500" rows="3"></textarea></label><p>Your note includes a still image of this view.</p>' +
     '<button id="pick" type="button">Mark element</button> <button type="submit">Send note</button></form><button id="toggle" aria-expanded="false">SiteNote feedback</button>';
   document.body.append(host);
   const form = shadow.querySelector('form');
@@ -134,8 +134,9 @@ function mount() {
         try {
           snapshot = await prepareSnapshot(await viewportSnapshot(host, { kind: managed ? 'context' : 'legacy', point }), managed);
           if (pin && snapshot.visual_patch) pin.visual_patch = snapshot.visual_patch;
-        } catch { /* Markup is useful on its own. */ }
-        pending = { signature, snapshot, body: { ...details, pin, snapshot: managed ? undefined : snapshot, operationId: crypto.randomUUID() } };
+        } catch { throw Error('Could not capture this view. Keep this page visible and try again.'); }
+        const { visual_patch, ...image } = snapshot;
+        pending = { signature, body: { ...details, pin, snapshot: image, operationId: crypto.randomUUID() } };
       }
       const response = await fetch(endpoint, {
         method: 'POST', credentials: 'omit', signal: AbortSignal.timeout(10000),
@@ -150,16 +151,14 @@ function mount() {
         }
         throw Error('Could not save. Try again.');
       }
-      if (pending.snapshot) {
-        const { id } = pending.snapshot;
-        offerDownload(id);
-        if (evidence) {
-          const { note } = await response.json();
-          void evidence.queue(note.id, pending.snapshot, pending.body.pin).catch(() => {});
-        }
-        try { localStorage.setItem(lastSnapshot, id); } catch {}
+      const { id } = pending.body.snapshot;
+      offerDownload(id);
+      if (evidence) {
+        const { note } = await response.json();
+        void evidence.queueCrop(note.id, pending.body.snapshot, pending.body.pin).catch(() => {});
       }
-      status.textContent = pending.snapshot ? 'Note saved.' : 'Note saved without a snapshot.';
+      try { localStorage.setItem(lastSnapshot, id); } catch {}
+      status.textContent = 'Note saved.';
       textarea.value = '';
       target = null;
       pending = null;

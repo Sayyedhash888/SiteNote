@@ -9,6 +9,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from playwright.sync_api import expect, sync_playwright
+from notebook_041_ui import attach_screenshot
 
 
 class CanvasReviewTest(unittest.TestCase):
@@ -223,6 +224,7 @@ class CanvasReviewTest(unittest.TestCase):
             content_type="text/html", body="<h1>Canvas preview fixture</h1>"))
         self.owner.add_init_script("Object.defineProperty(window,'RestrictionTarget',{value:undefined})")
         self.open_party("owner", self.owner)
+        before = self.owner.locator("#preview").screenshot()
         self.tool(self.owner, "draw")
         self.drag(self.owner, 70, 110, 200, 125)
         self.assertEqual(
@@ -241,14 +243,18 @@ class CanvasReviewTest(unittest.TestCase):
         self.assertEqual(self.notes(), [])
         self.owner.locator("#viewport-size").select_option("mobile")
         self.owner.get_by_role("button", name="Save & Switch").click()
+        expect(self.owner.locator("#action-title")).to_have_text("Attach a before snapshot")
+        attach_screenshot(self.owner, before)
         expect(self.owner.locator("#viewport-size")).to_have_value("mobile")
         expect(self.owner.locator("#client-batch-message")).to_have_text("Note saved")
         self.assertEqual(len(self.notes()), 1)
         self.assertEqual(len(self.load_shapes("/example")), 1)
+        mobile_before = self.owner.locator("#preview").screenshot()
         self.owner.context.set_offline(True)
         self.tool(self.owner, "draw")
         self.drag(self.owner, 100, 260, 200, 290)
         self.tool(self.owner, "browse")
+        attach_screenshot(self.owner, mobile_before)
         expect(self.owner.locator("#client-batch-retry")).to_be_visible()
         self.assertEqual(len(self.notes()), 1)
         self.owner.context.set_offline(False)

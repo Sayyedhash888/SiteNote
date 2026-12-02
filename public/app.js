@@ -32,7 +32,7 @@ function identity() { return guestName || 'Client'; }
 function renderIdentity(edit = false) {
   $('identity-name').textContent = identity();
   $('identity-initial').textContent = identity().charAt(0).toUpperCase();
-  $('identity-banner').hidden = !!guestName && !edit;
+  $('identity-banner').hidden = !edit;
   $('guest-name').value = guestName;
 }
 $('identity-chip').onclick = event => {
@@ -51,7 +51,7 @@ $('save-guest-name').onclick = () => {
   try { localStorage.setItem('sitenote.guestName.v1', guestName); } catch {}
   renderIdentity();
   statusMessage(guestName ? 'Name saved.' : 'Using the default client name.');
-  if (guestName) $('close-notes').focus({ preventScroll: true });
+  $('close-notes').focus({ preventScroll: true });
 };
 let ownerSettingsStorage;
 try { ownerSettingsStorage = window.localStorage; } catch {}
@@ -218,7 +218,8 @@ function snapshotFigure(label, snapshot, { strokes = [], text, textPosition, tex
   figure.append(notice);
   const container = node('div', 'snapshot-image');
   const { width, height } = snapshot || viewport || { width: 900, height: 550 };
-  container.style.width = `min(100%, ${width}px, calc(${snapshot?.blob || snapshot?.url ? 44 : 55}dvh * ${width / height}))`;
+  const imageHeight = thumbnail ? '90px' : snapshot?.blob || snapshot?.url ? '44dvh' : '55dvh';
+  container.style.width = `min(100%, ${width}px, calc(${imageHeight} * ${width / height}))`;
   if (hasMarkup) {
     container.style.aspectRatio = width + ' / ' + height;
     const sketch = strokeOverlay(strokes, width, height);
@@ -325,7 +326,7 @@ const thumbnailObserver = typeof IntersectionObserver === 'function' && new Inte
 function renderNotes() {
   const list = $('notes');
   if (thumbnailObserver) thumbnailObserver.disconnect();
-  const existingThumbs = new Map([...list.querySelectorAll('.snapshot-thumb')].map(thumb => [thumb.closest('article').dataset.id, thumb]));
+  const existingThumbs = new Map([...list.querySelectorAll('.snapshot-thumb')].map(thumb => [thumb.dataset.preview, thumb]));
   const focused = list.contains(document.activeElement) ? document.activeElement : null;
   const selection = focused?.matches('.reply-input') ? [focused.selectionStart, focused.selectionEnd, focused.selectionDirection] : null;
   const noteIds = new Set(state.notes.map(note => note.id));
@@ -473,21 +474,23 @@ function renderNotes() {
       const title = note.after ? 'Snapshot comparison' : note.before ? 'Before snapshot' : 'Saved markup';
       const view = button(note.after ? 'Compare snapshots' : note.before ? 'View snapshot' : 'View markup', 'view',
         () => compare(title, note.after));
-      if ((state.role === 'owner' || state.notebookId) && note.before) {
-        const thumbAsset = note.crop || note.before;
-        const previous = existingThumbs.get(note.id);
-        const thumb = previous?.dataset.asset === thumbAsset.id ? previous : node('div', 'snapshot-thumb');
-        thumb.dataset.asset = thumbAsset.id;
+      const thumbs = node('div', 'snapshot-thumbs');
+      for (const [label, asset, markup] of [['Before', note.crop || note.before, note.crop ? {} : note], ['After', note.after, {}]]) {
+        if (!asset) continue;
+        const thumbnailKey = [note.id, label, asset.id].join(':');
+        const thumb = existingThumbs.get(thumbnailKey) || node('div', 'snapshot-thumb');
+        thumb.dataset.preview = thumbnailKey;
         if (!thumb.hasChildNodes()) {
-          const load = () => thumb.replaceChildren(snapshotFigure('Before', thumbAsset, { ...(note.crop ? {} : note), thumbnail: true }));
+          const load = () => thumb.replaceChildren(snapshotFigure(label, asset, { ...markup, thumbnail: true }));
           if (thumbnailObserver) {
             pendingThumbnails.set(thumb, load);
             thumbnailObserver.observe(thumb);
           } else load();
         }
         thumb.onclick = () => view.click();
-        card.append(thumb);
+        thumbs.append(thumb);
       }
+      if (thumbs.hasChildNodes()) card.append(thumbs);
       card.append(view);
     }
     if (markupTarget(note)) {
@@ -531,7 +534,12 @@ function renderNotes() {
     if (replies.length >= 50) {
       thread.append(node('p', 'hint', 'This thread has reached 50 replies. Start a new note to continue.'));
     } else {
-      thread.append(replyComposer(note.id));
+      const composer = node('details', 'reply-composer');
+      const toggle = node('summary', '', 'Reply');
+      toggle.dataset.action = 'reply-toggle';
+      composer.open = expanded.has(note.id + ':reply-composer') || !!replyDrafts.get(note.id)?.text;
+      composer.append(toggle, replyComposer(note.id));
+      thread.append(composer);
     }
     card.append(thread);
     if (note.history.length || note.legacy) {
@@ -717,7 +725,7 @@ function guardViewChange(action) {
   if (dialog.open) return;
   dialog.returnValue = 'cancel';
   dialog.addEventListener('close', async () => {
-    if (dialog.returnValue === 'save' && await clientReview.browse()) action();
+    if (dialog.returnValue === 'save') await clientReview.browse({ afterCapture: action });
     if (dialog.returnValue === 'discard' && clientReview.discard(false)) action();
   }, { once: true });
   dialog.showModal();
@@ -734,10 +742,14 @@ async function setupDrawing() {
     author: () => state.role === 'guest' ? identity() : 'Dev',
     label: () => state.mode === 'solo' ? 'Note saved' : 'Note saved & shared',
     onUnavailable: showReviewUnavailable, notify: statusMessage, managed: () => !!state.notebookId,
-    capturePreview: (viewport, point) => !state.local && screenshots.canCapturePreview() &&
+    capturePreview: (viewport, point) => state.local ? preview.takeSnapshot({ point }) : screenshots.canCapturePreview() &&
       screenshots.capturePreview(preview.frame, viewport, state.notebookId ? 'context' : 'legacy', point),
+    onCaptureRequired: ({ sendToAi, afterCapture }) => {
+      const opener = $(sendToAi ? 'send-note-to-ai' : state.role === 'guest' ? 'client-browse' : 'browse');
+      void openAction('add', null, opener, { captureRequired: true, sendToAi, afterCapture });
+    },
     composite: (image, canvas, legacy, managed) => compositeEvidence(image, canvas.view, canvas.shapes, canvas.pins, legacy, managed),
-    pinFor: pinPosition, send: (body, beforeSend) => sendReviewNote(body, undefined, true, beforeSend) });
+    pinFor: pinPosition, send: sendReviewNote });
   if (!state.canvasEnabled) return;
   canvasModules ??= import('./canvas-editor.js');
   const { createCanvasEditor } = await canvasModules;
@@ -801,9 +813,6 @@ function restoreDraft() {
 function setDraftText(value) {
   $('note').value = value;
 }
-function draftNoteText() {
-  return $('note').value.trim() || preview.textAnnotations().map(label => label.text).join('\n').slice(0, 500).trim();
-}
 $('note').addEventListener('input', () => {
   $('note-error').textContent = '';
   persist();
@@ -849,6 +858,7 @@ function setNotesOpen(open, opener) {
   const panel = $('review-panel');
   if (open && panel.hidden) notesOpener = opener;
   panel.hidden = !open;
+  if (!open) $('identity-banner').hidden = true;
   if (clientSheet) syncClientSheet();
   if (open) { unreadReplies = false; $('client-notes').classList.remove('unread'); }
   $('toggle-notes').setAttribute('aria-expanded', String(open));
@@ -880,20 +890,13 @@ $('review-panel').addEventListener('keydown', event => {
   (event.shiftKey ? last : first)?.focus();
 });
 $('focus-note').onclick = event => {
-  if (!state?.notebookId) primeBeforeSnapshot();
-  else preview.setMode('text', true);
+  if (state?.notebookId) preview.setMode('text', true);
   setNotesOpen(true, event.currentTarget);
   $('note').focus();
 };
 function startNote(opener, manual = false) {
   if (state?.role === 'guest') return;
-  if ((state.notebookId || canvasEditor?.isDirty()) && !manual && clientReview?.dirty()) {
-    setNotesOpen(false);
-    void clientReview.browse({ sendToAi: opener === $('send-note-to-ai') });
-    return;
-  }
-  if (!draftNoteText()) {
-    if (preview.captureIds().strokes.length) return openAction('add', null, opener, { automatic: !manual, text: 'Review the marked area.' });
+  if (!clientReview?.dirty()) {
     const message = 'Describe the change before sending the note.';
     if (opener === $('quick-attach')) {
       $('text-mode').click();
@@ -902,17 +905,15 @@ function startNote(opener, manual = false) {
     return fieldError('note', message, 'note-error');
   }
   $('note-error').textContent = '';
-  openAction('add', null, opener, { automatic: !manual });
+  const sendToAi = opener === $('send-note-to-ai');
+  if (manual) return openAction('add', null, opener, { sendToAi });
+  setNotesOpen(false);
+  return clientReview.browse({ sendToAi });
 }
 $('quick-attach').onclick = () => startNote($('quick-attach'));
 $('attach-note-image').onclick = () => startNote($('attach-note-image'), true);
 $('send-note-to-ai').onclick = event => {
-  if ((state.notebookId || canvasEditor?.isDirty()) && clientReview?.dirty()) return startNote(event.currentTarget);
-  if (draftNoteText()) return startNote(event.currentTarget);
-  const visible = preview.captureIds();
-  if (visible.strokes.length || visible.labels.length) {
-    return openAction('add', null, event.currentTarget, { automatic: true, text: 'Review the marked area.' });
-  }
+  if (clientReview?.dirty()) return startNote(event.currentTarget);
   if (preview.hasDraft()) {
     return statusMessage('Bring your draft marks into view before sending them.');
   }
@@ -1046,7 +1047,8 @@ function renderClientAccess() {
     });
   }
   $('share-link').value = active ? location.origin + '/r/' + state.guest : '';
-  for (const id of ['client-link-fields', 'copy-link', 'end-client-access']) $(id).hidden = !active;
+  $('fix-review-link').value = active ? $('share-link').value + '?review=fixes' : '';
+  for (const id of ['client-link-fields', 'fix-review-link-fields', 'copy-link', 'end-client-access']) $(id).hidden = !active;
   $('new-client-link').hidden = active;
   $('invite-expiry-field').hidden = active || !!state.notebookId;
   $('new-client-link').textContent = state.notebookId ? 'Generate new 7-day link' : 'Create new client link';
@@ -1086,6 +1088,7 @@ $('copy-update').onclick = async () => {
   try { await navigator.clipboard.writeText(message); $('copy-update').textContent = 'Copied'; setTimeout(() => { $('copy-update').textContent = 'Copy review update'; }, 2000); } catch { changeText($('share-hint'), 'Could not copy the update. You can still select and copy the client link.'); }
 };
 $('copy-link').onclick = () => copy($('share-link'), 'Copied. Share this link privately.', $('share-hint'));
+$('copy-fix-review-link').onclick = () => copy($('fix-review-link'), 'Review fixes link copied. Share it privately.', $('share-hint'));
 $('copy-widget-link').onclick = () => copy($('widget-link'), 'Copied widget link. Share it privately.', $('share-hint'));
 function confirmClientAccess(action) {
   pendingClientAccess = action;
@@ -1096,6 +1099,7 @@ function confirmClientAccess(action) {
   $('confirm-end-client').textContent = regenerate ? 'Regenerate link now' : 'End access now';
   $('cancel-end-client').textContent = regenerate ? 'Cancel' : 'Keep access';
   $('client-access-actions').hidden = true;
+  $('client-link-fields').hidden = $('fix-review-link-fields').hidden = true;
   $('confirm-client-access').hidden = false;
   $('cancel-end-client').focus();
 }
@@ -1508,35 +1512,30 @@ function render(next) {
       (historyMode === 'sessions' && JSON.stringify(previous.sessions) !== JSON.stringify(state.sessions))) renderNotes();
   renderLiveDrafts();
   watchActionVersion();
+  syncFixReview();
 }
 
-async function sendReviewNote(body, noteId, keepalive = false, beforeSend = persist) {
-  const path = reviewApi + '/notes' + (noteId ? '/' + noteId : '');
-  if (!state?.notebookId) return api(path, body, 'POST', keepalive);
-  const { snapshot, ...details } = body;
+async function sendReviewNote(body, beforeSend) {
+  const path = reviewApi + '/notes';
+  const { visual_patch, ...image } = body.snapshot;
+  const details = { ...body, snapshot: image };
+  if (!state?.notebookId) return api(path, details, 'POST', true);
   try {
-    if (details.status === 'fixed' && snapshot?.data) {
-      const storage = await localSnapshots;
-      const blob = storage.imageBlob({ url: 'data:image/webp;base64,' + snapshot.data });
-      details.snapshot = await (await evidenceReady).upload({ id: snapshot.id, noteId, kind: 'session_snapshot', blob, dpr: devicePixelRatio || 1 });
-      return await api(path, details);
-    }
-    if (noteId) return await api(path, body, 'POST', keepalive);
     const { pinPosition, pinWithPatch } = await notebookEvidenceModule;
     const view = preview.clientView();
     const page = currentNotebookRoute();
     const pin = body.pin || pinPosition(body, { ...view, page });
-    if (snapshot?.visual_patch) pin.visual_patch = snapshot.visual_patch;
-    if (snapshot?.data && !pin.visual_patch && !body.canvas_composited) {
+    if (visual_patch) pin.visual_patch = visual_patch;
+    if (!pin.visual_patch && !body.canvas_composited) {
       try {
-        const blob = (await localSnapshots).imageBlob({ url: 'data:image/webp;base64,' + snapshot.data });
+        const blob = (await localSnapshots).imageBlob({ url: 'data:image/webp;base64,' + image.data });
         details.pin = await pinWithPatch(pin, blob);
       } catch { details.pin = pin; }
     } else details.pin = pin;
     body.pin = details.pin;
     beforeSend();
-    const result = await api(path, details, 'POST', keepalive);
-    if (snapshot?.data) await (await evidenceReady)?.queue(result.note.id, snapshot, details.pin);
+    const result = await api(path, details, 'POST', true);
+    void evidenceReady.then(sync => sync.queueCrop(result.note.id, image, details.pin)).catch(() => {});
     notebooks?.changed(state.notebookId);
     return result;
   } catch (error) {
@@ -1668,7 +1667,9 @@ function renderLiveDrafts() {
     void canvasEditor?.refresh();
     if (state && historyMode === 'page') renderNotes();
   }
-  const saved = (preview.hookConnected() ? state?.notes || [] : []).flatMap(item => {
+  const saved = (state?.notes || []).flatMap(item => {
+    if (!(item.strokes?.length || item.textAnnotations?.length || item.textPosition)) return [];
+    if (state.local ? !preview.hookConnected() : item.pin?.route !== route) return [];
     const fix = [...(item.history || [])].reverse().find(event => event.to === 'fixed' && !event.evidence);
     if (item.status === 'approved' || (item.status === 'fixed' && (fix?.agent || fix?.summary))) return [];
     return [{ id: 'note:' + item.id, item }];
@@ -1787,6 +1788,7 @@ function renderLiveDrafts() {
     const { strokes: originalStrokes } = item;
     const originalLabels = item.textAnnotations?.length ? item.textAnnotations : item.textPosition ? [{ text: item.text, position: item.textPosition }] : [];
     function fallback(mark) {
+      if (!state.local) return item.pin?.route === route && !layoutMismatch(item.viewport, own) ? mark : undefined;
       if (!preview.hookConnected()) return;
       const current = preview.currentScroll();
       if (!mark.scroll || mark.scroll.page !== localPage) return;
@@ -1824,7 +1826,7 @@ function renderLiveDrafts() {
         };
         plane.onclick = open;
         const point = labels.find(label => inView(label.position))?.position || strokes.flatMap(stroke => stroke.points).find(inView);
-        if (point && !item.pin) {
+        if (point && !pinMatches.has(item.id)) {
           const badge = node('button', 'markup-badge', '#' + (state.notes.findIndex(note => note.id === item.id) + 1));
           badge.type = 'button';
           badge.setAttribute('aria-label', 'Open review note ' + (state.notes.findIndex(note => note.id === item.id) + 1));

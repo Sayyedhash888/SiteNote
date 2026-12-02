@@ -1,5 +1,5 @@
 const noteDialog = $('action-dialog');
-let action, candidate, fileUrl, beforeCapture, saving = false;
+let action, candidate, fileUrl, saving = false;
 const captureAction = type => type === 'add' || type === 'fixed';
 
 function showActionError(message) { $('action-error').textContent = message; }
@@ -25,23 +25,22 @@ noteDialog.addEventListener('close', () => {
   $('decision-preview').replaceChildren();
   action = null;
   candidate = null;
+  syncFixReview();
 });
 
-async function openAction(type, note, opener, { automatic = false, text } = {}) {
+async function openAction(type, note, opener, { captureRequired = false, sendToAi = false, afterCapture, onDecision } = {}) {
   if (saving || noteDialog.open || action?.restoring) return;
-  if (type === 'add' && !state.local) automatic = false;
-  action = { type, note, opener, automatic, text, allowMissingSnapshot: type === 'add' && !state.local,
-    pendingKey: note ? type + ':' + note.id : type };
+  action = { type, note, opener, sendToAi, afterCapture, onDecision, pendingKey: note ? type + ':' + note.id : type };
   const isCapture = captureAction(type);
   const fromDraft = pending[action.pendingKey];
   const labels = {
-    add: [(state.notebookId || canvasEditor?.isDirty()) ? 'Attach preview evidence' : 'Send a note', state.local ?
-      'Sending saves your note and attempts to capture only the visible website preview.' :
-      'Send your note as is, or attach a cropped image of the page.', (state.notebookId || canvasEditor?.isDirty()) ? 'Browse & share' : 'Send note'],
+    add: ['Attach a before snapshot', captureRequired ? 'Your draft is saved on this browser. Capture the preview or attach a cropped screenshot to share it.' :
+      'Capture the preview or attach a cropped screenshot of the marked view.', 'Browse & share'],
     fixed: [note?.status === 'fixed' ? 'Attach after snapshot' : 'Mark fixed',
       'Capture the updated page so reviewers can see the fix.',
       state.mode === 'solo' ? 'Save fix evidence' : 'Send for approval'],
-    approved: ['Approve this fix', 'Review the updated site before recording your approval. Compare the before and after images when they are available.', 'Looks good'],
+    approved: ['Approve this fix', onDecision ? 'Confirm your name to record the approval.' :
+      'Review the updated site before recording your approval. Compare the before and after images when they are available.', 'Looks good'],
     open: ['Request more work', 'Describe what still needs to change. Earlier snapshots stay in the item history.', 'Reopen note']
   };
   const [title, copy, button] = labels[type];
@@ -50,45 +49,37 @@ async function openAction(type, note, opener, { automatic = false, text } = {}) 
   $('confirm-action').textContent = button;
   $('capture-tools').hidden = !isCapture;
   $('feedback-section').hidden = type !== 'open';
-  $('decision-preview').hidden = type !== 'approved';
+  const showComparison = type === 'approved' && !onDecision;
+  $('decision-preview').hidden = !showComparison;
   $('reviewer-name-field').hidden = type !== 'approved' || state.role !== 'guest';
   $('reviewer-name').removeAttribute('aria-invalid');
   $('reviewer-name').value = fromDraft?.reviewerName || (state.role === 'guest' ? guestName : '');
   if (!$('reviewer-name').value && !$('reviewer-name-field').hidden) {
     try { $('reviewer-name').value = localStorage.getItem('sitenote.reviewer.' + state.draftId) || ''; } catch {}
   }
-  if (type === 'approved') {
+  if (showComparison) {
     comparison($('decision-preview'), note);
   }
   $('feedback').value = fromDraft?.feedback || '';
   $('feedback').removeAttribute('aria-invalid');
   showActionError('');
   const captureButton = $('capture-preview-button');
-  captureButton.hidden = !screenshots.canCapturePreview() || !preview.isReady();
+  captureButton.hidden = !preview.isReady() || (!state.local && !screenshots.canCapturePreview());
   captureButton.disabled = false;
-  $('capture-hint').textContent = captureButton.hidden ? 'Choose an existing screenshot and crop it here.' :
-    'For Capture preview, choose This Tab when your browser asks.';
+  $('capture-hint').textContent = captureButton.hidden ? 'Choose an existing screenshot and crop it here.' : state.local ?
+    'Capture the visible preview or choose an existing screenshot.' : 'For Capture preview, choose This Tab when your browser asks.';
   $('confirm-crop').checked = false;
   resetFile();
   candidate = null;
   $('capture-result').hidden = true;
-  const liveLabels = type === 'add' ? preview.textAnnotations(false, true) : [];
-  const ids = preview.captureIds();
-  const sameDraft = type === 'add'
-    ? fromDraft?.text === (text ?? draftNoteText()) && (fromDraft.markIds
-      ? (!(ids.strokes.length || ids.labels.length) || JSON.stringify(ids) === JSON.stringify(fromDraft.markIds))
-      : (!ids.strokes.length && (!liveLabels.length || JSON.stringify(liveLabels) === JSON.stringify(fromDraft.textAnnotations))))
-    : fromDraft?.version === note.version;
   const current = action;
-  if (isCapture && fromDraft?.snapshot && sameDraft) {
+  if (type === 'fixed' && fromDraft?.snapshot && fromDraft.version === note.version) {
     current.restoring = true;
     current.retryDraft = fromDraft;
   }
   updateConfirm();
-  if (!automatic) {
-    noteDialog.showModal();
-    if (type === 'open') $('feedback').focus();
-  }
+  noteDialog.showModal();
+  if (type === 'open') $('feedback').focus();
   if (current.restoring) {
     const blob = await localSnapshots.then(storage => storage.loadSnapshot(fromDraft.snapshot.id)).catch(() => undefined);
     if (action !== current) return;
@@ -104,21 +95,16 @@ async function openAction(type, note, opener, { automatic = false, text } = {}) 
     }
     updateConfirm();
   }
-  if (automatic) return submitAction();
 }
 
 function updateConfirm() {
   const confirm = $('confirm-action');
-  if (!saving && action?.type === 'add') {
-    confirm.textContent = (state.notebookId || canvasEditor?.isDirty()) ? 'Browse & share' :
-      action.allowMissingSnapshot && !fileUrl && !candidate ? 'Send without snapshot' : 'Send note';
-  }
   $('capture-tools').inert = $('feedback-section').inert = $('reviewer-name-field').inert = saving;
   $('snapshot-file').disabled = !!action?.capturing || !!action?.restoring;
   $('remove-image').hidden = !fileUrl && !candidate;
   confirm.disabled = saving || !!(fileUrl && !candidate) || !action || action.stale || action.restoring || action.capturing ||
     (captureAction(action.type) && (candidate ? !$('confirm-crop').checked :
-      action.type === 'fixed' && !state.local && !action.retryDraft));
+      (action.type === 'add' || !state.local) && !action.retryDraft));
 }
 $('confirm-crop').onchange = updateConfirm;
 $('feedback').oninput = () => {
@@ -138,10 +124,10 @@ function watchActionVersion() {
   updateConfirm();
 }
 
-function showCandidate(image, { viewport, strokes, textPosition, textAnnotations, markIds }) {
-  candidate = { image, viewport, strokes, textPosition, textAnnotations, markIds };
+function showCandidate(image, { viewport, strokes, textAnnotations }) {
+  candidate = { image, viewport };
   $('capture-preview').replaceChildren(snapshotFigure('Cropped snapshot', { ...image, viewport },
-    { strokes, textPosition, textAnnotations, text: draftNoteText() }));
+    { strokes, textAnnotations }));
   $('capture-result').hidden = false;
   $('confirm-crop').checked = false;
   showActionError('');
@@ -151,44 +137,24 @@ function captureContext(type = action.type, viewport = preview.viewport()) {
   if (!viewport.width || !viewport.height) throw Error('Make the preview visible before attaching an image.');
   if (type !== 'add') return { viewport, strokes: [], textAnnotations: [] };
   return { viewport, strokes: preview.drawing(undefined, true), textAnnotations: preview.textAnnotations(false, true),
-    markIds: preview.captureIds() };
+    hasDrawing: canvasEditor?.isDirty() };
 }
-function primeBeforeSnapshot() {
-  beforeCapture = undefined;
-  const viewport = preview.viewport();
-  if (preview.canSnapshot() && viewport.width && viewport.height) {
-    const context = captureContext('add', viewport);
-    const point = context.textAnnotations[0]?.position || context.strokes[0]?.points[0] || [50, 50];
-    beforeCapture = { generation: preview.generation(), context, image: preview.takeSnapshot({ point }) };
-  }
-}
-
-async function automaticEvidence(type, context) {
-  if (type === 'add' && beforeCapture?.generation === preview.generation() &&
-      JSON.stringify([context.strokes, context.textAnnotations]) ===
-        JSON.stringify([beforeCapture.context.strokes, beforeCapture.context.textAnnotations])) {
-    const captured = beforeCapture;
-    beforeCapture = undefined;
-    const image = await captured.image;
-    if (image && captured.generation === preview.generation() &&
-        screenshots.matches(image.width, image.height, captured.context.viewport)) {
-      return { image, context: captured.context };
-    }
-  }
+async function automaticEvidence(type) {
   // A viewport change or a still-loading iframe can invalidate the first attempt.
   for (let attempt = 0; attempt < 2; attempt++) {
-    context = captureContext(type);
-    const point = context.textAnnotations[0]?.position || context.strokes[0]?.points[0] || [50, 50];
-    const image = await preview.takeSnapshot({ point });
+    const context = captureContext(type);
+    const view = preview.clientView().key;
+    const image = await preview.takeSnapshot();
+    if (view !== preview.clientView().key) continue;
     if (image && screenshots.matches(image.width, image.height, context.viewport)) return { image, context };
     if (!attempt) await new Promise(resolve => setTimeout(resolve, 250));
   }
-  return { context };
+  throw Error('The preview could not be captured. Choose a cropped screenshot.');
 }
 
 function candidateFrom(image, context) {
-  if ((context.strokes.length || context.textAnnotations.length) && !screenshots.matches(image.width, image.height, context.viewport)) {
-    throw Error('Crop to the proportions of the annotated preview. For a different view, remove the marks or text placement and keep the note in words.');
+  if ((context.strokes.length || context.textAnnotations.length || context.hasDrawing) && !screenshots.matches(image.width, image.height, context.viewport)) {
+    throw Error('Crop the screenshot to match the proportions of the marked preview.');
   }
   showCandidate(image, context);
 }
@@ -202,7 +168,8 @@ $('capture-preview-button').onclick = async event => {
   showActionError('');
   try {
     const context = captureContext();
-    const image = await screenshots.capturePreview(preview.frame, context.viewport);
+    const image = state.local ? (await automaticEvidence(current.type)).image :
+      await screenshots.capturePreview(preview.frame, context.viewport, state.notebookId ? 'context' : 'legacy');
     if (action !== current) return;
     if (generation !== preview.generation()) throw Error('The preview changed. Capture it again.');
     resetFile();
@@ -231,9 +198,8 @@ function clearImageChoice() {
 $('remove-image').onclick = () => {
   clearImageChoice();
   showActionError('');
-  $('capture-hint').textContent = action.type === 'add' ? 'Image removed. You can send the note or choose another image.' :
+  $('capture-hint').textContent = action.type === 'add' ? 'Choose or capture a before image to share this note.' :
     'Choose or capture an after image to record this fix.';
-  if (action.type === 'add') action.allowMissingSnapshot = true;
   updateConfirm();
   $('snapshot-file').focus();
 };
@@ -304,9 +270,9 @@ $('apply-crop').onclick = async () => {
     const height = image.naturalHeight;
     const crop = { x: width * left / 100, y: height * top / 100,
       width: width * (100 - left - right) / 100, height: height * (100 - top - bottom) / 100 };
-    const result = await screenshots.encode(image, crop);
+    const result = await screenshots.encode(image, crop, state.notebookId ? 'context' : 'legacy');
     if (action !== current || fileUrl !== selectedFile || cropInputs.some(input => Number(input.value) !== edges[input.dataset.edge])) return;
-    if (!context.strokes.length && !context.textAnnotations.length) {
+    if (!context.strokes.length && !context.textAnnotations.length && !context.hasDrawing) {
       context.viewport = { width: Math.min(10000, Math.round(crop.width)), height: Math.min(10000, Math.round(crop.height)) };
     }
     candidateFrom(result, context);
@@ -318,19 +284,16 @@ $('apply-crop').onclick = async () => {
 
 async function submitAction() {
   if (saving || !action || $('confirm-action').disabled) return;
-  if (action.type === 'add' && (state.notebookId || canvasEditor?.isDirty()) && clientReview) {
-    const image = candidate?.image;
-    const sendToAi = action.opener === $('send-note-to-ai');
-    if (action.text && !draftNoteText()) setDraftText(action.text);
+  if (action.type === 'add') {
+    const { image, viewport } = candidate;
+    const { sendToAi, afterCapture } = action;
     noteDialog.close();
     setNotesOpen(false);
-    await clientReview.browse({ image, sendToAi });
+    await clientReview.browse({ image, imageViewport: viewport, sendToAi, afterCapture });
     return;
   }
-  const { type, note, pendingKey, automatic, opener, text } = action;
-  const sendToAi = type === 'add' && opener === $('send-note-to-ai');
-  const details = type === 'add' ? { text: text ?? draftNoteText() } : { status: type, version: note.version };
-  if (sendToAi) details.sendToAi = true;
+  const { type, note, pendingKey } = action;
+  const details = { status: type, version: note.version };
   if (type === 'open') {
     details.feedback = $('feedback').value.trim();
     if (!details.feedback) return fieldError('feedback', 'Describe what still needs work.', 'action-error');
@@ -342,54 +305,21 @@ async function submitAction() {
   const confirm = $('confirm-action');
   const label = confirm.textContent;
   saving = true;
-  if (automatic) {
-    opener.disabled = true;
-    statusMessage('Saving note…');
-  }
   confirm.textContent = 'Saving…';
   updateConfirm();
   $('close-action').disabled = $('cancel-action').disabled = true;
   showActionError('');
   try {
     const { operationId, markIds: _markIds, snapshotDataRequired: _required, ...previous } = pending[pendingKey] || {};
-    let context = candidate;
-    let image = candidate?.image;
-    if (captureAction(type)) {
-      context ??= action.retryDraft ?? captureContext();
-      if (!image && !action.retryDraft && !action.allowMissingSnapshot && state.local) {
-        ({ image, context } = await automaticEvidence(type, context));
-      }
+    if (type === 'fixed') {
+      const capture = candidate ?? action.retryDraft ?? await automaticEvidence(type);
       if (terminated) return;
-      if (image) {
-        if (canvasEditor && !image.composited) {
-          const canvas = canvasEditor.freeze();
-          if (canvas.matchesView && canvas.shapes.length) {
-            const { compositeEvidence } = await import('./canvas-render.mjs');
-            const rendered = await compositeEvidence(image, canvas.view, canvas.shapes, canvas.pins,
-              { strokes: context.strokes, textAnnotations: context.textAnnotations || [] }).catch(() => null);
-            if (rendered) {
-              image = { ...rendered, id: image.id, composited: true };
-              if (type === 'add') details.canvas_composited = true;
-            }
-          }
-        }
-        const snapshot = await (await localSnapshots).prepareSnapshot(image, !!state.notebookId);
-        details.snapshot = snapshot;
-        if (candidate?.image === image) image.id = snapshot.id;
-      } else if (action.retryDraft) details.snapshot = action.retryDraft.snapshot;
-      if (type === 'fixed' && !details.snapshot) throw Error('The preview could not be captured. Choose a cropped after image.');
-      if (type === 'add' && !details.snapshot && !action.allowMissingSnapshot) {
-        action.allowMissingSnapshot = true;
-        action.automatic = false;
-        if (!noteDialog.open) noteDialog.showModal();
-        showActionError('The preview could not be captured. Choose an image or send the note without one.');
-        return;
-      }
-      details.viewport = context.viewport;
-      if (type === 'add') {
-        details.strokes = context.strokes;
-        if (context.textPosition) details.textPosition = context.textPosition;
-        if (context.textAnnotations?.length) details.textAnnotations = context.textAnnotations;
+      details.viewport = capture.viewport ?? capture.context.viewport;
+      details.snapshot = capture.image ? await (await localSnapshots).prepareSnapshot(capture.image, !!state.notebookId) : capture.snapshot;
+      if (capture.image) {
+        capture.image.id = details.snapshot.id;
+        // Retain the same image and operation ID if the write needs to be retried.
+        if (!candidate) action.retryDraft = { viewport: details.viewport, snapshot: details.snapshot };
       }
     }
     const signature = value => {
@@ -397,46 +327,30 @@ async function submitAction() {
       return JSON.stringify({ ...value, snapshot: value.snapshot ? snapshot : undefined });
     };
     const body = { ...details, operationId: operationId && signature(details) === signature(previous) ? operationId : newId() };
-    pending[pendingKey] = { ...body, markIds: context?.markIds, snapshotDataRequired: !!body.snapshot?.data };
+    pending[pendingKey] = { ...body, snapshotDataRequired: !!body.snapshot?.data };
     persist();
-    const result = await sendReviewNote(body, note?.id);
+    await api(reviewApi + '/notes/' + note.id, body);
     if (terminated) return;
     delete pending[pendingKey];
-    if (type === 'add') {
-      beforeCapture = undefined;
-      setDraftText('');
-      if (context.markIds) preview.clearCaptured(context.markIds);
-      preview.setMode('browse');
-      filter = 'all';
-      $('search').value = '';
-    }
     if (details.reviewerName) {
       try { localStorage.setItem('sitenote.reviewer.' + state.draftId, details.reviewerName); } catch {}
     }
     persist();
+    action.onDecision?.(details.status);
     noteDialog.close();
-    if (type === 'add' && action.opener === $('quick-attach')) $('focus-note').focus({ preventScroll: true });
-    statusMessage(sendToAi ? aiDeliveryMessage(result) :
-      ({ add: details.snapshot ? 'Note saved.' : 'Note saved without a snapshot.', fixed: 'Fix saved and ready for review.', approved: 'Approval saved.', open: 'Note reopened.' })[type]);
+    statusMessage(({ fixed: 'Fix saved and ready for review.', approved: 'Approval saved.', open: 'Note reopened.' })[type]);
     refreshState();
     if (state.notebookId) notebooks?.changed(state.notebookId);
   } catch (error) {
     if (terminated) return;
+    if (error.status === 410) return showReviewUnavailable(error.code);
     if (error.status === 409 && error.note) {
       action.stale = true;
       refreshState();
     }
-    if (automatic) statusMessage(error.message);
-    else showActionError(error.message);
+    showActionError(error.message);
   } finally {
     saving = false;
-    if (automatic) {
-      opener.disabled = false;
-      if (action?.automatic) {
-        action = null;
-        candidate = null;
-      }
-    }
     confirm.textContent = label;
     $('close-action').disabled = $('cancel-action').disabled = false;
     updateConfirm();

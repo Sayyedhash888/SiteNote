@@ -1,4 +1,7 @@
 const { build } = require('esbuild');
+const { randomUUID } = require('node:crypto');
+const { mkdir, readFile, rename, rm, writeFile } = require('node:fs/promises');
+const { setTimeout: delay } = require('node:timers/promises');
 const { bridgeDefines } = require('./bridge-defines.cjs');
 
 const jobs = [
@@ -8,8 +11,37 @@ const jobs = [
   ['public/preview-hook.js', 'preview-hook', 'browser', 'iife'],
   ['public/sitenote-widget.js', 'widget', 'browser', 'iife']
 ];
-Promise.all(jobs.map(([entry, name, platform, format]) => build({
-  entryPoints: [entry], outfile: 'src/bundles/' + name + '.bundle.txt',
-  bundle: true, platform, format, minify: true, target: platform === 'node' ? 'node22' : 'es2022',
-  ...(name === 'bridge' ? { define: bridgeDefines() } : {})
-}))).catch(() => { process.exitCode = 1; });
+
+async function sameBundle(path, contents) {
+  try { return (await readFile(path)).equals(contents); }
+  catch (error) { if (error.code !== 'ENOENT') throw error; return false; }
+}
+
+async function buildBundles() {
+  const dir = 'src/bundles';
+  await mkdir(dir, { recursive: true });
+  await Promise.all(jobs.map(async ([entry, name, platform, format]) => {
+    const outfile = dir + '/' + name + '.bundle.txt';
+    const { outputFiles: [file] } = await build({
+      entryPoints: [entry], outfile, write: false,
+      bundle: true, platform, format, minify: true, target: platform === 'node' ? 'node22' : 'es2022',
+      ...(name === 'bridge' ? { define: bridgeDefines() } : {})
+    });
+    if (await sameBundle(outfile, file.contents)) return;
+    // Concurrent builds must never expose a partially written script to Wrangler.
+    const temporary = outfile + '.' + randomUUID();
+    try {
+      await writeFile(temporary, file.contents);
+      for (let attempt = 0; ; attempt++) {
+        try { await rename(temporary, outfile); break; }
+        catch (error) {
+          if (!['EPERM', 'EBUSY'].includes(error.code) || attempt === 5) throw error;
+          if (await sameBundle(outfile, file.contents)) break;
+          await delay(80);
+        }
+      }
+    } finally { await rm(temporary, { force: true }); }
+  }));
+}
+
+buildBundles().catch(error => { console.error(error); process.exitCode = 1; });

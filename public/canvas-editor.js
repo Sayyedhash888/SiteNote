@@ -977,7 +977,7 @@ export function createCanvasEditor({ wrap, dock, primary, preview, getRoute, get
     freeze() {
       const v = view(), visible = canvasShapes();
       return { route_path: route || routePath(getRoute()), shapes: [...visible.values()], view: v, pins: pins(v),
-        matchesView: route === routePath(getRoute()),
+        matchesView: !route || route === routePath(getRoute()),
         ops: [...changes].map(([id, shape]) => ({ id, version: versions.get(id),
           type: shape ? (versions.get(id) ? 'shape:patch' : 'shape:upsert') : 'shape:delete', ...(shape ? { shape } : {}) })) };
     },

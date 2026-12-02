@@ -1,0 +1,73 @@
+# SiteNote setup and hosting
+
+## Start locally
+
+Use Node.js 22.13 or newer. From the repository root, install dependencies and start the Express runtime.
+
+```sh
+npm install
+npm start
+```
+
+Open [localhost:3000](http://localhost:3000). To develop against the Cloudflare runtime, run `npm run dev:cf` and open [127.0.0.1:8787](http://127.0.0.1:8787). The Worker supports managed notebooks, developer-key sync, and the notebook-level MCP launcher.
+
+## Connect a preview
+
+| Source | Setup |
+| --- | --- |
+| **Live URL** | Enter a public HTTPS address. The browser loads the site directly and respects its embedding policy. |
+| **Localhost** | Start the app you want to review. Enter its port and run the bridge command on that computer. |
+| **File / folder** | Choose a supported file or a static folder. Run the bridge command on the computer that holds it. |
+
+Keep the developer URL private and use **Invite client → Copy client link** for reviewers. For reviews across devices or networks, use a SiteNote deployment that reviewers can reach over HTTPS. [Product guide](PRODUCT.md)
+
+### Run the local bridge
+
+1. Open **Show bridge setup** in the developer review. You can also use **Settings → Preview & Local Bridge**.
+2. Confirm the app’s loopback port, or choose the file picker, file path, or folder path.
+3. Copy the generated command into a separate terminal on the developer’s computer. Keep the terminal open while people review.
+4. Wait for **Bridge connected**. If the process stops, rerun the same command. The review links and notes remain available.
+
+For a quick Express demo, start your site on port 3210 and run `node demo.js 3210` with SiteNote already running. It creates a review, starts the bridge, and prints the review links.
+
+| Bridge input | Behavior |
+| --- | --- |
+| A numeric port | Connects to an existing loopback HTTP server. |
+| `--file` | Serves HTML/HTM, PDF, PNG, JPG/JPEG, WebP, or SVG. PDFs use the bundled viewer. |
+| `--dir` | Serves a static folder, using `index.html` at its root. Share a folder containing only files reviewers may access. |
+| `--pick` | Opens the system file picker when available or asks for a path in the terminal. |
+
+The bridge accepts quoted paths, macOS shell escapes, `file://` URLs, and paths beginning with `~/`. It excludes Finder metadata from folder previews. If macOS denies access to Desktop or Documents, check the terminal’s permissions under **System Settings → Privacy & Security → Files and Folders**.
+
+## Deploy on Cloudflare Workers
+
+- Run `npx wrangler deploy --dry-run` to check the bundle. Use `npm run deploy` from a Cloudflare-authenticated terminal when ready. Regenerate binding types with `npx wrangler types --include-runtime false` after binding changes.
+- The repository workflow runs tests and deploys on pushes to `master`. Configure `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` as GitHub Actions secrets. Scope the token to the target account and Workers deployment permissions. [Cloudflare GitHub Actions setup](https://developers.cloudflare.com/workers/ci-cd/external-cicd/github-actions/)
+- The Worker serves the frontend as assets. SQLite-backed Durable Objects own each room’s notes, snapshots, and WebSockets. Existing Express reviews stay with their original Node database.
+
+## Self-host with Node
+
+- Run one Node process behind a publicly reachable HTTPS reverse proxy. Preserve the public `Host` header and forward WebSocket upgrades for `/__sitenote_notebook/live` and `/relay/:sessionId`.
+- Set `PORT` to override port 3000. Use `DATA_FILE` to put the database in a private, writable persistent directory. The default SQLite file is `data.json.sqlite`. At first startup, SiteNote can import older `data.json` metadata. Back up the database with SiteNote stopped.
+- Keep credential-bearing review, API, and WebSocket URLs out of shared logs. Apply traffic limits before exposing public review creation.
+
+The relay supports 32 concurrent requests per bridge, a 20-second timeout, and limits of 4 MiB per request and 16 MiB per response. Managed notebook snapshots support up to 512 KiB and 1440 pixels per side. Standalone review rooms support up to 120 KiB and 1280 pixels per side. Reviews support up to 200 notes and 50 transitions per note, subject to storage quotas. [Architecture diagram](architecture.svg)
+
+## Troubleshooting
+
+| What you see | What to try |
+| --- | --- |
+| **Local preview is offline** | Start the site on the configured port and run the bridge command again. If the bridge connects and the preview still reports a port error, verify the app’s port and reload. |
+| **Local app waits on development WebSockets** | The relay carries HTTP assets and ordinary forms. Upstream WebSockets, streaming, cookies, and persistent origin storage can be limited. If your Next.js configuration uses the React development debug channel, try disabling `experimental.reactDebugChannel`. Reload from SiteNote after edits. |
+| **Live URL is blank or sign-in fails** | Check the site’s framing rules, redirects, and cookie requirements. **Open site** opens the original site separately. |
+| **The browser cannot capture the preview** | Choose **This Tab** if prompted. If the browser cannot capture the preview, choose an existing PNG, JPEG, or WebP and crop it to the marked view. |
+| **A mark is offscreen or the layout changed** | Return to the original preview area or open the saved before snapshot from the note. |
+| **A save failed** | Reconnect and retry from the same tab so SiteNote can reuse the pending draft and its confirmed image when available. |
+
+## Verify a change
+
+```sh
+npm test
+```
+
+With Python Playwright and Chromium installed, run `python -B test/notebook_ui.py` for the Express browser tests. With `npm run dev:cf` running, use `python -B test/notebook_041_ui.py` and `python -B test/canvas_ui.py` for Worker coverage. Set `SITENOTE_TEST_ORIGIN` when Wrangler uses a port other than 8787. [Build plan and verification history](../PLANS.md)

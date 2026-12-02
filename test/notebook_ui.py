@@ -41,6 +41,102 @@ class NotebookInteractionTests(unittest.TestCase):
         self.page.goto(origin + "/owner/" + session["owner"])
         self.page.locator("#toggle-notes").click()
 
+    def test_review_fixes_link_compares_and_records_three_decisions(self):
+        owner = self.page
+        key = owner.url.rsplit("/", 1)[-1]
+        api = self.origin + "/api/session/" + key
+        webp = "UklGRjIAAABXRUJQVlA4ICYAAADQAgCdASogACAAPm00lkekIyIhKAgAgA2JaQAAPaOgAP77nMAAAA=="
+        viewport = {"width": 32, "height": 32}
+
+        def snapshot():
+            return {"id": str(uuid4()), **viewport, "data": webp}
+
+        notes = []
+        for title in ("Fix heading spacing", "Fix button alignment", "Fix footer contrast", "Awaiting screenshot"):
+            response = owner.request.post(api + "/notes", data={
+                "operationId": str(uuid4()), "text": title, "viewport": viewport, "strokes": [], "snapshot": snapshot(),
+            })
+            self.assertTrue(response.ok, response.text())
+            note = response.json()["note"]
+            after = snapshot()
+            if title == "Awaiting screenshot":
+                del after["data"]  # Legacy metadata without stored image bytes.
+            response = owner.request.post(f"{api}/notes/{note['id']}", data={
+                "operationId": str(uuid4()), "version": note["version"], "status": "fixed", "viewport": viewport, "snapshot": after,
+            })
+            self.assertTrue(response.ok, response.text())
+            notes.append(note)
+
+        owner.locator("#close-notes").click()
+        owner.set_viewport_size({"width": 1280, "height": 800})
+        owner.context.grant_permissions(["clipboard-read", "clipboard-write"])
+        owner.locator("#share").click()
+        link = owner.get_by_role("textbox", name="Review fixes link").input_value()
+        self.assertEqual(link, owner.locator("#share-link").input_value() + "?review=fixes")
+        owner.get_by_role("button", name="Copy Review fixes link").click()
+        expect(owner.locator("#share-hint")).to_contain_text("copied")
+        self.assertEqual(owner.evaluate("navigator.clipboard.readText()"), link)
+
+        browser = owner.context.browser
+        client = browser.new_page(viewport={"width": 390, "height": 750}, has_touch=True, is_mobile=True)
+        self.addCleanup(client.close)
+        client.goto(link, wait_until="networkidle")
+        queue = client.locator("#fix-review-dialog")
+        progress = queue.locator("#fix-review-progress")
+        expect(progress).to_have_text("Fix 1 of 3")
+        expect(queue.locator("#fix-review-note")).to_have_text("Fix heading spacing")
+        expect(queue.get_by_role("img")).to_have_count(2)
+        before, after = [image.bounding_box() for image in queue.get_by_role("img").all()]
+        self.assertGreater(after["x"], before["x"])
+        client.set_viewport_size({"width": 1280, "height": 800})
+        before, after = [image.bounding_box() for image in queue.get_by_role("img").all()]
+        self.assertGreater(after["x"], before["x"])
+        client.set_viewport_size({"width": 390, "height": 750})
+        expect(queue.get_by_role("heading")).to_be_focused()
+        queue.get_by_role("button", name="Looks good").press("Enter")
+        client.get_by_role("textbox", name="Your name").fill("Review tester")
+        client.locator("#confirm-action").press("Enter")
+        expect(progress).to_have_text("Fix 2 of 3")
+        client.reload(wait_until="networkidle")
+        expect(progress).to_have_text("Fix 2 of 3")
+        expect(queue.locator("#fix-review-note")).to_have_text("Fix button alignment")
+        queue.get_by_role("button", name="Needs more work").click()
+        client.get_by_role("textbox", name="What still needs work?").fill("Align it with the heading.")
+        client.locator("#confirm-action").click()
+        expect(progress).to_have_text("Fix 3 of 3")
+
+        operations = []
+
+        def drop_first_ack(route):
+            operations.append(route.request.post_data_json["operationId"])
+            if len(operations) == 1:
+                self.assertTrue(route.fetch().ok)
+                route.abort()
+            else:
+                route.continue_()
+
+        client.route("**/notes/" + notes[2]["id"], drop_first_ack)
+        queue.get_by_role("button", name="Looks good").click()
+        expect(client.get_by_role("textbox", name="Your name")).to_have_value("Review tester")
+        client.locator("#confirm-action").click()
+        expect(client.locator("#action-error")).to_contain_text("Check your connection")
+        expect(progress).to_have_text("Fix 3 of 3")
+        client.locator("#confirm-action").click()
+        expect(queue.get_by_role("heading", name="Review complete")).to_be_visible()
+        expect(progress).to_have_text("2 approved · 1 reopened")
+        expect(queue.get_by_role("listitem").nth(1)).to_contain_text("Reopened")
+        self.assertEqual(operations, [operations[0]] * 2)
+        current = {note["id"]: note for note in owner.request.get(api).json()["notes"]}
+        self.assertEqual([current[note["id"]]["status"] for note in notes], ["approved", "open", "approved", "fixed"])
+        self.assertEqual(current[notes[1]["id"]]["history"][-1]["feedback"], "Align it with the heading.")
+
+        queue.get_by_role("button", name="Back to notebook").click()
+        expect(queue).to_be_hidden()
+        expect(client.locator("#client-notes")).to_be_focused()
+        self.assertNotIn("review=fixes", client.url)
+        client.goto(link, wait_until="networkidle")
+        expect(queue.get_by_role("heading", name="No fixes ready to review")).to_be_visible()
+
     def test_create_form_adapts_to_short_and_narrow_viewports(self):
         page = self.page
         page.goto(self.origin)
@@ -105,6 +201,11 @@ class NotebookInteractionTests(unittest.TestCase):
         room = self.origin + "/api/session/" + keys["owner"]
         desktop.goto(self.origin + "/owner/" + keys["owner"])
         expect(desktop.frame_locator("#preview").get_by_role("heading", name="Review fixture")).to_be_visible()
+        desktop.locator("#toggle-notes").click()
+        preview = desktop.locator("#preview").bounding_box()
+        notes = desktop.locator("#review-panel").bounding_box()
+        self.assertLessEqual(preview["x"] + preview["width"], notes["x"] + 1)
+        desktop.locator("#close-notes").press("Escape")
         tools = desktop.get_by_role("group", name="Preview mode")
         for name in ("Browse", "Marker", "Text", "Shapes"):
             expect(tools.get_by_role("button", name=name, exact=True)).to_have_count(1)
@@ -135,10 +236,18 @@ class NotebookInteractionTests(unittest.TestCase):
         expect(desktop.locator("#client-batch")).to_have_attribute("data-phase", "MARKUP_DIRTY")
         self.assertEqual(desktop.request.get(room + "/canvas").json()["shapes"], [])
         note_path = "/api/session/" + keys["owner"] + "/notes"
+        screenshot = desktop.locator("#preview").screenshot()
+        tools.get_by_role("button", name="Browse").click()
+        expect(desktop.locator("#action-title")).to_have_text("Attach a before snapshot")
+        self.assertEqual(desktop.request.get(room + "/canvas").json()["shapes"], [])
+        desktop.locator("#snapshot-file").set_input_files({"name": "preview.png", "mimeType": "image/png", "buffer": screenshot})
+        desktop.locator("#apply-crop").click()
+        desktop.locator("#confirm-crop").check()
         with desktop.expect_response(lambda response: response.request.method == "POST" and
                                      response.url.endswith(note_path), timeout=10000) as saved:
-            tools.get_by_role("button", name="Browse").click()
+            desktop.locator("#confirm-action").click()
         self.assertTrue(saved.value.ok, saved.value.text())
+        self.assertGreater(saved.value.json()["note"]["before"]["bytes"], 0)
         self.assertEqual(desktop.request.get(room + "/canvas").json()["shapes"][0]["geo_kind"], "rect")
 
         fullscreen = desktop.get_by_role("button", name="Fullscreen preview", exact=True)
@@ -259,6 +368,7 @@ class NotebookInteractionTests(unittest.TestCase):
 
     def test_reply_recovery_across_filters_and_a_lost_acknowledgment(self):
         page = self.page
+        page.get_by_text("Reply", exact=True).click()
         draft = page.get_by_role("textbox", name="Reply to note")
         draft.fill("Check the mobile heading")
         page.locator('[data-filter="approved"]').click()
@@ -311,8 +421,8 @@ class NotebookInteractionTests(unittest.TestCase):
         picker.set_input_files(image)
         expect(confirm).to_be_disabled()
         page.locator("#remove-image").click()
-        expect(confirm).to_have_text("Send without snapshot")
-        expect(confirm).to_be_enabled()
+        expect(confirm).to_have_text("Browse & share")
+        expect(confirm).to_be_disabled()
 
     def test_client_switching_to_browse_saves_marker_and_text_notes_immediately(self):
         site_dir = Path(self.enterContext(tempfile.TemporaryDirectory()))
@@ -340,6 +450,8 @@ class NotebookInteractionTests(unittest.TestCase):
         page.goto(self.origin + "/r/" + session["guest"])
         mark_btn = page.locator("#client-mark")
         expect(mark_btn).to_be_enabled(timeout=10000)
+        self.assertAlmostEqual(page.locator("#client-browse").bounding_box()["y"],
+                               page.locator("#client-notes").bounding_box()["y"], delta=3)
 
         mark_btn.click()
         box = page.locator("#canvas").bounding_box()
@@ -347,7 +459,7 @@ class NotebookInteractionTests(unittest.TestCase):
         page.mouse.down()
         page.mouse.move(box["x"] + 180, box["y"] + 120)
         page.mouse.up()
-        expect(page.locator("#client-batch-message")).to_contain_text("Switch to Browse")
+        expect(page.locator("#client-batch-share")).to_be_visible()
 
         page.locator("#client-browse").click()
         expect(page.locator("#client-notes-count")).to_have_text("1", timeout=5000)
@@ -361,14 +473,18 @@ class NotebookInteractionTests(unittest.TestCase):
         editor = page.locator(".canvas-note-editor").first
         expect(editor).to_be_visible()
         editor.fill("Tighten this heading")
-        expect(page.locator("#client-batch-message")).to_contain_text("Switch to Browse")
+        expect(page.locator("#client-batch-share")).to_be_visible()
 
-        page.locator("#client-browse").click()
+        page.locator("#client-batch-share").click()
         expect(page.locator("#client-notes-count")).to_have_text("2", timeout=5000)
         saved_notes = page.request.get(self.origin + "/api/session/" + session["owner"]).json()["notes"]
         self.assertGreater(saved_notes[1]["before"]["bytes"], 0)
         page.locator("#client-notes").click()
         expect(page.locator("#notes")).to_contain_text("Tighten this heading")
+        expect(page.locator("#identity-banner")).to_be_hidden()
+        page.locator("#close-notes").click()
+        page.locator("#identity-chip").click()
+        expect(page.locator("#guest-name")).to_be_focused()
 
 
 if __name__ == "__main__":

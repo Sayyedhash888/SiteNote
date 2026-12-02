@@ -1,8 +1,11 @@
 """Run against a local Worker with SITENOTE_TEST_ORIGIN set."""
+import base64
 import os
+import queue
 import re
 import subprocess
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from uuid import uuid4
@@ -10,7 +13,147 @@ from uuid import uuid4
 from playwright.sync_api import expect, sync_playwright
 
 
+def attach_screenshot(page, screenshot):
+    page.locator("#snapshot-file").set_input_files({"name": "preview.png", "mimeType": "image/png", "buffer": screenshot})
+    page.locator("#apply-crop").click()
+    page.locator("#confirm-crop").check()
+    page.locator("#confirm-action").click()
+
+
+def draw_marker(page, x, y):
+    page.locator("#client-mark").click()
+    page.mouse.move(x, y)
+    page.mouse.down()
+    page.mouse.move(x + 90, y + 10, steps=7)
+    page.mouse.up()
+
+
+def make_pdf(color):
+    content = f"{color} rg 0 0 240 140 re f\n".encode()
+    objects = [b"<< /Type /Catalog /Pages 2 0 R >>",
+               b"<< /Type /Pages /Count 1 /Kids [3 0 R] >>",
+               b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 240 140] /Contents 4 0 R >>",
+               f"<< /Length {len(content)} >>\nstream\n".encode() + content + b"endstream"]
+    pdf = b"%PDF-1.4\n"
+    offsets = []
+    for index, item in enumerate(objects, 1):
+        offsets.append(len(pdf))
+        pdf += f"{index} 0 obj\n".encode() + item + b"\nendobj\n"
+    xref = len(pdf)
+    pdf += b"xref\n0 5\n0000000000 65535 f \n" + b"".join(f"{offset:010} 00000 n \n".encode() for offset in offsets)
+    return pdf + f"trailer\n<< /Size 5 /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n".encode()
+
+
 class PersistentNotebookBrowserTest(unittest.TestCase):
+    def test_single_file_formats_save_marker_and_both_snapshots(self):
+        origin = os.getenv("SITENOTE_TEST_ORIGIN", "http://127.0.0.1:8787")
+        with sync_playwright() as playwright, tempfile.TemporaryDirectory() as temp:
+            browser = playwright.chromium.launch()
+            owner = browser.new_page(viewport={"width": 1250, "height": 830})
+            client = browser.new_page(viewport={"width": 390, "height": 750}, has_touch=True)
+            launcher = Path(temp) / "bridge.cjs"
+            bundle = owner.request.get(origin + "/bridge.js")
+            self.assertTrue(bundle.ok and bundle.body(), "Worker did not serve the bridge script")
+            launcher.write_bytes(bundle.body())
+
+            def content(extension, fixed=False):
+                color = "#1450da" if fixed else "#db2814"
+                if extension in ("html", "htm"):
+                    return f"<!doctype html><body style='background:{color}'><h1>File fixture</h1>".encode()
+                if extension == "pdf":
+                    return make_pdf(".08 .31 .85" if fixed else ".86 .16 .08")
+                if extension == "svg":
+                    return f"<svg xmlns='http://www.w3.org/2000/svg' width='240' height='140'><rect width='240' height='140' fill='{color}'/></svg>".encode()
+                uri = owner.evaluate("""([color, type]) => {
+                  const canvas = document.createElement('canvas');
+                  canvas.width = 240; canvas.height = 140;
+                  const ctx = canvas.getContext('2d');
+                  ctx.fillStyle = color; ctx.fillRect(0, 0, 240, 140);
+                  return canvas.toDataURL(type);
+                }""", [color, "image/" + ("jpeg" if extension == "jpg" else extension)])
+                return base64.b64decode(uri.split(",", 1)[1])
+
+            def webp_contains_color(snapshot, channel):
+                return snapshot.evaluate("""(img, channel) => {
+                  const canvas = document.createElement('canvas');
+                  canvas.width = canvas.height = 32;
+                  const ctx = canvas.getContext('2d');
+                  ctx.drawImage(img, 0, 0, 32, 32);
+                  const { data } = ctx.getImageData(0, 0, 32, 32);
+                  for (let i = 0; i < data.length; i += 4) {
+                    if (data[i + channel] > 150 && data[i + 1] < 130 && data[i + (2 - channel)] < 110) return true;
+                  }
+                  return false;
+                }""", channel)
+
+            owner.goto(origin)
+            for extension in ("html", "htm", "pdf", "png", "jpg", "jpeg", "webp", "svg"):
+                with self.subTest(extension=extension):
+                    html = extension in ("html", "htm")
+                    file = Path(temp) / ("fixture." + extension)
+                    file.write_bytes(content(extension))
+                    owner.goto(origin, wait_until="networkidle")
+                    owner.get_by_label("Project name").fill("Format " + extension + " " + uuid4().hex[:8])
+                    owner.get_by_text("File / folder", exact=True).click()
+                    owner.get_by_label("File or folder name").fill(file.name)
+                    owner.locator("#create-button").click()
+                    owner.wait_for_url("**/owner/*")
+                    owner_url = owner.url
+                    owner.locator("#share").click()
+                    share_url = owner.locator("#share-link").input_value()
+                    owner.keyboard.press("Escape")
+                    bridge = subprocess.Popen(["node", str(launcher), "--file", str(file), owner_url.rsplit("/", 1)[-1], origin],
+                                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+                    try:
+                        output = queue.Queue()
+                        threading.Thread(target=lambda: output.put(bridge.stdout.readline()), daemon=True).start()
+                        self.assertIn("Preview connected", output.get(timeout=15))
+                        client.goto(share_url, wait_until="networkidle")
+                        frame = client.frame_locator("#preview")
+                        name = "Page 1 of 1" if extension == "pdf" else "Selected image"
+                        element = frame.get_by_role("heading", name="File fixture") if html else frame.get_by_role("img", name=name)
+                        expect(element).to_be_visible(timeout=15000)
+                        if not html:
+                            expect(frame.locator("#status")).to_be_hidden(timeout=15000)
+                        box = element.bounding_box()
+                        draw_marker(client, box["x"] + 45, box["y"] + 20)
+                        client.locator("#client-browse").click()
+                        owner.locator("#toggle-notes").click()
+                        expect(owner.get_by_role("button", name="View snapshot")).to_be_visible(timeout=18000)
+
+                        client.reload(wait_until="networkidle")
+                        expect(client.locator(".saved-markup polyline").last).to_be_visible(timeout=12000)
+                        file.write_bytes(content(extension, fixed=True))
+                        with owner.expect_event("framenavigated", predicate=lambda frame:
+                                                frame.parent_frame == owner.main_frame and "/preview/" in frame.url):
+                            owner.locator("#refresh").click()
+                        owner_frame = owner.frame_locator("#preview")
+                        if html:
+                            expect(owner_frame.locator("body")).to_have_css("background-color", "rgb(20, 80, 218)")
+                        else:
+                            expect(owner_frame.locator("#status")).to_be_hidden(timeout=15000)
+                            owner_frame.get_by_role("img", name=name).evaluate("""canvas => new Promise((resolve, reject) => {
+                              const ctx = canvas.getContext('2d');
+                              const timer = setTimeout(() => { clearInterval(poll); reject(Error('Updated page is not visible')); }, 5000);
+                              const poll = setInterval(() => {
+                                if (ctx.getImageData(20, 20, 1, 1).data[2] > 150) { clearTimeout(timer); clearInterval(poll); resolve(); }
+                              }, 50);
+                            })""")
+                        owner.get_by_role("button", name="Mark fixed", exact=True).click()
+                        owner.locator("#confirm-action").click()
+                        expect(owner.get_by_role("button", name="Compare snapshots")).to_be_visible(timeout=25000)
+                        client.reload(wait_until="networkidle")
+                        client.locator("#client-notes").click()
+                        client.get_by_role("button", name="Review fixes (1)").click()
+                        images = client.locator("#fix-review-comparison img")
+                        expect(images).to_have_count(2)
+                        self.assertTrue(webp_contains_color(images.nth(0), 0), f"before pixels missing for {extension}")
+                        self.assertTrue(webp_contains_color(images.nth(1), 2), f"after pixels missing for {extension}")
+                    finally:
+                        bridge.terminate()
+                        bridge.wait(timeout=10)
+                        bridge.stdout.close()
+
     def test_relay_capture_cross_browser_history_and_regeneration(self):
         origin = os.getenv("SITENOTE_TEST_ORIGIN", "http://127.0.0.1:8787")
         with sync_playwright() as playwright, tempfile.TemporaryDirectory() as temp:
@@ -124,6 +267,7 @@ class PersistentNotebookBrowserTest(unittest.TestCase):
                 route.fulfill(content_type="text/html", body=fixture)
 
             def watch(page):
+                page.add_init_script("Object.defineProperty(window,'RestrictionTarget',{value:undefined})")
                 page.on("request", lambda request: direct.append(request.url) if request.url == target else None)
                 if not real_site:
                     page.route(target, serve)
@@ -134,20 +278,49 @@ class PersistentNotebookBrowserTest(unittest.TestCase):
             expect(owner.frame_locator("#preview").get_by_role("heading", name=heading)).to_be_visible(timeout=15000)
             owner.locator("#share").click()
             share_url = owner.locator("#share-link").input_value()
+            fix_review_url = owner.locator("#fix-review-link").input_value()
             owner.keyboard.press("Escape")
             client = browser.new_page(viewport={"width": 390, "height": 720})
             watch(client)
-            # Exercise the supported no-capture path without an interactive chooser.
-            client.add_init_script("Object.defineProperty(window,'RestrictionTarget',{value:undefined})")
             client.goto(share_url, wait_until="networkidle")
             expect(client.frame_locator("#preview").get_by_role("heading", name=heading)).to_be_visible(timeout=15000)
+            before = client.locator("#preview").screenshot()
+            box = client.locator("#preview").bounding_box()
+            draw_marker(client, box["x"] + 45, box["y"] + 85)
             client.locator("#client-text").click()
             client.locator("#place-text").click()
             client.get_by_role("textbox", name="Canvas text").fill("Feedback from the live URL")
             client.locator("#client-browse").click()
+            expect(client.locator("#action-title")).to_have_text("Attach a before snapshot")
             owner.locator("#toggle-notes").click()
+            expect(owner.locator(".note-description")).to_have_count(0)
+            attach_screenshot(client, before)
             expect(owner.locator(".note-description")).to_have_text("Feedback from the live URL", timeout=10000)
+            expect(owner.locator(".snapshot-thumb img")).to_be_visible()
             self.assertEqual(direct, [target, target])
+            client.reload(wait_until="networkidle")
+            expect(client.locator(".saved-markup polyline").last).to_be_visible()
+            expect(client.locator(".saved-markup .snapshot-text")).to_have_text("Feedback from the live URL")
+            after = owner.locator("#preview").screenshot()
+            owner.get_by_role("button", name="Mark fixed", exact=True).click()
+            expect(owner.locator("#confirm-action")).to_be_disabled()
+            attach_screenshot(owner, after)
+            expect(owner.get_by_role("button", name="Compare snapshots")).to_be_visible()
+            client.locator("#client-notes").click()
+            expect(client.get_by_role("button", name="Compare snapshots")).to_be_visible()
+            client.locator(".snapshot-thumbs").scroll_into_view_if_needed()
+            expect(client.locator(".snapshot-thumb img")).to_have_count(2)
+            client.get_by_role("button", name="Compare snapshots").click()
+            expect(client.locator("#compare-body img")).to_have_count(2)
+            client.keyboard.press("Escape")
+            client.goto(fix_review_url, wait_until="networkidle")
+            expect(client.locator("#fix-review-progress")).to_have_text("Fix 1 of 1")
+            expect(client.locator("#fix-review-comparison img")).to_have_count(2)
+            client.locator("#fix-review-approve").click()
+            client.locator("#reviewer-name").fill("Review tester")
+            client.locator("#confirm-action").click()
+            expect(client.locator("#fix-review-title")).to_have_text("Review complete")
+            expect(owner.locator(".note-card")).to_contain_text("Approved")
 
 
 if __name__ == "__main__":

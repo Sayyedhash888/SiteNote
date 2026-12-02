@@ -161,7 +161,7 @@ function webpSize(bytes, maxEdge = 1280) {
   if (frame?.every(n => n > 0 && n <= maxEdge)) return frame;
 }
 
-function readSnapshot(value, viewport, matchAspect, noteId, kind) {
+function readSnapshot(value, viewport, matchAspect, noteId, kind, managed) {
   const { id, width, height } = value ?? {};
   if (!value || typeof value !== 'object' || Array.isArray(value) ||
       Object.keys(value).some(key => !['id', 'width', 'height', 'data'].includes(key)) ||
@@ -176,12 +176,15 @@ function readSnapshot(value, viewport, matchAspect, noteId, kind) {
   }
   const meta = { id, width, height, viewport: viewport ?? { width, height } };
   if (value.data === undefined) return { meta };
-  if (typeof value.data !== 'string' || value.data.length > 160 * 1024 ||
-      !/^[A-Za-z0-9+/]+={0,2}$/.test(value.data)) throw new ReviewError(400, 'Attach a WebP up to 120 KiB.');
+  const maxKiB = managed ? 512 : 120;
+  const maxBytes = maxKiB * 1024;
+  const maxEdge = managed ? 1440 : 1280;
+  if (typeof value.data !== 'string' || value.data.length > Math.ceil(maxBytes / 3) * 4 ||
+      !/^[A-Za-z0-9+/]+={0,2}$/.test(value.data)) throw new ReviewError(400, `Attach a WebP up to ${maxKiB} KiB.`);
   const bytes = Buffer.from(value.data, 'base64');
-  const dimensions = bytes.length <= 120 * 1024 && bytes.toString('base64') === value.data && webpSize(bytes);
+  const dimensions = bytes.length <= maxBytes && bytes.toString('base64') === value.data && webpSize(bytes, maxEdge);
   if (!dimensions || dimensions[0] !== width || dimensions[1] !== height) {
-    throw new ReviewError(400, 'Attach a valid still WebP up to 1280 pixels per side with matching dimensions.');
+    throw new ReviewError(400, `Attach a valid still WebP up to ${maxEdge} pixels per side with matching dimensions.`);
   }
   return { meta: { ...meta, bytes: bytes.length }, image: { id, noteId, kind, width, height, bytes } };
 }
@@ -483,7 +486,8 @@ function createStore(storage, credential = id) {
     if (session.notes.length >= maxNotes) throw new ReviewError(409, 'This review has reached its limit of 200 notes.');
     const noteId = id();
     const before = data.snapshot === undefined ? undefined :
-      readSnapshot(data.snapshot, viewport, strokes.length > 0 || !!textPosition || !!textAnnotations?.length, noteId, 'before');
+      readSnapshot(data.snapshot, viewport, strokes.length > 0 || !!textPosition || !!textAnnotations?.length, noteId, 'before', !!session.notebook);
+    if (data.canvas_composited === true && !before?.image) throw new ReviewError(400, 'Attach the before WebP to share this markup.');
     const note = { id: noteId, text, strokes, textPosition, textAnnotations, anchor, viewport, before: before?.meta, status: 'open', author, role, replies: [], version: 1,
       created: new Date().toISOString(), history: [], operation: op, pin, sessionId: reviewSessionId,
       ...(data.canvas_composited === true ? { canvasComposited: true } : {}) };
@@ -567,7 +571,7 @@ function createStore(storage, credential = id) {
     }
     const needsImage = status === 'fixed' && (!agent || data.snapshot !== undefined);
     const after = needsImage ? readSnapshot(data.snapshot,
-      agent && data.viewport === undefined ? undefined : readViewport(data.viewport), false, noteId, 'after') : undefined;
+      agent && data.viewport === undefined ? undefined : readViewport(data.viewport), false, noteId, 'after', !!session.notebook) : undefined;
     if (after && !after.image && session.notebook) {
       const staged = storage.readAsset(after.meta.id, noteId);
       if (!staged || staged.kind !== 'session_snapshot' || staged.width !== after.meta.width || staged.height !== after.meta.height) {

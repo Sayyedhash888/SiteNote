@@ -1,6 +1,6 @@
 {
   "name": "sitenote",
-  "version": "0.4.1",
+  "version": "0.4.2",
   "description": "A shared notebook for website reviews.",
   "main": "index.js",
   "directories": {

@@ -79,7 +79,7 @@ export function notebookEvidence({ notebookId, credential, update, message, orig
     });
     const result = await response.json();
     if (!response.ok || !result.stored) throw Object.assign(Error(result.reason === 'storage_full' ?
-      'Notebook screenshot storage is full. Your note is saved.' : result.error || 'Screenshot upload failed.'), { status: response.status });
+      'Notebook screenshot storage is full.' : result.error || 'Screenshot upload failed.'), { status: response.status });
     void cacheNotebookAsset(notebookId, id, blob, hash);
     return { id, width: result.width, height: result.height };
   }
@@ -119,21 +119,15 @@ export function notebookEvidence({ notebookId, credential, update, message, orig
     void drain();
   });
   window.addEventListener('online', drain);
-  async function queue(noteId, snapshot, pin) {
+  async function queueCrop(noteId, snapshot, pin) {
     const blob = imageBlob({ url: 'data:image/webp;base64,' + snapshot.data });
     const dpr = pin.viewport.dpr || 1;
-    const context = { id: snapshot.id, noteId, kind: 'context', blob, dpr };
-    status('Screenshot upload pending.');
-    const assets = [context];
-    try {
-      const cropped = await cropFor(blob, pin);
-      const id = snapshot.id.slice(0, -1) + (parseInt(snapshot.id.at(-1), 16) ^ 1).toString(16);
-      const crop = { id, noteId, kind: 'crop', blob: cropped, dpr };
-      assets.push(crop);
-    } catch { /* The viewport image is independently available. */ }
-    for (const asset of assets) pending.set(asset.id, asset);
-    await Promise.all(assets.map(asset => savePendingAsset(notebookId, asset)));
+    const cropped = await cropFor(blob, pin);
+    const id = snapshot.id.slice(0, -1) + (parseInt(snapshot.id.at(-1), 16) ^ 1).toString(16);
+    const asset = { id, noteId, kind: 'crop', blob: cropped, dpr };
+    pending.set(id, asset);
+    await savePendingAsset(notebookId, asset);
     void drain();
   }
-  return { queue, drain, upload, stop: () => { stopped = true; window.removeEventListener('online', drain); } };
+  return { queueCrop, drain, stop: () => { stopped = true; window.removeEventListener('online', drain); } };
 }

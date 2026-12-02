@@ -27,7 +27,8 @@ export async function viewportSnapshot(excluded, { preserveScroll = false, kind 
         { fetch: { requestInit: { credentials: 'omit' }, placeholderImage: blankImage } }),
       filter: node => node !== excluded && !node.matches?.('script, iframe, object, embed, input, textarea, select, [contenteditable], [data-sitenote-private]'),
       onCloneEachNode(clone) {
-        if (clone.localName === 'img' && (fallback || !visibleSources.has(clone.src))) {
+        // The renderer turns canvas pixels, including the PDF and image viewers, into inline images.
+        if (clone.localName === 'img' && !clone.src.startsWith('data:') && (fallback || !visibleSources.has(clone.src))) {
           clone.removeAttribute('srcset');
           clone.src = blankImage;
         }

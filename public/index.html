@@ -26,6 +26,7 @@
   <script defer src="/__sitenote_notebook/owner-settings.js"></script>
   <script defer src="/__sitenote_notebook/bridge-path.js"></script>
   <script defer src="/__sitenote_notebook/app.js"></script>
+  <script defer src="/__sitenote_notebook/fix-review.js"></script>
   <script defer src="/__sitenote_notebook/review-actions.js"></script>
 </head>
 <body>
@@ -73,7 +74,7 @@
     <section id="home" class="home">
       <div class="intro">
         <h1>Website feedback,<br><em>in context.</em></h1>
-        <p>Mark up a working website, then share feedback with your developer or hand it to your coding agent.</p>
+        <p>Mark up your preview, share feedback with a snapshot, and compare each fix in the same notebook.</p>
         <div class="review-example">
           <div class="example-browser" aria-hidden="true">
             <div class="example-chrome"><i></i><i></i><i></i><span></span></div>
@@ -92,8 +93,8 @@
           <fieldset class="source-field">
             <legend>Notebook mode</legend>
             <div class="source-options">
-              <label><input type="radio" name="mode" value="client" checked><span><svg aria-hidden="true"><use href="#i-notes"/></svg><strong>Client Review</strong><small>Client feedback for the developer and their AI</small></span></label>
-              <label><input type="radio" name="mode" value="solo"><span><svg aria-hidden="true"><use href="#i-flight"/></svg><strong>Flight Deck</strong><small>Solo notes for your coding agent</small></span></label>
+              <label><input type="radio" name="mode" value="client" checked><span><svg aria-hidden="true"><use href="#i-notes"/></svg><strong>Client Review</strong><small>Invite a client to give feedback and approve fixes.</small></span></label>
+              <label><input type="radio" name="mode" value="solo"><span><svg aria-hidden="true"><use href="#i-flight"/></svg><strong>Flight Deck</strong><small>Private notes for you and your coding agent.</small></span></label>
             </div>
           </fieldset>
           <div>
@@ -205,8 +206,9 @@
               <button class="button icon-button" id="close-notes" type="button" aria-label="Close notes"><svg aria-hidden="true"><use href="#i-close"/></svg></button>
             </div>
             <section class="notes-panel" aria-labelledby="notes-title">
-              <div class="notes-head"><div id="identity-banner" class="client-only identity-banner" hidden><label for="guest-name">Add your name so the developer knows who left each note</label><div><input id="guest-name" maxlength="60" autocomplete="name"><button class="button" id="save-guest-name" type="button">Save</button></div></div>
+              <div class="notes-head"><div id="identity-banner" class="client-only identity-banner" hidden><label for="guest-name">Your name <span class="hint">(optional)</span></label><div><input id="guest-name" maxlength="60" autocomplete="name"><button class="button" id="save-guest-name" type="button">Save</button></div></div>
                 <p id="review-context"></p>
+                <button class="button dark client-only" id="open-fix-review" type="button" aria-haspopup="dialog" hidden>Review fixes</button>
               </div>
               <div class="filters" role="group" aria-label="Filter review notes">
                 <button type="button" data-filter="all" aria-pressed="true">All</button>
@@ -264,6 +266,7 @@
         </div>
         <div class="client-batch" id="client-batch" hidden>
           <span id="client-batch-message" role="status"></span>
+          <button class="button dark" id="client-batch-share" type="button" hidden>Share note</button>
           <button class="button" id="client-batch-undo" type="button" hidden>Discard draft</button>
           <button class="button" id="client-batch-retry" type="button" hidden>Retry</button>
           <button class="button" id="client-batch-recover" type="button" hidden>Open draft</button>
@@ -371,8 +374,17 @@
       <button class="button icon-button close-dialog" aria-label="Close invite" value="close"><svg aria-hidden="true"><use href="#i-close"/></svg></button>
       <h2 id="share-title">Invite your client</h2>
       <p id="client-access-description">Anyone with this client link can add feedback and approve fixes.</p>
-      <div id="client-link-fields"><label for="share-link">Client link</label>
-      <input id="share-link" readonly></div>
+      <div class="invite-link" id="client-link-fields"><label for="share-link">Client link</label>
+        <p class="hint" id="share-link-purpose">Opens the preview so the client can leave feedback.</p>
+        <input id="share-link" aria-describedby="share-link-purpose" readonly>
+        <button class="button dark" id="copy-link" type="button"><svg aria-hidden="true"><use href="#i-link"/></svg>Copy client link</button>
+      </div>
+      <div class="invite-link" id="fix-review-link-fields" hidden>
+        <label for="fix-review-link">Review fixes link</label>
+        <p class="hint" id="fix-review-link-purpose">Opens the before-and-after comparisons for fixes ready to review.</p>
+        <input id="fix-review-link" aria-describedby="fix-review-link-purpose" readonly>
+        <button class="button" id="copy-fix-review-link" type="button"><svg aria-hidden="true"><use href="#i-link"/></svg>Copy Review fixes link</button>
+      </div>
       <div id="invite-expiry-field" hidden>
         <label for="invite-expiry">New link expires</label>
         <select id="invite-expiry">
@@ -397,7 +409,6 @@
         <button class="button" id="regenerate-client-link" type="button" hidden>Regenerate link</button>
         <button class="button" id="end-client-access" type="button">End client access</button>
         <button class="button" id="copy-update" type="button" hidden>Copy review update</button>
-        <button class="button dark" id="copy-link" type="button"><svg aria-hidden="true"><use href="#i-link"/></svg>Copy client link</button>
         <button class="button dark" id="new-client-link" type="button" hidden>Create new client link</button>
       </div>
       <div id="confirm-client-access" hidden>
@@ -478,6 +489,21 @@
       <p class="error" id="action-error" role="alert"></p>
       <div class="dialog-actions"><button class="button" id="cancel-action" type="button">Cancel</button><button class="button dark" id="confirm-action" type="button"></button></div>
     </div>
+  </dialog>
+  <dialog id="fix-review-dialog" aria-labelledby="fix-review-title">
+    <form method="dialog" class="dialog-card">
+      <button class="button icon-button close-dialog" value="close" aria-label="Close Review fixes"><svg aria-hidden="true"><use href="#i-close"/></svg></button>
+      <p id="fix-review-progress" class="hint" role="status"></p>
+      <h2 id="fix-review-title" tabindex="-1">Review fixes</h2>
+      <p id="fix-review-note" hidden></p>
+      <div id="fix-review-comparison" class="comparison" hidden></div>
+      <ul id="fix-review-results" hidden></ul>
+      <div class="dialog-actions">
+        <button class="button" id="fix-review-back" value="close" hidden>Back to notebook</button>
+        <button class="button" id="fix-review-reopen" type="button" hidden>Needs more work</button>
+        <button class="button dark" id="fix-review-approve" type="button" hidden>Looks good</button>
+      </div>
+    </form>
   </dialog>
   <dialog id="compare-dialog" aria-labelledby="compare-title">
     <form class="dialog-card" method="dialog">
