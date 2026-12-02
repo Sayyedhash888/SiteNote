@@ -2,14 +2,6 @@ const { createHash, randomBytes } = require('node:crypto');
 
 const id = () => randomBytes(18).toString('base64url');
 const hash = value => createHash('sha256').update(value).digest('hex');
-const livePreviewAccess = (session, role) => session[role] &&
-  (session.owner.length === 56 ? session.owner.slice(0, 32) : '') +
-  hash('live-preview:' + session[role]).slice(0, 24);
-function livePreviewPath(session, role) {
-  if (!session.url) return '';
-  const { pathname, search, hash } = new URL(session.url);
-  return '/preview/' + livePreviewAccess(session, role) + pathname + search + hash;
-}
 const maxSnapshotEdge = 1600;
 const maxNotes = 200;
 const maxTransitions = 50;
@@ -268,13 +260,10 @@ function createStore(storage, credential = id) {
   function index(session) {
     byKey.set(session.owner, session);
     if (session.guest) byKey.set(session.guest, session);
-    if (session.previewId) {
+    if (session.local && session.previewId) {
       byPreview.set(session.previewId, session);
       byPreviewAccess.set(session.previewAccessId ?? session.previewId, session);
       if (session.guestPreviewId) byPreviewAccess.set(session.guestPreviewId, session);
-    } else if (!session.local && session.url) {
-      byPreviewAccess.set(livePreviewAccess(session, 'owner'), session);
-      if (session.guest) byPreviewAccess.set(livePreviewAccess(session, 'guest'), session);
     }
   }
   for (const session of Object.values(sessions)) {
@@ -306,10 +295,7 @@ function createStore(storage, credential = id) {
       throw new ReviewError(503, 'The notebook could not save this change. Try again in a moment.');
     }
     metadataSize += changeSize;
-    if (previous?.guest && previous.guest !== session.guest) {
-      byKey.delete(previous.guest);
-      if (!previous.local) byPreviewAccess.delete(livePreviewAccess(previous, 'guest'));
-    }
+    if (previous?.guest && previous.guest !== session.guest) byKey.delete(previous.guest);
     if (previous?.guestPreviewId && previous.guestPreviewId !== session.guestPreviewId) byPreviewAccess.delete(previous.guestPreviewId);
     if (session.previewAccessId && session.previewAccessId !== (previous?.previewAccessId ?? previous?.previewId)) {
       byPreviewAccess.delete(previous?.previewAccessId ?? previous?.previewId);
@@ -583,10 +569,9 @@ function createStore(storage, credential = id) {
     return session && (key === session.owner || !expired(session)) ? session : undefined;
   }, findPreview: id => byPreview.get(id), findPreviewAccess: id => {
     const session = byPreviewAccess.get(id);
-    const guestAccess = session && (session.local ? session.guestPreviewId : livePreviewAccess(session, 'guest'));
-    return session && (id !== guestAccess || !expired(session)) ? session : undefined;
+    return session && (id !== session.guestPreviewId || !expired(session)) ? session : undefined;
   },
     create, add, addReply, transition, requestAi, updateAiClaim, acceptAi, deleteNote, snapshotBytes, recordPacket, setClientAccess };
 }
 
-module.exports = { activeAiClaim, defaultLeaseSeconds, maxLeaseSeconds, agentIdPattern, createStore, schema, snapshotSchema, snapshotInsert, ReviewError, publicNote, readLiveDraft, packetVersion, livePreviewPath };
+module.exports = { activeAiClaim, defaultLeaseSeconds, maxLeaseSeconds, agentIdPattern, createStore, schema, snapshotSchema, snapshotInsert, ReviewError, publicNote, readLiveDraft, packetVersion };

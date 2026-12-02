@@ -14,7 +14,7 @@ if (typeof window !== 'undefined') (() => {
   const prefix = /^\/preview\/[\w-]+/.exec(location.pathname)?.[0];
   const script = document.currentScript;
   const original = script?.src && new URL(script.src).searchParams.get('anchor');
-  const proxyOrigin = script?.getAttribute('data-sitenote-origin') || location.origin;
+  const proxyOrigin = location.origin;
   if (prefix) {
     // Sandboxed documents can use temporary preferences without accessing notebook storage.
     for (const name of ['localStorage', 'sessionStorage']) {
@@ -100,13 +100,7 @@ if (typeof window !== 'undefined') (() => {
 
   const parentWindow = window.parent;
   if (document.documentElement.hasAttribute('data-preview-error')) {
-    if (document.documentElement.getAttribute('data-preview-error') === 'live') {
-      window.addEventListener('message', event => {
-        if (event.source === parentWindow && event.origin === proxyOrigin && event.data?.type === 'scopeshield:watch-page') {
-          parentWindow.postMessage({ type: 'scopeshield:live-upstream-error', generation: event.data.generation }, proxyOrigin);
-        }
-      });
-    } else parentWindow.postMessage({ type: 'scopeshield:upstream-error' }, proxyOrigin);
+    parentWindow.postMessage({ type: 'scopeshield:upstream-error' }, proxyOrigin);
     return;
   }
   const anchors = new Map();

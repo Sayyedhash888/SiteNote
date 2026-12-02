@@ -54,27 +54,35 @@ async function combineClientImages(tiles, viewport) {
   return { url: await webpDataUrl(image.blob), width: image.width, height: image.height };
 }
 
-function createClientReview({ preview, send, persist, saved, snapshots, onUnavailable, author, clearLive }) {
-  let seconds, savedTimer, recentlySaved = false, storageKey, stopped = false, composite, statusControls;
+function createClientReview({ preview, send, persist, saved, snapshots, onUnavailable, author, clearLive, capturePreview }) {
+  let seconds, savedTimer, savedLabel, storageKey, stopped = false, composite, statusControls;
+  let capturing = false, captureMessage = '';
   const markViews = new Map(), views = new Map(), outbox = new Map();
   const pill = document.getElementById('client-batch');
   const message = document.getElementById('client-batch-message');
   const undo = document.getElementById('client-batch-undo');
   const retry = document.getElementById('client-batch-retry');
+  const capture = document.getElementById('client-capture-preview');
+  const saveNote = document.getElementById('client-save-note');
   const batcher = createClientBatcher({ flush, grace: 180, status: value => { seconds = value; showStatus(); } });
 
   function showStatus() {
     const active = seconds != null;
     const failed = [...outbox.values()].some(entry => entry.failed);
-    const controls = `${stopped}:${active}:${failed}:${!!outbox.size}:${recentlySaved}`;
+    const controls = `${stopped}:${active}:${failed}:${!!outbox.size}:${!!savedLabel}`;
     if (controls !== statusControls) {
       statusControls = controls;
-      pill.hidden = stopped || !(active || outbox.size || recentlySaved);
+      pill.hidden = stopped || !(active || outbox.size || savedLabel);
       undo.hidden = !active;
       retry.hidden = !failed || active;
     }
-    const label = active ? (seconds ? `Saving in ${seconds}s` : 'Saving when you finish') :
-      failed ? 'Could not save' : outbox.size ? 'Saving…' : 'Saved';
+    if (capturePreview) {
+      capture.hidden = saveNote.hidden = !active;
+      capture.disabled = saveNote.disabled = undo.disabled = capturing;
+    }
+    const label = active ? (capturePreview ? captureMessage || 'Choose how to save' :
+      seconds ? `Saving in ${seconds}s` : 'Saving when you finish') :
+      failed ? 'Could not save' : outbox.size ? 'Saving…' : savedLabel ?? '';
     if (message.textContent !== label) message.textContent = label;
   }
 
@@ -121,7 +129,7 @@ function createClientReview({ preview, send, persist, saved, snapshots, onUnavai
       });
       composite = next;
     }
-    const busy = preview.inputActive();
+    const busy = !!capturePreview || preview.inputActive();
     batcher.update(marks.length || (busy && seconds != null) ? marks : null, busy);
   }
 
@@ -187,9 +195,9 @@ function createClientReview({ preview, send, persist, saved, snapshots, onUnavai
       const marks = entry.groups?.flatMap(group => group.marks) ?? [];
       preview.clearCaptured({ strokes: marks.filter(mark => mark.type === 'stroke').map(mark => mark.id),
         labels: marks.filter(mark => mark.type === 'text').map(mark => mark.id) });
-      recentlySaved = true;
+      savedLabel = result.note.before ? 'Saved with snapshot' : 'Saved without a snapshot';
       clearTimeout(savedTimer);
-      savedTimer = setTimeout(() => { recentlySaved = false; showStatus(); }, 2000);
+      savedTimer = setTimeout(() => { savedLabel = undefined; showStatus(); }, 4000);
     } catch (error) {
       if ([401, 403, 404].includes(error?.status)) {
         stopped = true;
@@ -217,6 +225,7 @@ function createClientReview({ preview, send, persist, saved, snapshots, onUnavai
     markViews.clear();
     views.clear();
     composite = undefined;
+    captureMessage = '';
     batcher.undo();
     preview.clearCaptured({ strokes: ids, labels: ids });
     clearLive();
@@ -224,13 +233,47 @@ function createClientReview({ preview, send, persist, saved, snapshots, onUnavai
   };
   undo.onpointerdown = event => event.preventDefault();
   retry.onclick = () => sendOutstanding();
+  if (capturePreview) {
+    capture.onclick = async () => {
+      const { key, viewport } = preview.clientView();
+      const view = views.get(key);
+      if (!view) {
+        captureMessage = 'The preview changed. Undo and mark this view again to capture it.';
+        return showStatus();
+      }
+      capturing = true;
+      captureMessage = 'Choose This Tab';
+      showStatus();
+      try {
+        const image = await capturePreview(viewport);
+        if (stopped || views.get(key) !== view) return;
+        if (preview.clientView().key !== key) throw Error('The preview changed. Mark this view again to capture it.');
+        const { webpDataUrl } = await import('./snapshot-encoding.js');
+        const url = await webpDataUrl(image.blob);
+        if (stopped || views.get(key) !== view) return;
+        view.image = { url, width: image.width, height: image.height };
+        captureMessage = '';
+        batcher.flushNow(false);
+      } catch (error) { captureMessage = error.message; }
+      finally { capturing = false; showStatus(); }
+    };
+    saveNote.onclick = () => { captureMessage = ''; batcher.flushNow(false); };
+  }
   function background() {
     batcher.flushNow();
     sendOutstanding(true);
   }
 
   return {
-    mark, update, flush: () => batcher.flushNow(false),
+    mark, update,
+    browse() {
+      if (capturePreview && seconds != null) {
+        if (!capturing) captureMessage = 'Save or undo your markup before browsing.';
+        showStatus();
+        return false;
+      }
+      batcher.flushNow(false);
+    },
     includesInDraft: mark => ![...outbox.values()].some(entry => entry.ids?.has(mark.id)),
     start(key) {
       storageKey = key + '.client-outbox';
@@ -243,7 +286,7 @@ function createClientReview({ preview, send, persist, saved, snapshots, onUnavai
       update();
       sendOutstanding();
       document.addEventListener('visibilitychange', () => {
-        if (document.visibilityState === 'hidden') background();
+        if (document.visibilityState === 'hidden') { if (!capturePreview) background(); }
         else sendOutstanding();
       });
       window.addEventListener('pagehide', background);
@@ -256,7 +299,7 @@ function createClientReview({ preview, send, persist, saved, snapshots, onUnavai
       if (options?.clearOutbox) {
         outbox.clear();
         remember();
-        recentlySaved = false;
+        savedLabel = undefined;
       }
     }
   };

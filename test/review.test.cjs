@@ -2,7 +2,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { spawn } = require('node:child_process');
 const { once } = require('node:events');
-const { randomUUID } = require('node:crypto');
+const { createHash, randomUUID } = require('node:crypto');
 const http = require('node:http');
 const os = require('node:os');
 const path = require('node:path');
@@ -168,7 +168,11 @@ test('Node routes notebook-prefixed widget and preview traffic', { timeout: 1000
     assert.equal(widget.status, 200);
     assert.equal(await widget.text(), await (await get('/sitenote-widget.js')).text());
     const staging = await json(await post('/api/sessions', { name: 'Staging', url: 'https://example.com/' }));
-    const { widgetId } = await json(await get('/api/session/' + staging.owner));
+    const { widgetId, url, previewUrl } = await json(await get('/api/session/' + staging.owner));
+    assert.equal(url, 'https://example.com/');
+    assert.equal(previewUrl, undefined);
+    const formerProxyId = createHash('sha256').update('live-preview:' + staging.owner).digest('hex').slice(0, 24);
+    assert.equal((await get('/preview/' + formerProxyId + '/')).status, 404);
     const preflight = await fetch(`${base}${prefix}/api/widget/${widgetId}/notes`, {
       method: 'OPTIONS', headers: { Origin: 'https://example.com', 'Access-Control-Request-Method': 'POST' }
     });

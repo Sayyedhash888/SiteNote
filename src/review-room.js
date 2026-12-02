@@ -3,7 +3,7 @@ import { version as siteNoteVersion } from '../package.json';
 import { createHash, randomBytes } from 'node:crypto';
 import { Readable } from 'node:stream';
 import launcher from './bundles/mcp-launcher.bundle.txt';
-import { createStore, packetVersion, publicNote, readLiveDraft, ReviewError, schema, snapshotSchema, snapshotInsert, livePreviewPath } from '../review-model.js';
+import { createStore, packetVersion, publicNote, readLiveDraft, ReviewError, schema, snapshotSchema, snapshotInsert } from '../review-model.js';
 import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js';
 import { developerReview } from '../review-developer.js';
 import { createReviewMcp } from '../review-mcp.js';
@@ -182,7 +182,6 @@ export class ReviewRoomDO extends DurableObject {
       url: session.local ? (this.relay.bridge ? '/preview/' +
         ((role === 'guest' && session.guestPreviewId) || session.previewAccessId || session.previewId) + '/' : '') : session.url,
       local: session.local,
-      previewUrl: session.local ? undefined : livePreviewPath(session, role),
       mode: session.mode,
       notes: session.notes.map(publicNote),
       role,

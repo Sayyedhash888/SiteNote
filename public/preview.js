@@ -8,7 +8,7 @@ function createPreview({ changed, moved, resized, notify, health, editingText, l
   const strokes = () => annotations.filter(annotation => annotation.type === 'stroke');
   const normalized = ([x, y]) => ({ x: x / 100, y: y / 100 });
   const coordinates = ({ x, y }) => [x * 100, y * 100];
-  let active, mode = 'browse', relayed = false, source = '', sourceRelayed = false, url = '', fallback = '', generation = 0;
+  let active, mode = 'browse', relayed = false, url = '', generation = 0;
   let scale = 1;
   let ready = false;
   let upstreamError = false;
@@ -32,9 +32,10 @@ function createPreview({ changed, moved, resized, notify, health, editingText, l
   }
 
   function available() { return !!url && ready && !upstreamError; }
+  function canSnapshot() { return available() && hookConnected; }
 
   function takeSnapshot({ preserve = false } = {}) {
-    if (!hookConnected || !available()) return Promise.resolve(null);
+    if (!canSnapshot()) return Promise.resolve(null);
     const id = crypto.randomUUID();
     const current = generation;
     return new Promise(resolve => {
@@ -332,11 +333,6 @@ function createPreview({ changed, moved, resized, notify, health, editingText, l
       liveChanged();
       return;
     }
-    if (event.data.type === 'scopeshield:live-upstream-error' && fallback &&
-        event.data.generation === watchGeneration) {
-      navigate(fallback, false);
-      return;
-    }
     if (event.data.type === 'scopeshield:upstream-error') {
       upstreamError = true;
       health();
@@ -396,7 +392,7 @@ function createPreview({ changed, moved, resized, notify, health, editingText, l
     finishStroke();
     if (next !== 'text') text.finish();
     if (next === 'marker' && mode !== 'marker') tell('clear-selection');
-    if (client && !relayed && next === 'browse' && mode !== 'browse') clientBrowse();
+    if (client && !relayed && next === 'browse' && mode !== 'browse' && clientBrowse() === false) return;
     mode = next;
     update();
     moved();
@@ -432,21 +428,18 @@ function createPreview({ changed, moved, resized, notify, health, editingText, l
     tell('watch-page', { generation: watchGeneration, watchScroll: true });
   }
 
-  function navigate(next, isRelayed) {
+  function load() {
     if (focus) finishFocus(true);
-    url = next;
-    relayed = isRelayed;
     ready = false;
     upstreamError = false;
     invalidate();
     health();
     if (url) {
-      frame.setAttribute('sandbox', 'allow-scripts allow-forms');
+      // Public sites keep their own origin. Relay content must have an opaque origin.
+      frame.setAttribute('sandbox', relayed ? 'allow-scripts allow-forms' : 'allow-scripts allow-forms allow-same-origin');
       frame.setAttribute('src', url);
     }
   }
-
-  function load() { navigate(source, sourceRelayed); }
 
   frame.addEventListener('load', () => {
     if (!url || frame.hidden) return;
@@ -519,13 +512,12 @@ function createPreview({ changed, moved, resized, notify, health, editingText, l
     resize();
   };
 
-  function setSource(next, isRelayed, direct = '') {
-    if (source === next && sourceRelayed === isRelayed && fallback === direct) return;
-    source = next;
-    sourceRelayed = isRelayed;
-    fallback = direct;
-    frame.hidden = !source;
-    if (!source) frame.removeAttribute('src');
+  function setSource(next, isRelayed) {
+    if (url === next && relayed === isRelayed) return;
+    url = next;
+    relayed = isRelayed;
+    frame.hidden = !url;
+    if (!url) frame.removeAttribute('src');
     load();
   }
 
@@ -574,7 +566,7 @@ function createPreview({ changed, moved, resized, notify, health, editingText, l
     });
   }
 
-  return { frame, viewport, setSource, setMode, drawing, takeSnapshot, generation: () => generation,
+  return { frame, viewport, setSource, setMode, drawing, takeSnapshot, canSnapshot, generation: () => generation,
     enableClient() { client = true; setMode('browse'); },
     clientView() {
       const view = viewport();
@@ -582,7 +574,6 @@ function createPreview({ changed, moved, resized, notify, health, editingText, l
     },
     currentScroll: () => ({ ...scroll, page }),
     hookConnected: () => hookConnected,
-    directFallback: () => !!fallback && url === fallback && ready && !hookConnected,
     inputActive: () => !!active || text.inputActive(),
     hasMark: id => annotations.some(mark => mark.id === id),
     freeze(ids) {

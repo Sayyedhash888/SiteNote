@@ -29,11 +29,13 @@ noteDialog.addEventListener('close', () => {
 
 async function openAction(type, note, opener, { automatic = false, text } = {}) {
   if (saving || noteDialog.open || action?.restoring) return;
-  action = { type, note, opener, automatic, text, pendingKey: note ? type + ':' + note.id : type };
+  if (type === 'add' && !state.local) automatic = false;
+  action = { type, note, opener, automatic, text, allowMissingSnapshot: type === 'add' && !state.local,
+    pendingKey: note ? type + ':' + note.id : type };
   const isCapture = captureAction(type);
   const fromDraft = pending[action.pendingKey];
   const labels = {
-    add: ['Send a note', !preview.directFallback() ?
+    add: ['Send a note', state.local ?
       'Sending saves your note and attempts to capture only the visible website preview.' :
       'Send your note as is, or attach a cropped image of the page.', 'Send note'],
     fixed: [note?.status === 'fixed' ? 'Attach after snapshot' : 'Mark fixed',
@@ -61,8 +63,11 @@ async function openAction(type, note, opener, { automatic = false, text } = {}) 
   $('feedback').value = fromDraft?.feedback || '';
   $('feedback').removeAttribute('aria-invalid');
   showActionError('');
-  $('capture-hint').textContent = !preview.directFallback() ?
-    'You can also choose and crop an existing screenshot.' : 'Choose an existing screenshot and crop it here.';
+  const captureButton = $('capture-preview-button');
+  captureButton.hidden = !screenshots.canCapturePreview() || !preview.isReady();
+  captureButton.disabled = false;
+  $('capture-hint').textContent = captureButton.hidden ? 'Choose an existing screenshot and crop it here.' :
+    'For Capture preview, choose This Tab when your browser asks.';
   $('confirm-crop').checked = false;
   resetFile();
   candidate = null;
@@ -107,9 +112,9 @@ function updateConfirm() {
   if (!saving && action?.type === 'add') {
     confirm.textContent = action.allowMissingSnapshot && !candidate ? 'Send without snapshot' : 'Send note';
   }
-  confirm.disabled = saving || !action || action.stale || action.restoring ||
+  confirm.disabled = saving || !action || action.stale || action.restoring || action.capturing ||
     (captureAction(action.type) && (candidate ? !$('confirm-crop').checked :
-      action.type === 'fixed' && preview.directFallback() && !action.retryDraft));
+      action.type === 'fixed' && !state.local && !action.retryDraft));
 }
 $('confirm-crop').onchange = updateConfirm;
 $('feedback').oninput = () => {
@@ -147,7 +152,7 @@ function captureContext(type = action.type, viewport = preview.viewport()) {
 function primeBeforeSnapshot() {
   beforeCapture = undefined;
   const viewport = preview.viewport();
-  if (preview.hookConnected() && preview.isReady() && viewport.width && viewport.height) {
+  if (preview.canSnapshot() && viewport.width && viewport.height) {
     beforeCapture = { generation: preview.generation(), context: captureContext('add', viewport), image: preview.takeSnapshot() };
   }
 }
@@ -180,6 +185,31 @@ function candidateFrom(image, context) {
   }
   showCandidate(image, context);
 }
+
+$('capture-preview-button').onclick = async event => {
+  const current = action;
+  const button = event.currentTarget;
+  const generation = preview.generation();
+  current.capturing = button.disabled = true;
+  updateConfirm();
+  showActionError('');
+  try {
+    const context = captureContext();
+    const image = await screenshots.capturePreview(preview.frame, context.viewport);
+    if (action !== current) return;
+    if (generation !== preview.generation()) throw Error('The preview changed. Capture it again.');
+    resetFile();
+    candidateFrom(image, context);
+    $('confirm-crop').focus();
+  } catch (error) {
+    if (action === current) showActionError(error.message);
+  } finally {
+    if (action === current) {
+      current.capturing = button.disabled = false;
+      updateConfirm();
+    }
+  }
+};
 
 const cropInputs = [...document.querySelectorAll('[data-edge]')];
 function cropEdges() { return Object.fromEntries(cropInputs.map(input => [input.dataset.edge, Number(input.value)])); }
@@ -289,7 +319,7 @@ async function submitAction() {
     let image = candidate?.image;
     if (captureAction(type)) {
       context ??= action.retryDraft ?? captureContext();
-      if (!image && !action.retryDraft && !action.allowMissingSnapshot && !preview.directFallback()) {
+      if (!image && !action.retryDraft && !action.allowMissingSnapshot && state.local) {
         ({ image, context } = await automaticEvidence(type, context));
       }
       if (terminated) return;

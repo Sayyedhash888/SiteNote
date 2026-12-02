@@ -125,7 +125,7 @@
             <label class="sr-only" for="viewport-size">Preview width</label>
             <select id="viewport-size" title="Preview width"><option value="fit">Fit</option><option value="mobile">Mobile (390 px)</option></select>
             <button class="button icon-button" id="refresh" type="button" aria-label="Reload preview" title="Reload preview"><svg aria-hidden="true"><use href="#i-refresh"/></svg></button>
-            <a class="button" id="open-preview" target="_blank" rel="noopener noreferrer" hidden><svg aria-hidden="true"><use href="#i-external"/></svg><span>Open site</span></a>
+            <a class="button" id="open-preview" target="_blank" rel="noopener noreferrer" title="Open the site in a new tab if the preview is blank" hidden><svg aria-hidden="true"><use href="#i-external"/></svg><span>Open site</span></a>
             <button class="button" id="toggle-notes" type="button" aria-controls="review-panel" aria-expanded="false"><svg aria-hidden="true"><use href="#i-notes"/></svg>Notes <span class="badge" id="notes-count" hidden>0</span></button>
             <button class="button icon-button" id="enter-fullscreen" type="button" aria-label="Fullscreen preview" title="Fullscreen preview (press F three times)"><svg aria-hidden="true"><use href="#i-fullscreen"/></svg></button>
           </div>
@@ -195,8 +195,9 @@
             </details>
             <details class="panel-help" id="preview-help">
               <summary>Preview and capture help</summary>
-              <p>SiteNote captures screenshots and pins notes automatically on Live URLs, Local Bridge previews, and embedded sites. If a site blocks embedding, run Local Bridge on your project folder or dev server.</p>
-              <p id="direct-preview-hint" class="hint" hidden>Direct preview mode active: screenshots and scroll-pinned marks are unavailable because this site blocked proxy embedding.</p>
+              <p>Local Bridge can capture screenshots and pin notes to the page.</p>
+              <p id="direct-preview-hint" class="hint" hidden>If the site appears blank or requires sign-in, use Open site to open it in a new tab.</p>
+              <p id="live-capture-hint" class="hint" hidden></p>
             </details>
             <details class="panel-help" id="mcp-setup" hidden>
               <summary>Connect a coding agent</summary>
@@ -216,7 +217,6 @@
             <section class="notes-panel" aria-labelledby="notes-title">
               <div class="notes-head"><div id="identity-banner" class="client-only identity-banner" hidden><label for="guest-name">Add your name so the developer knows who left each note</label><div><input id="guest-name" maxlength="60" autocomplete="name"><button class="button" id="save-guest-name" type="button">Save</button></div></div>
                 <p id="review-context"></p>
-                <a class="button client-only" id="client-open-preview" target="_blank" rel="noopener noreferrer" hidden>Open site<svg aria-hidden="true"><use href="#i-external"/></svg></a>
                 <button class="button" id="download-packet" type="button" hidden>Download packet</button>
                 <p class="hint" id="packet-empty-hint" hidden>Packets contain saved feedback and snapshot details. Download WebPs from their previews.</p>
               </div>
@@ -267,6 +267,8 @@
           <p class="client-connection" id="client-connection" role="status" hidden></p>
           <div class="client-batch" id="client-batch" hidden>
             <span id="client-batch-message" role="timer"></span>
+            <button class="button" id="client-capture-preview" type="button" title="Choose This Tab to capture the visible preview" hidden>Save with snapshot</button>
+            <button class="button" id="client-save-note" type="button" hidden>Save without snapshot</button>
             <button class="button" id="client-batch-undo" type="button" hidden>Undo</button>
             <button class="button" id="client-batch-retry" type="button" hidden>Retry</button>
           </div>
@@ -274,6 +276,7 @@
             <button class="button" id="client-browse" type="button" aria-pressed="true"><svg aria-hidden="true"><use href="#i-cursor"/></svg>Browse</button>
             <button class="button" id="client-mark" type="button" aria-pressed="false" disabled><svg aria-hidden="true"><use href="#i-pen"/></svg>Mark</button>
             <button class="button" id="client-text" type="button" aria-pressed="false" disabled><svg aria-hidden="true"><use href="#i-text"/></svg>Text</button>
+            <a class="button" id="client-open-preview" target="_blank" rel="noopener noreferrer" aria-label="Open site in a new tab" title="Open site in a new tab" hidden><svg aria-hidden="true"><use href="#i-external"/></svg></a>
             <button class="button identity-chip" id="identity-chip" type="button" aria-label="Change your name"><span class="avatar" id="identity-initial" aria-hidden="true">C</span><span id="identity-name">Client</span></button><button class="button" id="client-notes" type="button" aria-controls="review-panel" aria-expanded="false">Notes <span>(<span id="client-notes-count">0</span>)</span></button>
           </div>
         </div>
@@ -350,6 +353,7 @@
       <p id="action-copy"></p>
       <div id="capture-tools" hidden>
         <div class="capture-options">
+          <button class="button" id="capture-preview-button" type="button" hidden>Capture preview</button>
           <label class="button upload" for="snapshot-file">Choose image<input id="snapshot-file" type="file" accept="image/png,image/jpeg,image/webp"></label>
         </div>
         <p id="capture-hint" class="hint"></p>

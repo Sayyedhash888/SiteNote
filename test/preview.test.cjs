@@ -2,6 +2,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { buildSync } = require('esbuild');
 const { runInNewContext } = require('node:vm');
+const { readFileSync } = require('node:fs');
 
 test('anchor projection scales around the live element point when the viewport halves', () => {
   const { text } = buildSync({ entryPoints: ['public/preview-hook.js'], bundle: true, format: 'cjs', write: false }).outputFiles[0];
@@ -14,4 +15,35 @@ test('anchor projection scales around the live element point when the viewport h
   assert.deepEqual([...point], [45, 37.5]);
   assert.deepEqual([...scale], [1.5, 0.5]);
   assert.deepEqual([point[0] + (80 - 60) * scale[0], point[1] + (60 - 50) * scale[1]], [75, 42.5]);
+});
+
+test('still capture rejects other tabs and entire displays before reading any pixels', async () => {
+  const origin = 'https://notebook.example.com';
+  for (const [displaySurface, handle] of [['monitor', 'current-tab'], ['browser', 'other-tab']]) {
+    const configs = [];
+    let stopped = false;
+    const track = {
+      getSettings: () => ({ displaySurface }), getCaptureHandle: () => ({ handle }),
+      stop() { stopped = true; }
+    };
+    const context = {
+      location: { origin }, crypto: { randomUUID: () => 'current-tab' }, clearTimeout,
+      RestrictionTarget: { fromElement() { assert.fail('ineligible display reached cropping'); } },
+      ImageCapture: class { constructor() { assert.fail('ineligible display reached frame capture'); } },
+      navigator: { mediaDevices: {
+        setCaptureHandleConfig: config => configs.push(config),
+        getDisplayMedia: async options => {
+          assert.equal(options.audio, false);
+          assert.equal(options.monitorTypeSurfaces, 'exclude');
+          assert.equal(options.surfaceSwitching, 'exclude');
+          return { getVideoTracks: () => [track], getTracks: () => [track] };
+        }
+      } }
+    };
+    const capture = runInNewContext(readFileSync('public/capture.js', 'utf8') + '\nscreenshots;', context);
+    await assert.rejects(capture.capturePreview({}, { width: 800, height: 400 }), /Choose This Tab/);
+    assert.equal(stopped, true);
+    assert.deepEqual([...configs[0].permittedOrigins], [origin]);
+    assert.equal(configs.at(-1).permittedOrigins.length, 0);
+  }
 });

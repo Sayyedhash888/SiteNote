@@ -469,7 +469,7 @@ window.addEventListener('pagehide', () => { if (persistTimer) persist(); });
 const preview = createPreview({
   changed: persist, moved: queueLiveDraft, resized: () => { queueLiveDraft(); renderLiveDrafts(); },
   notify: statusMessage, health: renderPreviewStatus, editingText: () => setNotesOpen(false), liveChanged: renderLiveDrafts,
-  clientMark: id => clientReview?.mark(id), clientBrowse: () => clientReview?.flush()
+  clientMark: id => clientReview?.mark(id), clientBrowse: () => clientReview?.browse()
 });
 function restoreDraft() {
   draftKey = 'scopeshield.draft.' + state.draftId;
@@ -902,8 +902,13 @@ function renderPreviewStatus() {
   const localIssue = preview.error();
   changeText($('preview-status'), !available ? (state?.local ? 'Bridge offline' : 'Preview unavailable') :
     localIssue ? 'Local site unavailable' : !preview.isReady() ? 'Opening preview…' : state.local ? 'Bridge connected' : 'Live URL preview');
-  $('preview-dot').dataset.online = String(available && preview.isReady() && !localIssue);
-  $('send-snapshot-hint').hidden = !available || preview.directFallback();
+  $('preview-dot').dataset.online = String(available && state.local && preview.isReady() && !localIssue);
+  $('send-snapshot-hint').hidden = !available || !state.local;
+  $('direct-preview-hint').hidden = !available || state.local;
+  $('live-capture-hint').hidden = !available || state.local;
+  changeText($('live-capture-hint'), screenshots.canCapturePreview() ?
+    'Use ' + (state?.role === 'guest' ? 'Save with snapshot' : 'Capture preview') + ' and choose This Tab when the browser asks.' :
+    'To capture directly, open SiteNote in desktop Chrome or Edge. The owner can also attach an image.');
   if ($('owner-settings-dialog').open) updateSettingsContext();
 }
 
@@ -1036,6 +1041,7 @@ function render(next) {
         if (note && state && !state.notes.some(item => item.id === note.id)) render({ ...state, notes: [...state.notes, note] });
         void refreshState();
       }, snapshots: localSnapshots, author: identity, onUnavailable: showReviewUnavailable, clearLive: clearLiveDraft,
+        capturePreview: !state.local && screenshots.canCapturePreview() ? viewport => screenshots.capturePreview(preview.frame, viewport) : undefined,
         send: body => api(reviewApi + '/notes', body, 'POST', true) });
       preview.enableClient();
     }
@@ -1064,15 +1070,13 @@ function render(next) {
   try {
     if (state.local || (new URL(state.url).protocol === 'https:' && new URL(state.url).origin !== location.origin)) url = state.url;
   } catch {}
-  if (!previous || previous.url !== state.url || previous.previewUrl !== state.previewUrl) {
-    const previewUrl = (state.local ? url : url && state.previewUrl) || '';
-    $('preview-empty').hidden = !!previewUrl;
+  if (!previous || previous.url !== state.url || previous.local !== state.local) {
+    $('preview-empty').hidden = !!url;
     $('preview-empty-title').textContent = state.local ? 'Local preview is offline' : 'Preview unavailable';
     $('preview-empty-text').textContent = state.local ?
       (state.role === 'owner' ? 'Start your local site and run the bridge command. Notes are still available.' :
         'The developer needs to reconnect the local project. You can still review saved notes.') :
-      url ? 'The server has not supplied a preview link. If you are running SiteNote locally, restart it and reload this review.' :
-        'Start a new review with the public HTTPS address of the website.';
+      'Start a new review with the public HTTPS address of the website.';
     $('open-setup').hidden = !!url || $('bridge-box').hidden;
     if (!$('bridge-box').hidden && !url) $('bridge-box').open = true;
     if (url && !previous?.url) $('bridge-box').open = false;
@@ -1082,9 +1086,9 @@ function render(next) {
     else $('open-preview').removeAttribute('href');
     if (url) $('client-open-preview').href = url;
     else $('client-open-preview').removeAttribute('href');
-    $('refresh').disabled = !previewUrl;
-    $('viewport-size').disabled = !previewUrl;
-    preview.setSource(previewUrl, true, state.local ? '' : url);
+    $('refresh').disabled = !url;
+    $('viewport-size').disabled = !url;
+    preview.setSource(url, state.local);
     renderPreviewStatus();
   }
   if (!previous || JSON.stringify(previous.notes) !== JSON.stringify(state.notes)) renderNotes();
@@ -1155,7 +1159,6 @@ function renderLiveDrafts() {
   const drafts = [...liveDrafts].map(([id, item]) => ({ id: 'draft:' + id, item, live: true }));
   const shown = preview.shownNote();
   const localPage = preview.localPage();
-  $('direct-preview-hint').hidden = !preview.directFallback();
   const saved = (preview.hookConnected() ? state?.notes || [] : []).flatMap(item => {
     const fix = [...(item.history || [])].reverse().find(event => event.to === 'fixed' && !event.evidence);
     if (item.status === 'approved' || (item.status === 'fixed' && (fix?.agent || fix?.summary))) return [];

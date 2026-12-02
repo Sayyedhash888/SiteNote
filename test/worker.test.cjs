@@ -2,7 +2,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { once } = require('node:events');
 const { setTimeout: delay } = require('node:timers/promises');
-const { randomUUID } = require('node:crypto');
+const { createHash, randomUUID } = require('node:crypto');
 const { spawn } = require('node:child_process');
 const { mkdtemp, rm, writeFile } = require('node:fs/promises');
 const { tmpdir } = require('node:os');
@@ -40,7 +40,11 @@ test('Worker keeps review writes, snapshot WebPs and hibernating sockets in thei
   const { previewId } = await read(get('/api/session/' + outside.owner));
   const owner = '/api/session/' + session.owner;
   const guest = '/api/session/' + session.guest;
-  assert.equal((await read(get(guest))).url, 'https://example.com/');
+  const livePreview = await read(get(guest));
+  assert.equal(livePreview.url, 'https://example.com/');
+  assert.equal(livePreview.previewUrl, undefined);
+  const formerProxyId = session.guest.slice(0, 32) + createHash('sha256').update('live-preview:' + session.guest).digest('hex').slice(0, 24);
+  assert.equal((await get('/preview/' + formerProxyId + '/')).status, 404);
   assert.equal((await read(get(owner))).siteNoteVersion, require('../package.json').version);
   assert.equal((await get('/owner/' + session.owner)).status, 200);
 

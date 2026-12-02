@@ -1,7 +1,6 @@
 import { ReviewError } from '../review-model.js';
 import domSnapshot from './bundles/dom-snapshot.bundle.txt';
 import previewHook from './bundles/preview-hook.bundle.txt';
-import { livePreview } from '../live-preview.js';
 import { previewRequestLimit, previewSizeError, readBytes, reply } from './worker-http.js';
 
 const maxResponse = 16 * 1024 * 1024;
@@ -54,9 +53,8 @@ export class PreviewRelay {
     if (!session) return send(null, 404);
 
     if (!path && ['GET', 'HEAD'].includes(request.method)) return send(null, 307, { Location: prefix + '/' + url.search });
-    const live = !session.local && !!session.url;
-    const bridge = live ? null : this.bridge;
-    if (!live && !bridge) return send('Preview bridge is offline.', 503);
+    const bridge = this.bridge;
+    if (!bridge) return send('Preview bridge is offline.', 503);
     if (opaque && request.method === 'OPTIONS' && request.headers.has('Access-Control-Request-Method')) return send(null, 204);
 
     if (['GET', 'HEAD'].includes(request.method)) {
@@ -71,15 +69,6 @@ export class PreviewRelay {
     if (this.active >= 32) return send('Preview bridge is busy.', 429);
     this.active++;
     try {
-      if (live) {
-        const { body, status, headers } = await livePreview({
-          session, origin: url.origin, prefix, path, query: url.search, method: request.method,
-          header: name => request.headers.get(name),
-          signal: AbortSignal.any([request.signal, AbortSignal.timeout(20000)]),
-          fetchUpstream: (target, options) => fetch(target, { ...options, redirect: 'manual' })
-        });
-        return valid() ? send(body, status, headers) : send(null, 404);
-      }
       const bytes = await readBytes(request, previewRequestLimit, previewSizeError);
       if (!valid()) return send(null, 404);
       if (bridge.readyState !== WebSocket.OPEN) return send('Preview bridge is offline.', 503);

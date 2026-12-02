@@ -4,6 +4,10 @@ SiteNote is a shared website review notebook for developers and clients. Share a
 
 Use the hosted notebook at [sitenote.hashira210.workers.dev](https://sitenote.hashira210.workers.dev/).
 
+## Version 0.3.10
+
+- Live URLs load directly from the original site. Desktop Chrome and Edge can save a still of the embedded preview with a note.
+
 ## Version 0.3.9
 
 - Owner Settings shows the version running on the connected SiteNote server.
@@ -38,7 +42,7 @@ Open [SiteNote on localhost](http://localhost:3000). Enter a project name and ch
 
 | Preview source | How it works |
 | --- | --- |
-| **Live URL** | Enter a public HTTPS URL. SiteNote opens it through a sandboxed preview with automatic evidence capture and pinned markup when the page supports them. |
+| **Live URL** | Enter a public HTTPS URL. The browser opens it directly in the preview. Sites control whether they can be embedded. |
 | **Local project** | Choose a port, file, or static folder. SiteNote's terminal bridge connects it to the review. |
 
 After creating the review, bookmark the developer page. Select **Invite client** → **Copy client link** to share client access. To invite someone outside your computer, open the review on a SiteNote deployment they can reach over HTTPS.
@@ -81,7 +85,7 @@ Client marks are grouped into a timed save. Developers can choose **Send note** 
 ## Send a note and review a fix
 
 1. **Add feedback.** Place an annotation or write a short description of what should change. Select **Send note**. The item starts **Open**.
-2. **Add evidence.** SiteNote attempts to save a still WebP of the visible preview on Live URL and Local Bridge reviews. If capture is unavailable, notes can retain their markup without an image. Where the composer offers **Attach image**, you can crop and confirm an existing PNG, JPEG, or WebP.
+2. **Add evidence.** On a Live URL, select **Capture preview** as the owner or **Save with snapshot** as a client. Choose **This Tab** in desktop Chrome or Edge. SiteNote restricts capture to the iframe, takes a single still, and immediately stops the capture. Local Bridge attempts to capture the visible DOM automatically. Owners can also crop and confirm an existing PNG, JPEG, or WebP with **Attach image**.
 3. **Send a fix.** The developer reloads the updated site, selects **Mark fixed**, and attaches an after snapshot. **Send for approval** moves the item to **Fixed**.
 4. **Review the result.** The client checks the updated site and can select **Compare snapshots** to see the shared images. **Looks good** asks a client for their name on first approval in that browser and records it as self-reported. **Needs more work** asks for follow-up feedback and reopens the note. **Activity** keeps earlier fixes, feedback, actors, and timestamps. For further changes after approval, create a new note.
 
@@ -122,7 +126,7 @@ Create a Client Review for the staging HTTPS URL. Under **Invite client → Revi
 
 The staging site must allow scripts and API connections to the notebook in its CSP and allow the widget styles. Only the configured staging origin can submit widget notes. The iframe is available when the staging site allows embedding. Widget captures are shared with the notebook and cached under the staging origin. Use **Download WebP** in the widget to save a copy.
 
-For proxied preview marks and staging-widget element selections, saved anchors can include a CSS selector, element text and attributes, bounding box, viewport, computed styles, and a sanitized HTML snippet. DOM context may contain page content and is shared with the review and its developer MCP connection. Older notes may have no DOM context. Direct Live URL previews have no DOM capture.
+For Local Bridge marks and staging-widget element selections, saved anchors can include a CSS selector, element text and attributes, bounding box, viewport, computed styles, and a sanitized HTML snippet. DOM context may contain page content and is shared with the review and its developer MCP connection. Live URL stills contain the rendered pixels of the preview and retain markup for comparison.
 
 ## Download a Feedback Packet
 
@@ -137,12 +141,11 @@ Use **Auto-download packet on client leave** in the developer toolbar to turn th
 | **Local preview is offline** | Start the website on the configured port and run the bridge command from the developer review. If the bridge is connected but the preview shows a port error, check the website's port and reload the preview. |
 | **Next.js development preview stays on its loading screen** | For Next.js versions that use the React development debug channel, set `experimental.reactDebugChannel: false` in the local app's Next.js config and restart it. The relay carries HTTP assets, while Next.js hot reload uses a separate WebSocket. Use the notebook's refresh button after edits. |
 | **Live URL is blank or sign-in fails** | The site may restrict embedding, redirect to a different origin, or depend on cookies. Use **Open site** to browse separately. For a local copy of the project, use Local Bridge. |
-| **The server has not supplied a preview link** | After updating a local SiteNote checkout, restart the Node server and reload the existing review. |
-| **No snapshot or missing page details** | DOM capture can miss cross-origin resources and complex rendering. Use **Attach image**, then **Choose image** to crop and confirm an existing screenshot. |
+| **No snapshot or missing page details** | For Live URLs, use **Capture preview** or **Save with snapshot** and choose **This Tab**. On other browsers, the owner can use **Attach image** to crop and confirm an existing screenshot. |
 | **A mark is outside the current view or the viewport changed** | Return to the marked area and original preview size before capturing, or redraw the annotation in the current view. A saved snapshot remains available for comparison. |
 | **A save failed or the notebook went offline** | Reconnect and retry from the same tab. A previously confirmed snapshot can be reused when the matching pending save is still available. |
 
-Proxied previews run in a sandbox with an opaque origin. Local Bridge relays ordinary HTTP requests, forms, and binary assets. The Live URL proxy reads pages and assets from the configured HTTPS origin and keeps redirects on that origin. A network failure or upstream HTTP 403, 502, or 503 switches the iframe to direct mode. **Preview and capture help** shows when direct mode is active. Direct mode has no snapshots or scroll-pinned marks. Features that depend on upstream WebSockets, streaming responses, cookies, or persistent origin storage can be limited.
+Local Bridge previews run in a sandbox with an opaque origin and relay ordinary HTTP requests, forms, and binary assets. Features that depend on upstream WebSockets, streaming responses, cookies, or persistent origin storage can be limited. Live URL previews keep the website's origin and respect its embedding rules. On supported browsers, Live URL clients choose how to save after marking. Full-screen and other-tab selections are rejected. Only the cropped WebP is sent to SiteNote.
 
 ## Access and data
 

@@ -34,5 +34,5 @@ Exercise both connection paths with a real embeddable site and the self-hosted r
 - `npm test` covers transition permissions and versions, concurrent and retried writes, rollback when storage fails, persistence across restart, older reviews, and matching relay isolation with two active sessions on the same local port.
 - Chromium browser checks exercised local bridge setup, navigation, binary images, disconnect and reconnect, and a full review including reopening and approval. A separate Chromium run loaded an embeddable public HTTPS site directly and completed touch feedback and approval. It also exercised a site that refused framing and a denied capture using the manual image workflow.
 - A local HTTPS reverse proxy passed both WebSocket upgrades and recovered from a missing local port. Browser retry checks restored the confirmed snapshot and request ID after a failed save.
-- The current public iframe uses manual cropping. Repeat the relay test from another device on the hosted Worker before opening it to reviewers.
+- Public iframes can use a browser-consented still of the preview or a manually cropped image. Repeat the relay test from another device on the hosted Worker before opening it to reviewers.
 

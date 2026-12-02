@@ -1,7 +1,7 @@
 const express = require('express');
 const { version: siteNoteVersion } = require('./package.json');
 const { createRelay } = require('./relay');
-const { openStore, publicNote, ReviewError, readLiveDraft, packetVersion, livePreviewPath } = require('./review-store');
+const { openStore, publicNote, ReviewError, readLiveDraft, packetVersion } = require('./review-store');
 const { StreamableHTTPServerTransport } = require('@modelcontextprotocol/sdk/server/streamableHttp.js');
 const { createReviewMcp } = require('./review-mcp');
 const { developerReview, mcpCredential } = require('./review-developer');
@@ -134,7 +134,6 @@ function view(session, role) {
     url: session.local ? (relay.online(session.previewId) ? '/preview/' +
       ((role === 'guest' && session.guestPreviewId) || session.previewAccessId || session.previewId) + '/' : '') : session.url,
     local: session.local,
-    previewUrl: session.local ? undefined : livePreviewPath(session, role),
     mode: session.mode ?? 'client',
     notes: session.notes.map(publicNote),
     role,
@@ -179,7 +178,7 @@ app.get(['/preview/:id/__sitenote/preview-hook.js', '/preview/:id/__scopeshield/
   res.set('Cache-Control', 'no-store');
   const session = store.findPreviewAccess(req.params.id);
   if (!session) return res.sendStatus(404);
-  if (session.local && !relay.online(session.previewId)) return res.sendStatus(503);
+  if (!relay.online(session.previewId)) return res.sendStatus(503);
   if (req.get('Origin') === 'null') res.set('Access-Control-Allow-Origin', 'null');
   res.type('js').send(previewHook);
 });
@@ -196,7 +195,7 @@ app.get('/preview/:id/__sitenote/dom-snapshot.js', (req, res) => {
   res.set('Cache-Control', 'no-store');
   if (opaque) res.set('Access-Control-Allow-Origin', 'null');
   if (!session) return res.sendStatus(404);
-  if (session.local && !relay.online(session.previewId)) return res.sendStatus(503);
+  if (!relay.online(session.previewId)) return res.sendStatus(503);
   if (!opaque) return res.sendStatus(404);
   res.type('js').send(domSnapshot);
 });
