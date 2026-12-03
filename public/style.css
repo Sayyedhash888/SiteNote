@@ -9,6 +9,7 @@
   --soft: #ececec;
   --surface-shadow: 0 1px 2px #00000009, 0 12px 36px #0000000b;
   --header-height: 68px;
+  --entry-footer-height: 45px;
   font: 16px/1.5 "Segoe UI", system-ui, sans-serif;
   color: var(--ink);
   background: var(--desk);
@@ -21,7 +22,7 @@ body { margin: 0; min-width: 0; }
 .account-screen {
   display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 460px);
   grid-template-areas: "intro form"; align-items: center; gap: clamp(28px, 6vw, 96px);
-  width: min(1110px, 100%); min-height: calc(100svh - var(--header-height) - 1px);
+  width: min(1110px, 100%); min-height: calc(100svh - var(--header-height) - var(--entry-footer-height) - 1px);
   margin-inline: auto; padding: clamp(28px, 6vh, 72px) clamp(16px, 4vw, 48px);
 }
 .account-intro { grid-area: intro; }
@@ -133,6 +134,35 @@ legend { padding: 0; margin-bottom: 7px; }
 }
 .brand { display: block; flex: none; }
 .brand img { display: block; width: 144px; height: auto; }
+.entry-footer { display: none; }
+main:has(> :is(#home, #account-screen):not([hidden])) + .entry-footer {
+  display: grid; justify-items: center; border-top: 1px solid var(--rule);
+}
+.legal-links { display: flex; flex-wrap: wrap; gap: 4px; color: var(--muted); font-size: .85rem; }
+.legal-links a { display: inline-flex; align-items: center; min-height: 44px; padding-inline: 10px; border-radius: 4px; text-decoration: none; }
+.legal-links a:is(:hover, :focus-visible, [aria-current="page"]) { color: var(--ink); text-decoration: underline; text-underline-offset: .2em; }
+
+.legal-page {
+  color-scheme: dark;
+  --paper: #171717;
+  --ink: #f5f5f5;
+  --muted: #bdbdbd;
+  --rule: #353535;
+  min-height: 100svh;
+  color: var(--ink);
+  background: #101010;
+}
+.legal-page .header-inner { max-width: 52rem; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.legal-page .brand { min-height: 44px; display: flex; align-items: center; }
+.legal-page .brand img { filter: invert(1); }
+.legal-content { max-width: 48rem; margin-inline: auto; padding: clamp(40px, 8vw, 88px) clamp(20px, 5vw, 56px); }
+.legal-content h1 { font: 400 clamp(2.65rem, 7vw, 4.4rem)/1.05 Georgia, "Times New Roman", serif; letter-spacing: -.05em; }
+.legal-content .legal-date { margin: 10px 0 24px; color: var(--muted); font-size: .85rem; }
+.legal-content section { margin-top: 24px; padding-top: 20px; border-top: 1px solid var(--rule); }
+.legal-content h2 { margin-bottom: 6px; font-size: 1.1rem; font-weight: 650; }
+.legal-content p { color: var(--muted); line-height: 1.65; }
+.legal-content a { color: var(--ink); text-underline-offset: .18em; }
+
 .project { display: flex; align-items: center; gap: 10px; padding-left: 18px; border-left: 1px solid var(--rule); min-width: 0; font-size: .9rem; font-weight: 650; }
 #project-title { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .role { color: var(--muted); font-size: .75rem; font-weight: 500; white-space: nowrap; }
@@ -147,7 +177,7 @@ legend { padding: 0; margin-bottom: 7px; }
 
 .home {
   width: min(1170px, 100%); margin-inline: auto;
-  min-height: calc(100svh - var(--header-height) - 1px);
+  min-height: calc(100svh - var(--header-height) - var(--entry-footer-height) - 1px);
   display: grid; grid-template-columns: minmax(0, 1.14fr) minmax(0, 1fr); align-items: center;
   gap: clamp(24px, 6vw, 92px);
   padding-block: clamp(18px, calc(16svh - 88px), 72px);

@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="How SiteNote handles sign-in, review data, and local previews.">
+  <title>Privacy Policy | SiteNote</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body class="legal-page">
+  <a class="skip-link" href="#main-content">Skip to content</a>
+  <header class="top">
+    <div class="header-inner">
+      <a class="brand" href="/" aria-label="SiteNote home">
+        <img src="/sitenote-logo.svg" width="164" height="48" alt="">
+      </a>
+      <nav class="legal-links" aria-label="Legal">
+        <a href="/privacy" aria-current="page">Privacy</a>
+        <a href="/terms">Terms</a>
+      </nav>
+    </div>
+  </header>
+  <main class="legal-content" id="main-content" tabindex="-1">
+    <h1>Privacy Policy</h1>
+    <p class="legal-date">Effective <time datetime="2026-12-03">December 3, 2026</time></p>
+    <p>SiteNote is an open-source notebook for reviewing websites and files. This policy describes how the hosted service handles your information.</p>
+
+    <section>
+      <h2>Accounts and sign-in</h2>
+      <p><a href="https://clerk.com/legal/privacy">Clerk</a> handles sign-in by email, Google, or GitHub. Clerk processes your email address, sign-in session, and any profile details supplied by your chosen provider. SiteNote uses your Clerk account ID to associate saved notebooks with your account. Invitees can review without signing in.</p>
+    </section>
+    <section>
+      <h2>Review data and access</h2>
+      <p>SiteNote uses Cloudflare Workers to run the service and Durable Objects to store saved notebooks, including project names, preview settings, annotations, comments, snapshots, and review history. People with a valid invite can see the shared preview and feedback. Your browser may also keep drafts and cached snapshots.</p>
+    </section>
+    <section>
+      <h2>Website and local previews</h2>
+      <p>Public website previews load directly from the site you choose and are subject to that site's privacy practices. If you run the optional bridge, SiteNote relays requests and responses for the local app, file, or folder you select. The bridge serves source files on demand without uploading them to notebook storage. Shared snapshots are saved with the review.</p>
+    </section>
+    <section>
+      <h2>Your controls</h2>
+      <p>Notebook owners can revoke invitations and permanently delete saved notebooks from the archived list. Deleting a notebook leaves any downloaded copies with the people who saved them. For general questions, visit the <a href="https://github.com/Sayyedhash888/SiteNote">SiteNote repository</a>.</p>
+    </section>
+  </main>
+</body>
+</html>

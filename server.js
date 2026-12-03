@@ -404,7 +404,7 @@ app.get('/api/session/:key/packet', review, async (req, res) => {
   } finally { packetTransfers.delete(session.owner); }
 });
 app.get(['/r/:key', '/owner/:key'], (_req, res) => res.sendFile(path.join(publicDir, 'index.html')));
-app.use(express.static(publicDir));
+app.use(express.static(publicDir, { extensions: ['html'] }));
 app.use((_req, _res, next) => next(new ReviewError(404, 'This page could not be found.')));
 app.use((error, req, res, next) => {
   if (res.headersSent) return next(error);
