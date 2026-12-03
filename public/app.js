@@ -1436,7 +1436,7 @@ function renderPreviewStatus() {
   $('direct-preview-hint').hidden = !available || state.local;
   $('live-capture-hint').hidden = !available || state.local;
   changeText($('live-capture-hint'),
-    'Live URL snapshots use the SiteNote widget when the site enables preview capture. You can also add a screenshot from the draft menu.');
+    'Choose This Tab if prompted for browser tab capture, or use the SiteNote widget when enabled. You can also add a screenshot from Draft options.');
   if ($('owner-settings-dialog').open) updateSettingsContext();
 }
 
