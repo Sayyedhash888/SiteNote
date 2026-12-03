@@ -27,7 +27,9 @@ test('still capture rejects other tabs and entire displays before reading any pi
       stop() { stopped = true; }
     };
     const context = {
-      location: { origin }, crypto: { randomUUID: () => 'current-tab' }, clearTimeout,
+      location: { origin }, window: { innerWidth: 800, innerHeight: 400, devicePixelRatio: 2, addEventListener() {} },
+      document: { body: { classList: { add() {}, remove() {} } } },
+      crypto: { randomUUID: () => 'current-tab' }, clearTimeout,
       RestrictionTarget: { fromElement() { assert.fail('ineligible display reached cropping'); } },
       ImageCapture: class { constructor() { assert.fail('ineligible display reached frame capture'); } },
       navigator: { mediaDevices: {
@@ -36,6 +38,7 @@ test('still capture rejects other tabs and entire displays before reading any pi
           assert.equal(options.audio, false);
           assert.equal(options.monitorTypeSurfaces, 'exclude');
           assert.equal(options.surfaceSwitching, 'exclude');
+          assert.equal(options.video.width.ideal, 1600);
           return { getVideoTracks: () => [track], getTracks: () => [track] };
         }
       } }
@@ -48,12 +51,61 @@ test('still capture rejects other tabs and entire displays before reading any pi
   }
 });
 
+test('preview capture crops before reading pixels, reuses permission, and clears ended tracks', async () => {
+  for (const regionCapture of [true, false]) {
+    const surface = { getBoundingClientRect: () => ({ left: 10, top: 20, right: 410, bottom: 220 }) };
+    const frame = { parentElement: surface };
+    const actions = [];
+    let track, config, prompts = 0;
+    const capture = runInNewContext(readFileSync('public/capture.js', 'utf8') + '\nscreenshots;', {
+      window: { innerWidth: 800, innerHeight: 400, devicePixelRatio: 2, addEventListener() {} },
+      location: { origin: 'https://notebook.example.com' }, crypto: { randomUUID: () => String(prompts) },
+      setTimeout, clearTimeout, requestAnimationFrame: callback => callback(),
+      CropTarget: regionCapture ? { fromElement: element => { assert.equal(element, surface); return 'surface'; } } : undefined,
+      ImageCapture: class {
+        grabFrame() {
+          actions.push('frame');
+          return { width: regionCapture ? 800 : 1600, height: regionCapture ? 400 : 800, close() {} };
+        }
+      },
+      createImageBitmap(_, x, y, width, height) {
+        actions.push([x, y, width, height]);
+        return { width, height, close() {} };
+      },
+      document: { body: { classList: { add() {}, remove() {} } },
+        createElement: () => ({ getContext: () => ({
+          drawImage() {}, getImageData: () => ({ data: [255, 255, 255, 255, 10, 10, 10, 255] })
+        }) }) },
+      navigator: { mediaDevices: {
+        setCaptureHandleConfig: value => { config = value; },
+        getDisplayMedia: () => {
+          prompts++;
+          const handle = config.handle;
+          track = { getSettings: () => ({ displaySurface: 'browser' }), getCaptureHandle: () => ({ handle }),
+            cropTo: target => actions.push(target), addEventListener: (_, ended) => { track.ended = ended; },
+            stop() {} };
+          return { getTracks: () => [track], getVideoTracks: () => [track] };
+        }
+      } }
+    });
+    const viewport = { width: 400, height: 200 };
+    for (let i = 0; i < 2; i++) (await capture.grabPreview(frame, viewport)).close();
+    assert.equal(prompts, 1);
+    assert.deepEqual(actions, regionCapture ? ['surface', 'frame', 'frame'] :
+      ['frame', [20, 40, 800, 400], 'frame', [20, 40, 800, 400]]);
+    track.ended();
+    (await capture.grabPreview(frame, viewport)).close();
+    assert.equal(prompts, 2);
+    capture.stopCapture();
+  }
+});
+
 test('client mode flushes on browse switch for both relayed and direct previews', () => {
   const elements = new Map();
   const element = () => ({
     hidden: false, disabled: false, textContent: '', value: '',
     classList: { toggle() {} },
-    setAttribute() {}, removeAttribute() {},
+    setAttribute() {}, removeAttribute() {}, parentElement: { after() {} },
     querySelector: () => ({ setAttribute() {} }),
     addEventListener() {},
     getContext: () => null,
@@ -62,7 +114,7 @@ test('client mode flushes on browse switch for both relayed and direct previews'
   });
   let browseCalls = 0;
   const context = {
-    document: { getElementById: id => elements.get(id) ?? elements.set(id, element()).get(id) },
+    document: { createElement: element, getElementById: id => elements.get(id) ?? elements.set(id, element()).get(id) },
     window: { addEventListener() {} },
     ResizeObserver: class { observe() {} },
     createTextAnnotations: () => ({

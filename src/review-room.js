@@ -747,6 +747,7 @@ export class ReviewRoomDO extends DurableObject {
         return json({ shapes }, 200, privateHeaders);
       }
       if (method === 'POST' && noteId && action === 'replies') return this.respond(this.store.addReply(session, role, noteId, body));
+      if (method === 'POST' && noteId && action === 'before') return this.respond(this.store.attachBefore(session, role, noteId, body));
       if (method === 'POST' && action === 'ai') {
         if (role !== 'owner') throw new ReviewError(403, 'Only the developer can queue a note for AI.');
         return this.respond(this.store.requestAi(session, noteId, body), 'queued');

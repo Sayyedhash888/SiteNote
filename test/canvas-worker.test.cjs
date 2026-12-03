@@ -109,6 +109,17 @@ test('Browse commits persist drawings and notes atomically, isolate routes, and 
     shape: { ...remaining, x: 70 } }])));
   const { shapes: sketch } = await read(request('/api/session/' + owner + '/notes/' + noSnapshot.note.id + '/sketch'));
   assert.deepEqual(sketch.map(shape => [shape.id, shape.x]), [[arrow.id, 40]]);
+  const draft = await read(post({ ...bodyFor([]), viewport: { width: 32, height: 32 } }));
+  const beforePath = key => '/api/session/' + key + '/notes/' + draft.note.id + '/before';
+  const body = { operationId: randomUUID(), version: 1,
+    snapshot: { id: randomUUID(), width: 32, height: 32, data: webp } };
+  await read(request(beforePath(owner), { body }), 403);
+  const saved = await read(request(beforePath(guest), { body }));
+  assert.equal(saved.note.id, draft.note.id);
+  assert.equal(saved.note.version, 2);
+  assert.equal(saved.note.before.id, body.snapshot.id);
+  assert.equal((await read(request(beforePath(guest), { body }))).note.version, 2);
+  await read(request(beforePath(guest), { body: { ...body, operationId: randomUUID() } }), 409);
   assert.equal(remaining.props.end.length, 2);
   await read(request('/api/session/' + owner + '/client-access', { body: { action: 'end', guest } }));
   await read(post(bodyFor([])), 410);

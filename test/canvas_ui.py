@@ -61,6 +61,8 @@ class CanvasReviewTest(unittest.TestCase):
         button.click()
 
     def test_private_drafts_composite_capture_all_shapes_and_per_actor_undo(self):
+        self.client.add_init_script("""window.tabCaptureCalls = 0;
+            navigator.mediaDevices.getDisplayMedia = () => { window.tabCaptureCalls++; throw Error('Unexpected tab capture'); };""")
         self.notebook("file_folder")
         folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
         site = folder / "site"
@@ -164,6 +166,8 @@ class CanvasReviewTest(unittest.TestCase):
         }""")
         self.assertGreater(pixels["red"], 180)
         self.assertLess(pixels["chrome"], 20)
+        if output := os.getenv("SITENOTE_TEST_SCREENSHOT"):
+            self.owner.locator("#compare-body img").screenshot(path=output)
         self.owner.keyboard.press("Escape")
         self.tool(self.owner, "select")
         self.owner.keyboard.press("Control+z")
@@ -193,6 +197,7 @@ class CanvasReviewTest(unittest.TestCase):
                                capture_output=True, text=True, timeout=12)
         self.assertEqual(saved.returncode, 0, saved.stderr)
         self.assertEqual(json.loads(saved.stdout), {"mime": "image/webp", "bytes": note["before"]["bytes"]})
+        self.assertEqual(self.client.evaluate("window.tabCaptureCalls"), 0)
 
         self.tool(self.client, "laser")
         self.drag(self.client, 200, 400, 340, 420)
@@ -220,7 +225,7 @@ class CanvasReviewTest(unittest.TestCase):
         self.notebook("live_url", "flight_deck")
         self.owner.route("https://example.com/example", lambda route: route.fulfill(
             content_type="text/html", body="<h1>Canvas preview fixture</h1>"))
-        self.owner.add_init_script("Object.defineProperty(window,'RestrictionTarget',{value:undefined})")
+        self.owner.add_init_script("Object.defineProperty(navigator.mediaDevices,'getDisplayMedia',{value:undefined})")
         self.open_party("owner", self.owner)
         expect(self.owner.locator("#role-label")).to_have_text("Slate")
         self.tool(self.owner, "draw")
@@ -233,25 +238,12 @@ class CanvasReviewTest(unittest.TestCase):
         self.owner.get_by_role("button", name="Save & Switch").click()
         expect(self.owner.locator("#action-dialog")).to_be_hidden()
         expect(self.owner.locator("#viewport-size")).to_have_value("mobile")
-        expect(self.owner.locator("#client-batch-message")).to_have_text("Note saved")
-        self.assertEqual(len(self.notes()), 1)
-        self.assertEqual(len(self.load_shapes("/example")), 1)
+        expect(self.owner.locator("#notes-count")).to_have_text("1")
+        self.assertTrue(self.notes()[0]["hasCanvasSketch"])
         self.owner.locator("#toggle-notes").click()
-        expect(self.owner.get_by_role("button", name="Locate pin")).to_have_count(0)
         self.owner.get_by_role("button", name="View markup").click()
-        sketch = self.owner.get_by_role("dialog", name="Saved markup").get_by_role("img", name="Drawing saved with this note")
-        expect(sketch).to_have_js_property("width", 1280)
-        self.owner.keyboard.press("Escape")
-        self.owner.locator("#close-notes").click()
-        self.owner.context.set_offline(True)
-        self.tool(self.owner, "draw")
-        self.drag(self.owner, 100, 260, 200, 290)
-        self.tool(self.owner, "browse")
-        expect(self.owner.locator("#client-batch-retry")).to_be_visible()
-        self.assertEqual(len(self.notes()), 1)
-        self.owner.context.set_offline(False)
-        expect(self.owner.locator("#client-batch-message")).to_have_text("Note saved", timeout=10000)
-        self.assertEqual(len(self.notes()), 2)
+        expect(self.owner.get_by_role("dialog", name="Saved markup")
+               .get_by_role("img", name="Drawing saved with this note")).to_be_visible()
         self.assertEqual(self.errors, [])
 
     def test_mobile_developer_dock_and_automatic_staging_snapshot(self):

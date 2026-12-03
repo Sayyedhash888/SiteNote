@@ -4,6 +4,11 @@ function createPreview({ changed, moved, resized, notify, health, editingText, l
   const canvas = document.getElementById('canvas');
   const frame = document.getElementById('preview');
   const wrap = document.getElementById('preview-wrap');
+  const captured = document.createElement('img');
+  captured.className = 'captured-preview';
+  captured.alt = 'Captured preview with your shared annotations. Choose Browse to return to the live page.';
+  captured.hidden = true;
+  frame.parentElement.after(captured);
   const context = canvas.getContext('2d');
   const controls = name => document.getElementById(name);
   const annotations = [];
@@ -75,7 +80,7 @@ function createPreview({ changed, moved, resized, notify, health, editingText, l
         finish(image && typeof image.url === 'string' && image.url.length <= (managed ? 699080 : 163863) &&
           /^data:image\/webp;base64,[A-Za-z0-9+/]+={0,2}$/.test(image.url) &&
           Number.isInteger(image.width) && Number.isInteger(image.height) &&
-          image.width > 0 && image.height > 0 && Math.max(image.width, image.height) <= (managed ? 1440 : 1280) ? image : null);
+          image.width > 0 && image.height > 0 && Math.max(image.width, image.height) <= 4096 ? image : null);
       }
       window.addEventListener('message', receive);
       const fields = { id, kind: managed ? 'context' : 'legacy', point };
@@ -84,6 +89,16 @@ function createPreview({ changed, moved, resized, notify, health, editingText, l
     });
   }
   function canDraw() { return available() && !!context; }
+
+  function showCapturedView(image) {
+    if (captured.src) URL.revokeObjectURL(captured.src);
+    captured.hidden = !image;
+    captured.classList.toggle('drawing-only', !!image?.drawingOnly);
+    if (image) captured.src = URL.createObjectURL(image.blob);
+    else captured.removeAttribute('src');
+    update();
+    moved();
+  }
 
   function visibleStrokes() {
     return available() && (hookConnected || mode !== 'browse') ? strokes().filter(stroke => !stroke.stale && !stroke.missing && !stroke.occluded) : [];
@@ -141,27 +156,28 @@ function createPreview({ changed, moved, resized, notify, health, editingText, l
     const textSelected = (mode === 'text' && textMode) || vector === 'text';
     const markerInput = marker && !frame.hidden;
     const drawing = marker && canDraw();
-    wrap.classList.toggle('annotating', mode !== 'browse');
-    frame.inert = mode !== 'browse';
+    const locked = !captured.hidden;
+    wrap.classList.toggle('annotating', mode !== 'browse' || locked);
+    frame.inert = mode !== 'browse' || locked;
     canvas.classList.toggle('marker-input', markerInput);
     canvas.classList.toggle('drawing', drawing);
     canvas.classList.toggle('visible', markerInput || strokes().length > 0);
     controls('marker').setAttribute('aria-pressed', String(markSelected));
-    controls('browse').setAttribute('aria-pressed', String(mode === 'browse'));
+    controls('browse').setAttribute('aria-pressed', String(mode === 'browse' && !locked));
     controls('text-mode').setAttribute('aria-pressed', String(textSelected));
-    controls('text-mode').disabled = !available();
+    controls('text-mode').disabled = locked || !available();
     if (client) {
-      for (const [id, selected] of [['client-browse', mode === 'browse'], ['client-mark', markSelected], ['client-text', textSelected]]) {
+      for (const [id, selected] of [['client-browse', mode === 'browse' && !locked], ['client-mark', markSelected], ['client-text', textSelected]]) {
         controls(id).setAttribute('aria-pressed', String(selected));
       }
-      controls('client-mark').disabled = controls('client-text').disabled = !available();
+      controls('client-mark').disabled = controls('client-text').disabled = locked || !available();
     }
     text.update(textMode, available() && (hookConnected || mode !== 'browse'));
     const hasText = text.read().length > 0;
     controls('quick-attach').hidden = !hasText;
     controls('focus-note').hidden = hasText;
     controls('marker-tools').hidden = !marker;
-    controls('marker').disabled = !available() && !strokes().length;
+    controls('marker').disabled = locked || (!available() && !strokes().length);
     controls('marker-undo').disabled = !strokes().length;
     const notice = controls('marker-notice');
     let blocked = '';
@@ -469,6 +485,7 @@ function createPreview({ changed, moved, resized, notify, health, editingText, l
   }
 
   function load() {
+    showCapturedView();
     if (focus) finishFocus(true);
     ready = false;
     upstreamError = false;
@@ -619,6 +636,7 @@ function createPreview({ changed, moved, resized, notify, health, editingText, l
   }
 
   return { frame, viewport, setSource, setMode, drawing, takeSnapshot, canSnapshot, update, focusText: text.focus, generation: () => generation,
+    showCapturedView, capturedView: () => !captured.hidden,
     mode: () => mode,
     finishInput() { finishStroke(); text.finish(); },
     navigate(route) {

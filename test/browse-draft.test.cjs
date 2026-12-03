@@ -6,7 +6,7 @@ const vm = require('node:vm');
 const source = readFileSync('public/client-review.js', 'utf8');
 const tick = () => new Promise(resolve => setImmediate(resolve));
 
-function harness(t, { shared, send, capture, online = true } = {}) {
+function harness(t, { shared, send, capture, attachBefore, online = true } = {}) {
   const local = shared?.local ?? new Map(), pending = shared?.pending ?? new Map();
   const browser = { onLine: online };
   const events = new Map(), elements = new Map(), sent = [], actions = [];
@@ -31,10 +31,12 @@ function harness(t, { shared, send, capture, online = true } = {}) {
   const client = context.create({
     preview: { draftAnnotations: () => [], mode: () => mode, setMode: value => { mode = value; actions.push(value); },
       finishInput: () => actions.push('flush'), viewport: () => viewport, clientView: () => ({ viewport }),
-      textAnnotations: () => [], drawing: () => [], clearCaptured() {}, restoreDraft() {} },
+      textAnnotations: () => [], drawing: () => [], clearCaptured() {}, restoreDraft() {},
+      showCapturedView: image => { if (image) actions.push('hold captured view'); } },
     getText: () => text, clearText: next => { text = next; }, getRoute: () => '/',
     storage: Promise.resolve(storage), getCanvas: () => undefined, managed: () => false,
-    composite: async image => image, label: () => 'Saved', author: () => 'Client', saved() {}, notify() {},
+    composite: async (image, canvas, legacy, managed, transparent) => image || (transparent ? { drawingOnly: true } : null),
+    label: () => 'Saved', author: () => 'Client', saved() {}, notify() {}, attachBefore,
     capturePreview: () => { actions.push('capture'); return capture ? capture() : null; },
     onUnavailable: code => actions.push(code), send: async body => {
       sent.push(structuredClone(body));
@@ -122,6 +124,18 @@ test('a failed automatic capture still shares the draft with its viewport and op
   assert.ok(h.sent[0].operationId);
   assert.equal(h.sent[0].snapshot, undefined);
   assert.equal(h.sent[0].canvas_composited, undefined);
+});
+
+test('Share with a captured before image holds the view and sends one composited note', async t => {
+  const h = harness(t, { capture: () => ({}) });
+  await h.client.start('tab');
+  h.input('Keep the live annotation');
+  assert.equal(await h.client.browse({ keepView: true }), true);
+  await tick();
+  assert.equal(h.sent.length, 1);
+  assert.equal(h.sent[0].canvas_composited, true);
+  assert.equal(h.sent[0].snapshot.data, 'fixture');
+  assert.ok(h.actions.includes('hold captured view'));
 });
 
 test('restored saves keep submission order and a rejected save can be opened as a private draft', async t => {

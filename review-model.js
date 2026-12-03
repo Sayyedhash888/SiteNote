@@ -2,7 +2,7 @@ const { createHash, randomBytes } = require('node:crypto');
 
 const id = () => randomBytes(18).toString('base64url');
 const hash = value => createHash('sha256').update(value).digest('hex');
-const maxSnapshotEdge = 1600;
+const maxSnapshotEdge = 4096;
 const maxNotes = 200;
 const maxTransitions = 50;
 const maxSessionMetadata = 2 * 1024 * 1024;
@@ -178,7 +178,7 @@ function readSnapshot(value, viewport, matchAspect, noteId, kind, managed) {
   if (value.data === undefined) return { meta };
   const maxKiB = managed ? 512 : 120;
   const maxBytes = maxKiB * 1024;
-  const maxEdge = managed ? 1440 : 1280;
+  const maxEdge = maxSnapshotEdge;
   if (typeof value.data !== 'string' || value.data.length > Math.ceil(maxBytes / 3) * 4 ||
       !/^[A-Za-z0-9+/]+={0,2}$/.test(value.data)) throw new ReviewError(400, `Attach a WebP up to ${maxKiB} KiB.`);
   const bytes = Buffer.from(value.data, 'base64');
@@ -241,7 +241,7 @@ function activeAiClaim(note, now = Date.now()) {
 }
 
 function publicNote(note) {
-  const { operation, history, aiRequestId, aiClaim, ...fields } = note;
+  const { operation, beforeOperation, history, aiRequestId, aiClaim, ...fields } = note;
   return { ...fields, replies: (note.replies || []).map(({ operation, ...reply }) => reply), history: history.map(({ operation, ...event }) => event) };
 }
 
@@ -522,6 +522,24 @@ function createStore(storage, credential = id) {
     return { note: updated, session: next };
   }
 
+  function attachBefore(session, role, noteId, data) {
+    const note = session.notes.find(item => item.id === noteId);
+    if (!note) throw new ReviewError(404, 'This review item could not be found.');
+    if (note.role !== role) throw new ReviewError(403, 'Only the note author can attach its before image.');
+    const op = operation(data, role);
+    op.hash = hash(JSON.stringify(data.snapshot));
+    if (replay(note.beforeOperation, op, note)) return { note, replayed: true };
+    if (note.before || note.status !== 'open' || note.version !== data.version) {
+      throw new ReviewError(409, 'This note changed. Open the latest copy before trying again.', publicNote(note));
+    }
+    const before = readSnapshot(data.snapshot, note.viewport, true, noteId, 'before', !!session.notebook);
+    if (!before?.image) throw new ReviewError(400, 'Attach the before WebP to this note.');
+    const updated = { ...note, before: before.meta, canvasComposited: true, beforeOperation: op, version: note.version + 1 };
+    const next = { ...session, notes: session.notes.map(item => item === note ? updated : item) };
+    commit(next, before.image);
+    return { note: updated, session: next };
+  }
+
   function transition(session, role, noteId, data, { agent = false } = {}) {
     const current = session.notes.find(note => note.id === noteId);
     if (!current) throw new ReviewError(404, 'This review item could not be found.');
@@ -679,7 +697,7 @@ function createStore(storage, credential = id) {
     const session = byPreviewAccess.get(id);
     return session && (id !== session.guestPreviewId || !expired(session)) ? session : undefined;
   },
-    create, add, addReply, transition, requestAi, updateAiClaim, acceptAi, deleteNote, snapshotBytes, recordPacket, setClientAccess,
+    create, add, addReply, attachBefore, transition, requestAi, updateAiClaim, acceptAi, deleteNote, snapshotBytes, recordPacket, setClientAccess,
     notebookAccess, updateNotebook, attachNotebookAsset, repin };
 }
 

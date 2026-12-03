@@ -86,17 +86,8 @@ function label(ctx, shape, info, contrast) {
   ctx.translate(cx, cy);
   if (!arrow) ctx.rotate(shape.rotation);
   ctx.font = size + 'px ' + fontFamily[style.font];
-  const lines = [];
-  for (const paragraph of text.split('\n')) {
-    let line = '';
-    for (const word of paragraph.split(/\s+/)) {
-      if (line && ctx.measureText(line + ' ' + word).width > area) { lines.push(line); line = word; }
-      else line += (line ? ' ' : '') + word;
-    }
-    lines.push(line);
-  }
+  const shown = textLines(ctx, text, area).slice(0, arrow ? 2 : Math.max(1, Math.floor(h / (size * 1.2))));
   const lineHeight = size * 1.2;
-  const shown = lines.slice(0, arrow ? 2 : Math.max(1, Math.floor(h / lineHeight)));
   const offset = (shown.length - 1) * lineHeight / 2;
   const x = arrow || style.align === 'center' ? 0 : style.align === 'left' ? -area / 2 : area / 2;
   ctx.textAlign = arrow ? 'center' : style.align;
@@ -119,6 +110,19 @@ function label(ctx, shape, info, contrast) {
     ctx.fillText(line, x, y, area);
   }
   ctx.restore();
+}
+
+function textLines(ctx, text, area) {
+  const lines = [];
+  for (const paragraph of text.split('\n')) {
+    let line = '';
+    for (const word of paragraph.split(/\s+/)) {
+      if (line && ctx.measureText(line + ' ' + word).width > area) { lines.push(line); line = word; }
+      else line += (line ? ' ' : '') + word;
+    }
+    lines.push(line);
+  }
+  return lines;
 }
 
 export function paintShape(ctx, shape, view, shapes, pinPoint, dim = 1) {
@@ -209,9 +213,11 @@ export function paintShape(ctx, shape, view, shapes, pinPoint, dim = 1) {
   ctx.restore();
 }
 
-export function paintShapes(ctx, shapes, view, pinPoint, dimmed = new Set()) {
+export function paintShapes(ctx, shapes, view, pinPoint, dimmed = new Set(), included) {
   const ordered = [...shapes.values()].sort((a, b) => a.z_index - b.z_index || a.id.localeCompare(b.id));
-  for (const shape of ordered) paintShape(ctx, shape, view, shapes, pinPoint, dimmed.has(shape.id) ? .3 : 1);
+  for (const shape of ordered) {
+    if (!included || included.has(shape.id)) paintShape(ctx, shape, view, shapes, pinPoint, dimmed.has(shape.id) ? .3 : 1);
+  }
 }
 
 export function paintSketch(canvas, shapes, { width, height }, scroll) {
@@ -224,10 +230,11 @@ export function paintSketch(canvas, shapes, { width, height }, scroll) {
     { width, height, scrollX: scroll?.x || 0, scrollY: scroll?.y || 0 });
 }
 
-export async function compositeEvidence(image, view, shapes, pinPositions, legacy, managed = true) {
+export async function compositeEvidence(image, view, shapes, pinPositions, legacy, managed = true, included, transparent = false) {
   const { encodeSnapshot, webpDataUrl } = await import('./snapshot-encoding.js');
   const { imageBlob } = await import('./local-snapshots.js');
-  const bitmap = image && await createImageBitmap(imageBlob(image));
+  const liveCapture = image instanceof ImageBitmap;
+  const bitmap = liveCapture ? image : image && await createImageBitmap(imageBlob(image));
   try {
     const canvas = document.createElement('canvas');
     const ratio = Math.min(1, 1280 / Math.max(view.width, view.height));
@@ -235,19 +242,9 @@ export async function compositeEvidence(image, view, shapes, pinPositions, legac
     canvas.height = bitmap?.height || Math.max(1, Math.round(view.height * ratio));
     const ctx = canvas.getContext('2d');
     if (bitmap) ctx.drawImage(bitmap, 0, 0);
-    else { ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, canvas.width, canvas.height); }
+    else if (!transparent) { ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, canvas.width, canvas.height); }
     ctx.scale(canvas.width / view.width, canvas.height / view.height);
-    paintShapes(ctx, new Map(shapes.map(shape => [shape.id, shape])), view, id => pinPositions?.[id]);
-    for (const [x, y] of Object.values(pinPositions || {})) {
-      if (x < 0 || x > view.width || y < 0 || y > view.height) continue;
-      ctx.beginPath();
-      ctx.arc(x, y, 5, 0, 2 * Math.PI);
-      ctx.fillStyle = '#141413';
-      ctx.fill();
-      ctx.strokeStyle = '#fff';
-      ctx.lineWidth = 1.5;
-      ctx.stroke();
-    }
+    paintShapes(ctx, new Map(shapes.map(shape => [shape.id, shape])), view, id => pinPositions?.[id], undefined, included);
     for (const stroke of legacy.strokes) {
       const line = path(stroke.points.map(([x, y]) => [x * view.width / 100, y * view.height / 100]));
       ctx.lineCap = 'round';
@@ -256,16 +253,26 @@ export async function compositeEvidence(image, view, shapes, pinPositions, legac
       ctx.stroke(line);
     }
     for (const label of legacy.textAnnotations) {
-      const size = 15;
-      const [x, y] = label.position;
-      ctx.font = size + 'px system-ui';
+      const [x, y] = label.position.map(value => value / 100);
+      ctx.font = '650 19.2px system-ui';
+      ctx.textBaseline = 'top';
+      const area = Math.min(view.width * .74, ctx.measureText('0').width * 26);
+      const lines = textLines(ctx, label.text, area);
+      const lineHeight = 19.2 * 1.35;
+      const width = Math.min(area, Math.max(...lines.map(line => ctx.measureText(line).width)));
+      const left = x * (view.width - width);
+      const top = y * Math.max(0, view.height - lines.length * lineHeight);
       ctx.strokeStyle = 'white';
       ctx.lineWidth = 3;
-      ctx.strokeText(label.text, x * view.width / 100, y * view.height / 100, view.width);
       ctx.fillStyle = '#151515';
-      ctx.fillText(label.text, x * view.width / 100, y * view.height / 100, view.width);
+      for (const [i, line] of lines.entries()) {
+        ctx.strokeText(line, left, top + i * lineHeight, area);
+        ctx.fillText(line, left, top + i * lineHeight, area);
+      }
     }
-    const result = await encodeSnapshot(canvas, { x: 0, y: 0, width: canvas.width, height: canvas.height }, managed ? 'context' : 'legacy');
+    if (transparent) return { drawingOnly: true, blob: await new Promise(resolve => canvas.toBlob(resolve)) };
+    const result = await encodeSnapshot(canvas, { x: 0, y: 0, width: canvas.width, height: canvas.height },
+      image ? (managed ? 'live' : 'live-legacy') : managed ? 'context' : 'legacy');
     return { ...result, url: await webpDataUrl(result.blob), visual_patch: image?.visual_patch };
-  } finally { bitmap?.close(); }
+  } finally { if (!liveCapture) bitmap?.close(); }
 }

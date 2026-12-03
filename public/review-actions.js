@@ -63,7 +63,7 @@ async function openAction(type, note, opener, { onDecision } = {}) {
   $('feedback').removeAttribute('aria-invalid');
   showActionError('');
   const captureButton = $('capture-preview-button');
-  captureButton.hidden = !preview.isReady() || (!state.local && !screenshots.canCapturePreview());
+  captureButton.hidden = !preview.isReady() || (!preview.canSnapshot() && !screenshots.canCapturePreview());
   captureButton.disabled = false;
   $('capture-hint').textContent = captureButton.hidden ? 'Choose an existing screenshot and crop it here.' : state.local ?
     'Capture the visible preview or choose an existing screenshot.' : 'For Capture preview, choose This Tab when your browser asks.';
@@ -148,7 +148,9 @@ async function automaticEvidence(type) {
     if (image && screenshots.matches(image.width, image.height, context.viewport)) return { image, context };
     if (!attempt) await new Promise(resolve => setTimeout(resolve, 250));
   }
-  throw Error('The preview could not be captured. Choose a cropped screenshot.');
+  const context = captureContext(type);
+  const image = await screenshots.capturePreview(preview.frame, context.viewport, state.notebookId ? 'context' : 'legacy');
+  return { image, context };
 }
 
 function candidateFrom(image, context) {
@@ -167,7 +169,7 @@ $('capture-preview-button').onclick = async event => {
   showActionError('');
   try {
     const context = captureContext();
-    const image = state.local ? (await automaticEvidence(current.type)).image :
+    const image = (preview.canSnapshot() && await preview.takeSnapshot()) ||
       await screenshots.capturePreview(preview.frame, context.viewport, state.notebookId ? 'context' : 'legacy');
     if (action !== current) return;
     if (generation !== preview.generation()) throw Error('The preview changed. Capture it again.');
@@ -287,7 +289,7 @@ async function submitAction() {
     const { image, viewport } = candidate;
     noteDialog.close();
     setNotesOpen(false);
-    await clientReview.browse({ image, imageViewport: viewport });
+    await clientReview.browse({ image, imageViewport: viewport, keepView: true });
     return;
   }
   const { type, note, pendingKey } = action;

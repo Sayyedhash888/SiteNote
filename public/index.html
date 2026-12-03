@@ -230,7 +230,9 @@
               <p id="preview-empty-text">Connect a project to start reviewing.</p>
               <button id="open-setup" class="button" type="button" hidden>Show bridge setup</button>
             </div>
-            <iframe id="preview" title="Website preview" referrerpolicy="no-referrer" allow="display-capture 'none'; camera 'none'; microphone 'none'; geolocation 'none'" hidden></iframe>
+            <div class="preview-surface">
+              <iframe id="preview" title="Website preview" referrerpolicy="no-referrer" allow="display-capture 'none'; camera 'none'; microphone 'none'; geolocation 'none'" hidden></iframe>
+            </div>
             <canvas id="canvas" aria-hidden="true"></canvas>
             <p class="marker-notice" id="marker-notice" role="status" hidden></p>
             <div class="text-layer" id="text-layer" hidden>
@@ -329,6 +331,7 @@
             <div class="draft-options-menu"><button class="button" id="attach-note-image" type="button">Add screenshot</button></div>
           </details>
           <button class="button" id="client-batch-retry" type="button" hidden>Retry</button>
+          <button class="button" id="client-batch-retry-capture" type="button" hidden>Retry capture</button>
           <button class="button" id="client-batch-recover" type="button" hidden>Open draft</button>
           <button class="button" id="client-batch-dismiss" type="button" hidden>Discard failed save</button>
         </div>

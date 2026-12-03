@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.5 - 2026-12-03
+
+- Share keeps annotations on their original preview until you return to Browse. Open the note or select **Locate pin** to see its own saved evidence.
+- SiteNote tries DOM capture first, then captures one still from the selected SiteNote tab when needed. Browser capture preserves the rendered page and composites the annotations into a WebP.
+- If capture fails, the note retains its own sketch. Select **Retry capture** while the original view is held to add the image to that note.
+
 ## 0.4.4 - 2026-12-03
 
 - Sharing a note automatically tries to capture the preview through the Local Bridge or an opted-in staging widget. Notes still share with their markup when capture is unavailable. An optional screenshot can be added from **Draft options**.

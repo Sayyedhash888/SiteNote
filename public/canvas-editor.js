@@ -746,6 +746,10 @@ export function createCanvasEditor({ wrap, dock, primary, preview, getRoute, get
   };
 
   function render() {
+    for (const [name, button] of buttons) {
+      button.disabled = name !== 'browse' && preview.capturedView();
+      if (name === 'browse' && preview.capturedView()) button.setAttribute('aria-pressed', 'false');
+    }
     savedDrawings.hidden = stopped || preview.hookConnected() || !base.size || route !== routePath(getRoute());
     const hideTools = stopped || !!phone?.matches || !preview.isReady();
     if (hideTools !== dock.hidden) {
@@ -873,7 +877,7 @@ export function createCanvasEditor({ wrap, dock, primary, preview, getRoute, get
         event.isComposing || !preview.isReady()) return;
     const key = event.key.toLowerCase(), command = event.ctrlKey || event.metaKey;
     if (dock.contains(event.target) && (!picker.hidden || !options.hidden)) return;
-    if (key === 'alt' && !gesture && !['browse', 'pin'].includes(tool)) {
+    if (key === 'alt' && preview.hookConnected() && !gesture && !['browse', 'pin'].includes(tool)) {
       pass = true;
       layer.classList.add('temporary-interact');
       preview.setMode('browse', true);

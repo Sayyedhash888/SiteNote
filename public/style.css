@@ -278,8 +278,13 @@ main:has(> :is(#home, #account-screen):not([hidden])) + .entry-footer {
 .preview-wrap { position: relative; width: 100%; height: 100%; min-width: 0; }
 .preview-wrap.mobile { max-width: 390px; outline: 1px solid var(--control); }
 .preview-wrap iframe, .preview-wrap canvas { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
-.preview-wrap iframe { background: var(--paper); isolation: isolate; }
+.preview-surface { position: absolute; inset: 0; isolation: isolate; pointer-events: none; }
+.preview-wrap iframe { background: var(--paper); pointer-events: auto; }
 .preview-wrap.annotating iframe { pointer-events: none; }
+.captured-preview { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; background: var(--paper); }
+.captured-preview.drawing-only { background: transparent; }
+body.capturing-preview *, body.capturing-preview dialog::backdrop { visibility: hidden !important; }
+body.capturing-preview .preview-surface, body.capturing-preview #preview { visibility: visible !important; }
 .preview-wrap > canvas { visibility: hidden; pointer-events: none; }
 .preview-wrap > canvas.visible { visibility: visible; }
 .preview-wrap canvas.marker-input { cursor: not-allowed; pointer-events: auto; }
@@ -390,7 +395,7 @@ dialog::backdrop { background: #0009; }
   #fix-review-dialog .snapshot .button { max-width: 100%; padding-inline: 6px; font-size: .74rem; }
 }
 #compare-dialog { width: min(1160px, calc(100% - 24px)); }
-#compare-dialog.compact, #compare-dialog:has(#compare-body > .snapshot-notice:only-child) {
+#compare-dialog.compact:not(:has(.snapshot-sketch)), #compare-dialog:has(#compare-body > .snapshot-notice:only-child) {
   width: min(480px, calc(100% - 24px));
 }
 .dialog-card { position: relative; padding: clamp(16px, 4vw, 28px); }
@@ -734,6 +739,7 @@ label.settings-option:not(.button) { display: flex; align-items: center; justify
 .snapshot-thumb { min-height: 32px; width: 130px; max-width: 100%; }
 
 #compare-dialog.snapshot-lightbox { width: calc(100% - 24px); max-width: none; height: calc(100dvh - 24px); max-height: none; }
+#compare-body > .snapshot:only-child { --snapshot-height: 75dvh; }
 .snapshot-thumb .snapshot-image { cursor: pointer; }
 
 .snapshot-sketch { background-color: #fafafa; background-image: radial-gradient(#ccc 1px, transparent 1px); background-size: 12px 12px; }
@@ -860,7 +866,7 @@ body.preview-fullscreen .review-panel { z-index: 8; }
   .preview-fullscreen .preview-note-actions .button:not(.icon-button) svg,
   .preview-fullscreen .drawing-tools > [data-tool="geo"] svg { display: none; }
 }
-#preview[hidden] ~ .shape-layer,
+.preview-surface:has(#preview[hidden]) ~ .shape-layer,
 .shape-layer.simple-client-controls :is(.shape-inspector, .shape-style-toggle, .shape-dimensions, .shape-text-input) { display: none; }
 .preview-wrap .shape-layer.simple-client-controls .shape-canvas { pointer-events: none; }
 @media (width < 640px) {

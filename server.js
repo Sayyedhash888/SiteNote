@@ -340,6 +340,7 @@ app.post('/api/session/:key/notes', review, (req, res) => {
   respond(res, result);
 });
 app.post('/api/session/:key/notes/:id/replies', review, (req, res) => respond(res, store.addReply(req.review, req.role, req.params.id, req.body)));
+app.post('/api/session/:key/notes/:id/before', review, (req, res) => respond(res, store.attachBefore(req.review, req.role, req.params.id, req.body)));
 app.get('/api/session/:key/notes/:id/sketch', review, (req, res) => {
   const note = req.review.notes.find(item => item.id === req.params.id);
   const shapes = store.canvas.noteSketch(note, roomId(req.review));

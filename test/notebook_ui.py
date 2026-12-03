@@ -24,8 +24,8 @@ class NotebookInteractionTests(unittest.TestCase):
         self.addCleanup(server.terminate)
         port = int(server.stdout.readline().split()[-1])
         self.origin = origin = f"http://127.0.0.1:{port}"
-        playwright = self.enterContext(sync_playwright())
-        browser = playwright.chromium.launch()
+        self.playwright = self.enterContext(sync_playwright())
+        browser = self.playwright.chromium.launch()
         self.addCleanup(browser.close)
         self.page = browser.new_page(viewport={"width": 320, "height": 568})
         api = self.page.request
@@ -181,17 +181,36 @@ class NotebookInteractionTests(unittest.TestCase):
         expect(page.locator("#notes-count")).to_have_text("4")
 
     def test_reposition_text_with_mouse_and_touch(self):
-        browser = self.page.context.browser
-        desktop = browser.new_page(viewport={"width": 1100, "height": 850})
+        # Match the browser compositor's device scale to the viewport's device scale for cross-origin frames.
+        browser = self.playwright.chromium.launch(channel="chromium", args=[
+            "--auto-select-tab-capture-source-by-title=SiteNote Test Capture", "--force-device-scale-factor=2"])
+        self.addCleanup(browser.close)
+        desktop = browser.new_page(viewport={"width": 1100, "height": 850}, device_scale_factor=2)
+        desktop.add_init_script("""window.capturePrompts = 0;
+            const getDisplayMedia = navigator.mediaDevices.getDisplayMedia.bind(navigator.mediaDevices);
+            navigator.mediaDevices.getDisplayMedia = (...args) => {
+                window.capturePrompts++;
+                if (window.denyTabCapture) return Promise.reject(new DOMException('Denied', 'NotAllowedError'));
+                return getDisplayMedia(...args);
+            };""")
         phone = browser.new_page(viewport={"width": 390, "height": 780}, has_touch=True, is_mobile=True)
         self.addCleanup(desktop.close)
         self.addCleanup(phone.close)
-        preview_url = "https://example.com/text-move"
+        real_target = os.getenv("SITENOTE_TEST_REAL_LIVE")
+        preview_url = real_target or "https://example.com/text-move"
+        if not real_target:
+            desktop.add_init_script("Object.defineProperty(window, 'CropTarget', { value: undefined })")
         for page in (desktop, phone):
-            page.route(preview_url, lambda route: route.fulfill(content_type="text/html",
-                       body="<h1>Text move fixture</h1><div style='height: 300vh'></div>"))
+            if not real_target:
+                page.route(preview_url, lambda route: route.fulfill(content_type="text/html", body="""
+                    <style>body{margin:0;background:#e2f2ed;color:#172838;font:22px system-ui}
+                    header{padding:34px;background:#24425b;color:white} section{height:180vh;padding:28px}
+                    aside{position:absolute;left:44%;top:35%;width:12%;height:8%;background:#9d720d}</style>
+                    <header><strong>SiteNote capture fixture</strong></header>
+                    <section><h1>Visible webpage content</h1><p>Captured from a separate origin.</p></section>
+                    <section>Scrolled content</section><aside></aside>"""))
         keys = desktop.request.post(self.origin + "/api/sessions", data={
-            "name": "Move text", "source": "url", "url": preview_url,
+            "name": "SiteNote Test Capture", "source": "url", "url": preview_url,
         }).json()
         room = self.origin + "/api/session/" + keys["owner"]
 
@@ -205,7 +224,31 @@ class NotebookInteractionTests(unittest.TestCase):
             bounds = locator.bounding_box()
             return bounds["x"] + bounds["width"] / 2, bounds["y"] + bounds["height"] / 2
 
-        desktop.goto(self.origin + "/owner/" + keys["owner"])
+        desktop.goto(self.origin + "/owner/" + keys["owner"], wait_until="networkidle")
+        self.assertTrue(desktop.locator("#preview").evaluate("frame => frame.contentDocument === null"))
+        frame = desktop.frame_locator("#preview").locator("body")
+        if real_target and "syedhasir-portfolio.vercel.app" in real_target:
+            project = desktop.frame_locator("#preview").get_by_role(
+                "heading", name="Operations and MIS Portfolio with AI Assistant")
+            expect(project).to_be_attached()
+            project.evaluate("""async heading => {
+                await document.fonts.ready;
+                scrollBy({top: heading.getBoundingClientRect().top - 135, behavior: 'instant'});
+            }""")
+            expect(project).to_be_in_viewport()
+            project.evaluate("""async heading => {
+                const deadline = performance.now() + 4000;
+                do {
+                    await new Promise(requestAnimationFrame);
+                    let element = heading;
+                    while (element && Number(getComputedStyle(element).opacity) > .98) element = element.parentElement;
+                    if (!element) return;
+                } while (performance.now() < deadline);
+                throw Error('The portfolio section did not finish revealing');
+            }""")
+            self.assertGreater(frame.evaluate("() => scrollY"), 2000)
+        if output := os.getenv("SITENOTE_TEST_SCREENSHOT"):
+            desktop.locator("#preview").screenshot(path=output + ".source.png")
         canvas = desktop.locator(".shape-canvas")
         desktop.locator("#marker").click()
         expect(desktop.locator("#marker")).to_have_attribute("aria-pressed", "true")
@@ -223,51 +266,104 @@ class NotebookInteractionTests(unittest.TestCase):
         expect(editor).to_be_hidden()
         mouse_drag(bounds["x"] + 220, bounds["y"] + 260, 75, 65)
         expect(editor).to_be_hidden()
+        marked_scroll = frame.evaluate("() => scrollY")
+        if not real_target:
+            desktop.evaluate("window.denyTabCapture = true")
         desktop.locator("#client-batch-share").click()
+        locked = desktop.locator(".captured-preview")
+        expect(locked).to_be_visible(timeout=18000)
         expect(desktop.locator("#notes-count")).to_have_text("1")
-        shapes = desktop.request.get(room + "/canvas", params={"route": "/text-move"}).json()["shapes"]
+        if not real_target:
+            original_note, = desktop.request.get(room).json()["notes"]
+            self.assertTrue(original_note["hasCanvasSketch"])
+            self.assertIsNone(original_note.get("before"))
+            desktop.evaluate("window.denyTabCapture = false")
+            desktop.evaluate("""() => {
+                window.captureMessages = [];
+                const toast = document.querySelector('#toast');
+                new MutationObserver(() => window.captureMessages.push(toast.textContent)).observe(toast, { childList: true });
+            }""")
+            desktop.get_by_role("button", name="Retry capture").click()
+            try:
+                expect(desktop.locator(".captured-preview.drawing-only")).to_have_count(0, timeout=20000)
+            except AssertionError as error:
+                self.fail(f"Retry capture did not replace the held drawing: {desktop.evaluate('window.captureMessages')}\n{error}")
+            upgraded, = desktop.request.get(room).json()["notes"]
+            self.assertEqual(upgraded["id"], original_note["id"])
+            self.assertGreater(upgraded["before"]["bytes"], 0)
+        shape_route = re.sub(r"^https://[^/]+", "", preview_url) or "/"
+        shapes = desktop.request.get(room + "/canvas", params={"route": shape_route}).json()["shapes"]
         shape, = [shape for shape in shapes if shape["type"] == "text"]
         self.assertEqual(shape["props"]["text"], "Move this drawing text")
         self.assertAlmostEqual(shape["x"] * bounds["width"] / 100, 275, delta=4)
         self.assertAlmostEqual(shape["y"] * bounds["height"] / 100, 310, delta=4)
-        desktop.locator("#preview").hover()
+        offset = frame.evaluate("() => scrollY")
+        self.assertEqual(offset, marked_scroll)
+        image_src = locked.get_attribute("src")
+        locked.hover()
         desktop.mouse.wheel(0, 650)
-        frame = desktop.frame_locator("#preview").locator("body")
-        self.assertTrue(frame.evaluate("""() => new Promise(resolve => {
-          if (scrollY > 0) return resolve(true);
-          const timer = setTimeout(() => resolve(false), 2000);
-          window.addEventListener('scroll', () => { clearTimeout(timer); resolve(scrollY > 0); }, { once: true });
-        })"""))
+        desktop.wait_for_timeout(250)
+        self.assertEqual(frame.evaluate("() => scrollY"), offset)
+        desktop.mouse.wheel(0, -650)
+        desktop.wait_for_timeout(250)
+        self.assertEqual(frame.evaluate("() => scrollY"), offset)
+        self.assertEqual(locked.get_attribute("src"), image_src)
+        desktop.locator("#browse").click()
+        expect(locked).to_be_hidden()
+        live_frame = desktop.locator("#preview")
+        self.assertFalse(live_frame.evaluate("frame => frame.inert"))
+        live_frame.hover(position={"x": 25, "y": 300})
+        desktop.mouse.wheel(0, 650)
+        scrollable = frame.evaluate("() => document.documentElement.scrollHeight > innerHeight")
+        if scrollable:
+            for _ in range(50):
+                if frame.evaluate("() => scrollY") > offset:
+                    break
+                desktop.wait_for_timeout(100)
+            self.assertGreater(frame.evaluate("() => scrollY"), offset)
         ink = """canvas => canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height)
             .data.some((value, index) => index % 4 === 3 && value > 0)"""
         self.assertFalse(canvas.evaluate(ink))
+        desktop.locator("#marker").click()
+        mouse_drag(bounds["x"] + 550, bounds["y"] + 320, 70, 60)
+        desktop.locator("#client-batch-share").click()
+        expect(desktop.locator("#notes-count")).to_have_text("2")
+        self.assertEqual(desktop.evaluate("window.capturePrompts"), 1 if real_target else 2)
+        desktop.locator("#browse").click()
         desktop.locator("#toggle-notes").click()
-        desktop.get_by_role("button", name="View saved drawings").click()
-        expect(desktop.get_by_role("dialog", name="Saved drawings")).to_be_visible()
-        self.assertTrue(desktop.locator("#saved-drawings-canvas").evaluate(ink))
-        desktop.get_by_role("dialog", name="Saved drawings").get_by_role("button", name="Close").click()
         card = desktop.locator(".note-card").filter(has_text="Move this drawing text")
-        expect(card.get_by_role("button", name="Locate pin")).to_have_count(0)
-        note = desktop.request.get(room).json()["notes"][0]
-        sketch_response = desktop.request.get(room + f"/notes/{note['id']}/sketch")
-        self.assertTrue(sketch_response.ok)
-        self.assertCountEqual([shape["type"] for shape in sketch_response.json()["shapes"]], ["draw", "text"])
-        expect(card.locator(".snapshot-thumb canvas")).to_be_visible()
-        card.get_by_role("button", name="View markup").click()
-        sketch = desktop.get_by_role("dialog", name="Saved markup").get_by_role("img", name="Drawing saved with this note")
-        expect(sketch).to_be_visible()
-        self.assertTrue(sketch.evaluate("""canvas => new Promise(resolve => {
-          const start = performance.now();
-          function rendered() {
-            const pixels = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data;
-            if (pixels.some((value, index) => index % 4 === 3 && value > 0)) return resolve(true);
-            if (performance.now() - start > 3000) return resolve(false);
-            requestAnimationFrame(rendered);
-          }
-          rendered();
-        })"""))
+        def evidence(page=desktop):
+            image = page.locator("#compare-body img")
+            expect(image).to_be_visible()
+            return image.evaluate("""image => {
+              const canvas = document.createElement('canvas');
+              canvas.width = image.naturalWidth; canvas.height = image.naturalHeight;
+              const ctx = canvas.getContext('2d'); ctx.drawImage(image, 0, 0);
+              const ar = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+              const center = ctx.getImageData(Math.floor(canvas.width * .5), Math.floor(canvas.height * .39), 1, 1).data;
+              return {width: canvas.width, height: canvas.height, center: [...center.slice(0, 3)],
+                hash: ar.reduce((n, v) => (Math.imul(n, 31) + v) | 0, 0), header: [...ar.slice(0, 3)]};
+            }""")
+
+        card.get_by_role("button", name="Locate pin").click()
+        original_image = evidence()
+        self.assertGreaterEqual(original_image["width"], round(bounds["width"] * 1.85))
+        if not real_target:
+            self.assertTrue(all(abs(a - b) < 15 for a, b in zip(original_image["header"], (36, 66, 91))), original_image)
+            self.assertTrue(all(abs(a - b) < 15 for a, b in zip(original_image["center"], (157, 114, 13))), original_image)
+        reload = desktop.context.new_cdp_session(desktop)
+        with desktop.expect_navigation(wait_until="networkidle"):
+            reload.send("Page.reload", {"ignoreCache": True})
+        reload.detach()
+        desktop.locator("#toggle-notes").click()
+        card.locator(".note-description").click()
+        self.assertEqual(evidence(), original_image)
+        if output := os.getenv("SITENOTE_TEST_SCREENSHOT"):
+            desktop.locator("#compare-body img").screenshot(path=output)
+            print(f"Visual check: {original_image['width']} × {original_image['height']} stored pixels at scrollY={offset}")
 
         phone.goto(self.origin + "/r/" + keys["guest"])
+        phone_image = phone.locator("#preview").screenshot()
         phone.locator("#client-text").tap()
         phone.locator("#place-text").tap(position={"x": 70, "y": 180})
         editor = phone.get_by_role("textbox", name="Canvas text")
@@ -293,15 +389,27 @@ class NotebookInteractionTests(unittest.TestCase):
         self.assertAlmostEqual(label.bounding_box()["x"] - original["x"], 35, delta=2)
         self.assertAlmostEqual(label.bounding_box()["y"] - original["y"], 45, delta=2)
         position = label.evaluate("el => [parseFloat(el.parentElement.style.left), parseFloat(el.parentElement.style.top)]")
+        phone.locator("#client-batch-options summary").press("Enter")
+        phone.get_by_role("button", name="Add screenshot").click()
+        phone.locator("#snapshot-file").set_input_files({
+            "name": "preview.png", "mimeType": "image/png", "buffer": phone_image})
+        phone.locator("#apply-crop").tap()
+        phone.locator("#confirm-crop").check()
         with phone.expect_response(lambda response: response.request.method == "POST" and
                                    response.url.endswith("/notes"), timeout=8000) as shared:
-            phone.locator("#client-batch-share").press("Enter")
+            phone.locator("#confirm-action").tap()
         self.assertTrue(shared.value.ok, shared.value.text())
         saved = shared.value.json()["note"]["textAnnotations"][0]
         self.assertEqual(saved["text"], "Move this touch label")
         for actual, expected in zip(saved["position"], position):
             self.assertAlmostEqual(actual, expected, places=2)
         expect(phone.locator(".saved-markup")).to_have_count(0)
+        phone.locator("#client-notes").tap()
+        phone.locator(".note-card").filter(has_text="Move this drawing text").get_by_role("button", name="View snapshot").tap()
+        self.assertEqual(evidence(phone), original_image)
+        phone.keyboard.press("Escape")
+        phone.locator(".note-card").filter(has_text="Move this touch label").get_by_role("button", name="Locate pin").tap()
+        self.assertNotEqual(evidence(phone)["hash"], original_image["hash"])
 
     def test_desktop_shapes_and_original_phone_pill_share_the_same_local_notebook(self):
         browser = self.page.context.browser
@@ -373,6 +481,7 @@ class NotebookInteractionTests(unittest.TestCase):
         self.assertTrue(saved.value.ok, saved.value.text())
         self.assertGreater(saved.value.json()["note"]["before"]["bytes"], 0)
         self.assertEqual(desktop.request.get(room + "/canvas").json()["shapes"][0]["geo_kind"], "rect")
+        desktop.locator("#browse").click()
 
         fullscreen = desktop.get_by_role("button", name="Fullscreen preview", exact=True)
         dock = desktop.locator(".preview-tools")

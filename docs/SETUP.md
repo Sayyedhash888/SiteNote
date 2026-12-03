@@ -51,7 +51,7 @@ The bridge accepts quoted paths, macOS shell escapes, `file://` URLs, and paths 
 - Set `PORT` to override port 3000. Use `DATA_FILE` to put the database in a private, writable persistent directory. The default SQLite file is `data.json.sqlite`. At first startup, SiteNote can import older `data.json` metadata. Back up the database with SiteNote stopped.
 - Keep credential-bearing review, API, and WebSocket URLs out of shared logs. Apply traffic limits before exposing public review creation.
 
-The relay supports 32 concurrent requests per bridge, a 20-second timeout, and limits of 4 MiB per request and 16 MiB per response. Managed notebook snapshots support up to 512 KiB and 1440 pixels per side. Standalone review rooms support up to 120 KiB and 1280 pixels per side. Reviews support up to 200 notes and 50 transitions per note, subject to storage quotas. [Architecture diagram](architecture.svg)
+The relay supports 32 concurrent requests per bridge, a 20-second timeout, and limits of 4 MiB per request and 16 MiB per response. Review snapshots support up to 4096 pixels per side, with a 512 KiB limit for managed notebooks and 120 KiB for standalone review rooms. Reviews support up to 200 notes and 50 transitions per note, subject to storage quotas. [Architecture diagram](architecture.svg)
 
 ## Troubleshooting
 
