@@ -246,8 +246,49 @@ function strokeOverlay(strokes, width, height) {
   }
   return overlay;
 }
+async function loadReviewSnapshot(snapshot, review = state) {
+  const storage = await localSnapshots;
+  const cachedId = snapshot.bytes && review?.roomId ? review.roomId + '/' + snapshot.id : snapshot.id;
+  let blob = snapshot.blob || snapshot.url ? storage.imageBlob(snapshot) : review?.notebookId
+    ? await (await notebookEvidenceModule).fetchNotebookAsset(review.notebookId, snapshot.id, key, reviewFetch)
+    : review?.temporary ? undefined : await storage.loadSnapshot(cachedId);
+  if (!blob && review?.roomId) {
+    const response = await reviewFetch(root + '/api/rooms/' + encodeURIComponent(review.roomId) +
+      '/snapshots/' + encodeURIComponent(snapshot.id), {
+      headers: { Authorization: 'Bearer ' + key }, signal: AbortSignal.timeout(10000)
+    });
+    if (response.ok && response.headers.get('Content-Type') === 'image/webp') {
+      blob = await response.blob();
+      if (!review.temporary) void storage.cacheSnapshot(cachedId, blob);
+    }
+  }
+  if (!blob) throw Error('Snapshot unavailable.');
+  return { blob, storage };
+}
+
+function holdNoteSnapshot(note, blob) {
+  if (state?.local || !note.canvasComposited || !note.before ||
+      !state?.notes.some(item => item.id === note.id && item.before?.id === note.before.id) ||
+      clientReview?.dirty() || clientReview?.phase() === 'COMMITTING_TO_BROWSE') return;
+  preview.setMode('browse', true);
+  canvasEditor?.browse();
+  preview.showCapturedView({ blob }, note.before.id);
+}
+
+async function restoreHeldSnapshot() {
+  const id = preview.heldSnapshot();
+  if (!id || state?.local) return;
+  const note = state?.notes.find(item => item.before?.id === id && item.canvasComposited);
+  if (!note) return;
+  const url = state.url;
+  try {
+    const { blob } = await loadReviewSnapshot(note.before);
+    if (preview.heldSnapshot() === id && state?.url === url && !preview.capturedView()) holdNoteSnapshot(note, blob);
+  } catch {}
+}
+
 function snapshotFigure(label, snapshot, { id, strokes = [], text, textPosition, textAnnotations, viewport,
-  thumbnail = false, pin, canvasComposited, hasCanvasSketch } = {}) {
+  thumbnail = false, pin, canvasComposited, hasCanvasSketch, onImage } = {}) {
   const labels = textAnnotations?.length ? textAnnotations : textPosition ? [{ text, position: textPosition }] : [];
   const hasMarkup = hasCanvasSketch || strokes.some(stroke => stroke.points?.length) || labels.length > 0;
   if (!snapshot && !hasMarkup) return node('p', 'hint snapshot-notice', 'No snapshot was saved for this view.');
@@ -305,22 +346,7 @@ function snapshotFigure(label, snapshot, { id, strokes = [], text, textPosition,
     container.append(point);
   }
   if (snapshot) {
-    localSnapshots.then(async storage => {
-      const cachedId = snapshot.bytes && state?.roomId ? state.roomId + '/' + snapshot.id : snapshot.id;
-      let blob = snapshot.blob || snapshot.url ? storage.imageBlob(snapshot) : state?.notebookId
-        ? await (await notebookEvidenceModule).fetchNotebookAsset(state.notebookId, snapshot.id, key, reviewFetch)
-        : state?.temporary ? undefined : await storage.loadSnapshot(cachedId);
-      if (!blob && state?.roomId) {
-        const response = await reviewFetch(root + '/api/rooms/' + encodeURIComponent(state.roomId) +
-          '/snapshots/' + encodeURIComponent(snapshot.id), {
-          headers: { Authorization: 'Bearer ' + key }, signal: AbortSignal.timeout(10000)
-        });
-        if (response.ok && response.headers.get('Content-Type') === 'image/webp') {
-          blob = await response.blob();
-          if (!state.temporary) void storage.cacheSnapshot(cachedId, blob);
-        }
-      }
-      if (!blob) throw Error('Snapshot unavailable.');
+    loadReviewSnapshot(snapshot).then(async ({ blob, storage }) => {
       const image = node('img');
       image.alt = label + (hasMarkup ? ', with reviewer annotations' : '');
       image.width = width;
@@ -334,6 +360,7 @@ function snapshotFigure(label, snapshot, { id, strokes = [], text, textPosition,
         if (canvasComposited) for (const visual of container.querySelectorAll('svg, .snapshot-text')) visual.remove();
         container.prepend(image);
         if (!container.isConnected) figure.append(container);
+        onImage?.(blob);
         if (snapshot.id && !thumbnail) {
           const download = node('button', 'button', 'Download WebP');
           download.type = 'button';
@@ -352,8 +379,8 @@ function snapshotFigure(label, snapshot, { id, strokes = [], text, textPosition,
   }
   return figure;
 }
-function comparison(container, note, after = note.after) {
-  container.replaceChildren(snapshotFigure(!note.before && note.hasCanvasSketch ? 'Saved markup' : 'Before', note.before, note));
+function comparison(container, note, after = note.after, onImage) {
+  container.replaceChildren(snapshotFigure(!note.before && note.hasCanvasSketch ? 'Saved markup' : 'Before', note.before, { ...note, onImage }));
   if (after) container.append(snapshotFigure('After', after));
   if (note.before && after && !screenshots.matches(after.width, after.height, note.before)) {
     container.append(node('p', 'hint', 'The snapshots have different proportions. Each is shown at its original aspect ratio.'));
@@ -498,7 +525,9 @@ function renderNotes() {
       dialog.classList.toggle('snapshot-lightbox', !!note.before);
       $('compare-title').textContent = title;
       $('compare-note').textContent = note.text;
-      comparison($('compare-body'), note, after);
+      comparison($('compare-body'), note, after, blob => {
+        if (dialog.open) holdNoteSnapshot(note, blob);
+      });
       $('historical-actions').hidden = !note.pin;
       $('repin-note').hidden = state.role !== 'owner' || !state.local;
       $('compare-live').hidden = !preview.canSnapshot() && !screenshots.canCapturePreview();
@@ -763,6 +792,8 @@ function persist(typing = false) {
 window.addEventListener('pagehide', () => { if (persistTimer) persist(); });
 const preview = createPreview({
   notebook: () => !!state?.notebookId,
+  capturedViewKey: () => state && !state.temporary && !state.local
+    ? 'sitenote.captured-view:' + state.roomId + ':' + state.role : undefined,
   startDrawing: tool => {
     if (!canvasEditor?.usesTools()) return false;
     canvasEditor.begin(tool);
@@ -976,12 +1007,14 @@ $('review-panel').addEventListener('keydown', event => {
   (event.shiftKey ? last : first)?.focus();
 });
 $('focus-note').onclick = event => {
+  if (preview.capturedView()) return statusMessage('Choose Browse before starting another note.');
   if (state?.notebookId) preview.setMode('text', true);
   setNotesOpen(true, event.currentTarget);
   $('note').focus();
 };
 function startNote(opener) {
   if (state?.role === 'guest') return;
+  if (preview.capturedView()) return statusMessage('Choose Browse before starting another note.');
   if (!clientReview?.dirty()) {
     const message = 'Describe the change before sending the note.';
     if (opener === $('quick-attach')) {
@@ -2115,7 +2148,7 @@ async function refreshState() {
       restoreDraft();
       const scope = state.roomId + ':' + state.draftId + ':' + reviewSessionId;
       if (!state.temporary) try { sessionStorage.setItem('sitenote.expired.' + key + ':scope', scope); } catch {}
-      void clientReview?.start(scope);
+      void clientReview?.start(scope).then(restoreHeldSnapshot);
       void connect();
       const intent = state.temporary && account?.signedIn() && account.takeTemporaryIntent();
       if (intent) void promoteTemporaryNotebook(intent === 'share');

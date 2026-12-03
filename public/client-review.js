@@ -246,7 +246,7 @@ function createClientReview({ preview, send, storage, saved, onUnavailable, auth
       recovered = false;
       useBrowse();
       if (holdView && display) {
-        preview.showCapturedView?.(display);
+        preview.showCapturedView?.(display, evidence?.snapshot.id);
         if (!evidence && attachBefore) captureRetry = { id, key: current.key, prepareEvidence };
       }
       return true;
@@ -379,7 +379,7 @@ function createClientReview({ preview, send, storage, saved, onUnavailable, auth
       const updated = await attachBefore(retry.note, evidence.snapshot, retry.id);
       if (stopped || captureRetry !== retry) return;
       captureRetry = undefined;
-      preview.showCapturedView(evidence.image);
+      preview.showCapturedView(evidence.image, evidence.snapshot.id);
       saved(updated);
       savedStatus();
     })();

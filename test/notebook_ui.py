@@ -347,6 +347,10 @@ class NotebookInteractionTests(unittest.TestCase):
 
         card.get_by_role("button", name="Locate pin").click()
         original_image = evidence()
+        desktop.get_by_role("button", name="Close comparison").click()
+        expect(locked).to_be_visible()
+        expect(locked).to_have_js_property("naturalWidth", original_image["width"])
+        self.assertTrue(live_frame.evaluate("frame => frame.inert"))
         self.assertGreaterEqual(original_image["width"], round(bounds["width"] * 1.85))
         if not real_target:
             self.assertTrue(all(abs(a - b) < 15 for a, b in zip(original_image["header"], (36, 66, 91))), original_image)
@@ -355,12 +359,19 @@ class NotebookInteractionTests(unittest.TestCase):
         with desktop.expect_navigation(wait_until="networkidle"):
             reload.send("Page.reload", {"ignoreCache": True})
         reload.detach()
+        expect(locked).to_be_visible()
+        expect(locked).to_have_js_property("naturalWidth", original_image["width"])
         desktop.locator("#toggle-notes").click()
         card.locator(".note-description").click()
         self.assertEqual(evidence(), original_image)
         if output := os.getenv("SITENOTE_TEST_SCREENSHOT"):
             desktop.locator("#compare-body img").screenshot(path=output)
             print(f"Visual check: {original_image['width']} × {original_image['height']} stored pixels at scrollY={offset}")
+        desktop.keyboard.press("Escape")
+        desktop.locator("#browse").click()
+        expect(locked).to_be_hidden()
+        desktop.reload(wait_until="networkidle")
+        expect(locked).to_be_hidden()
 
         phone.goto(self.origin + "/r/" + keys["guest"])
         phone_image = phone.locator("#preview").screenshot()

@@ -1,6 +1,6 @@
 function createPreview({ changed, moved, resized, notify, health, editingText, liveChanged, clientMark, clientBrowse,
   beforeViewChange = action => action(), canEdit = () => true, notebook = () => false,
-  startDrawing, drawingTool, drawingDraft, clearDrawing, restoreDrawing }) {
+  startDrawing, drawingTool, drawingDraft, clearDrawing, restoreDrawing, capturedViewKey = () => undefined }) {
   const canvas = document.getElementById('canvas');
   const frame = document.getElementById('preview');
   const wrap = document.getElementById('preview-wrap');
@@ -90,7 +90,17 @@ function createPreview({ changed, moved, resized, notify, health, editingText, l
   }
   function canDraw() { return available() && !!context; }
 
-  function showCapturedView(image) {
+  function heldSnapshot() {
+    const key = capturedViewKey();
+    if (key) try { return sessionStorage.getItem(key); } catch {}
+  }
+
+  function showCapturedView(image, snapshotId) {
+    const key = capturedViewKey();
+    if (key) try {
+      if (image && snapshotId) sessionStorage.setItem(key, snapshotId);
+      else sessionStorage.removeItem(key);
+    } catch {}
     if (captured.src) URL.revokeObjectURL(captured.src);
     captured.hidden = !image;
     captured.classList.toggle('drawing-only', !!image?.drawingOnly);
@@ -485,7 +495,7 @@ function createPreview({ changed, moved, resized, notify, health, editingText, l
   }
 
   function load() {
-    showCapturedView();
+    if (!captured.hidden) showCapturedView();
     if (focus) finishFocus(true);
     ready = false;
     upstreamError = false;
@@ -636,7 +646,7 @@ function createPreview({ changed, moved, resized, notify, health, editingText, l
   }
 
   return { frame, viewport, setSource, setMode, drawing, takeSnapshot, canSnapshot, update, focusText: text.focus, generation: () => generation,
-    showCapturedView, capturedView: () => !captured.hidden,
+    showCapturedView, heldSnapshot, capturedView: () => !captured.hidden,
     mode: () => mode,
     finishInput() { finishStroke(); text.finish(); },
     navigate(route) {
