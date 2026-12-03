@@ -6,7 +6,7 @@ const vm = require('node:vm');
 const source = readFileSync('public/client-review.js', 'utf8');
 const tick = () => new Promise(resolve => setImmediate(resolve));
 
-function harness(t, { shared, send, capture, attachBefore, online = true } = {}) {
+function harness(t, { shared, send, capture, attachBefore, scroll, online = true } = {}) {
   const local = shared?.local ?? new Map(), pending = shared?.pending ?? new Map();
   const browser = { onLine: online };
   const events = new Map(), elements = new Map(), sent = [], actions = [];
@@ -26,13 +26,17 @@ function harness(t, { shared, send, capture, attachBefore, online = true } = {})
     } }, localStorage, sessionStorage: { length: 0 }, structuredClone, navigator: browser, crypto: { randomUUID },
     confirm: () => true, setTimeout: () => 1, clearTimeout() {} };
   vm.runInNewContext(source + '\nglobalThis.create = createClientReview;', context);
-  let mode = 'browse', text = '';
+  let mode = 'browse', text = '', capturedView = false;
   const viewport = { width: 400, height: 600 };
   const client = context.create({
     preview: { draftAnnotations: () => [], mode: () => mode, setMode: value => { mode = value; actions.push(value); },
-      finishInput: () => actions.push('flush'), viewport: () => viewport, clientView: () => ({ viewport }),
+      finishInput: () => actions.push('flush'), viewport: () => viewport, clientView: () => ({ viewport, scroll }),
       textAnnotations: () => [], drawing: () => [], clearCaptured() {}, restoreDraft() {},
-      showCapturedView: image => { if (image) actions.push('hold captured view'); } },
+      capturedView: () => capturedView,
+      showCapturedView: image => {
+        capturedView = !!image;
+        if (image) actions.push('hold captured view');
+      } },
     getText: () => text, clearText: next => { text = next; }, getRoute: () => '/',
     storage: Promise.resolve(storage), getCanvas: () => undefined, managed: () => false,
     composite: async (image, canvas, legacy, managed, transparent) => image || (transparent ? { drawingOnly: true } : null),
@@ -44,7 +48,7 @@ function harness(t, { shared, send, capture, attachBefore, online = true } = {})
     }
   });
   t.after(() => client.stop());
-  return { client, actions, sent, pending, local, events, browser, elements,
+  return { client, actions, sent, pending, local, events, browser, elements, capturedView: () => capturedView,
     input: (value, next = 'text') => { text = value; mode = next; client.update(); } };
 }
 
@@ -69,7 +73,7 @@ test('typing stays private across pagehide, and undoing back to clean sends noth
 
 test('rapid Browse freezes one payload, switches before sending, and leaves a second draft independent', async t => {
   let captured, reply;
-  const h = harness(t, { capture: () => new Promise(resolve => { captured = resolve; }),
+  const h = harness(t, { scroll: { x: 0, y: 0 }, capture: () => new Promise(resolve => { captured = resolve; }),
     send: () => new Promise(resolve => { reply = resolve; }) });
   await h.client.start('tab');
   h.input('first draft');
@@ -116,7 +120,7 @@ test('a failed automatic capture still shares the draft with its viewport and op
   h.input('Keep this markup');
   assert.equal(await h.client.browse(), true);
   await tick();
-  assert.deepEqual(h.actions, ['flush', 'capture', 'browse']);
+  assert.deepEqual(h.actions, ['flush', 'capture', 'browse', 'hold captured view']);
   assert.equal(h.client.phase(), 'BROWSE_IDLE');
   assert.equal(h.sent.length, 1);
   assert.equal(h.sent[0].text, 'Keep this markup');
@@ -126,16 +130,19 @@ test('a failed automatic capture still shares the draft with its viewport and op
   assert.equal(h.sent[0].canvas_composited, undefined);
 });
 
-test('Share with a captured before image holds the view and sends one composited note', async t => {
+test('Browse shares a Live URL draft, then a second Browse releases the captured view', async t => {
   const h = harness(t, { capture: () => ({}) });
   await h.client.start('tab');
   h.input('Keep the live annotation');
-  assert.equal(await h.client.browse({ keepView: true }), true);
+  assert.equal(await h.client.browse(), true);
   await tick();
   assert.equal(h.sent.length, 1);
   assert.equal(h.sent[0].canvas_composited, true);
   assert.equal(h.sent[0].snapshot.data, 'fixture');
-  assert.ok(h.actions.includes('hold captured view'));
+  assert.equal(h.capturedView(), true);
+  assert.equal(await h.client.browse(), true);
+  assert.equal(h.capturedView(), false);
+  assert.equal(h.sent.length, 1);
 });
 
 test('restored saves keep submission order and a rejected save can be opened as a private draft', async t => {

@@ -45,7 +45,7 @@ function createClientReview({ preview, send, storage, saved, onUnavailable, auth
     if (!active) options.open = false;
     for (const button of document.querySelectorAll('#browse, #client-browse, [data-tool="browse"]')) {
       button.classList.toggle('has-unsaved-draft', active);
-      if (active) button.title = 'Browse and share (I)';
+      if (active) button.title = preview.clientView().scroll ? 'Browse and share (I)' : 'Share note (I)';
       else if (button.dataset.tool) button.title = 'Browse (I)';
       else button.removeAttribute('title');
     }
@@ -219,8 +219,8 @@ function createClientReview({ preview, send, storage, saved, onUnavailable, auth
       try {
         evidence = await prepareEvidence();
       } catch { /* The note can keep its own markup when both capture paths fail. */ }
-      const holdView = keepView && (!current.scroll || !evidence) && !afterCapture &&
-        preview.isReady?.() !== false && !!viewport.width && !!viewport.height;
+      const holdView = (!current.scroll || (keepView && !evidence)) && !afterCapture &&
+        (evidence || preview.isReady?.() !== false) && !!viewport.width && !!viewport.height;
       let display = evidence?.image;
       if (holdView && !display) {
         try { display = await composite(null, canvas, data, managed(), true); } catch {}

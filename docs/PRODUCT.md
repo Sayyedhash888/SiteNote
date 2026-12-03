@@ -15,7 +15,7 @@ Both modes support a public **Live URL**, a running **Localhost** app, and a loc
 
 1. Use **Browse** to navigate, scroll, or change the preview state.
 2. Use **Marker** or **Mark** to draw, or **Text** to place a label on the page. The desktop toolbar also offers **Shapes**, **Arrow**, and more drawing tools. Developers can choose **Add note** to type feedback in the notebook.
-3. Select **Share note** or return to **Browse** to commit the draft. Press **I** while focus is outside an editor to use the Browse shortcut. A clean draft creates no note.
+3. Select **Share note** or use **Browse** to commit the draft. Press **I** while focus is outside an editor to use the Browse shortcut. When a Live URL cannot report its scroll position, sharing keeps the captured view visible. Select **Browse** from that captured view to resume live navigation. A clean draft creates no note.
 4. SiteNote first tries DOM capture through the local relay or staging widget. When prompted for tab capture, choose the SiteNote tab. You can reuse that permission while the review is open. If both paths fail, SiteNote shares the markup with the note and offers **Retry capture** while the original view is held. You can also choose **Draft options → Add screenshot** before sharing. Open the note or choose **Locate pin** to see its saved evidence.
 
 Desktop developers can switch between **Fit** and **Mobile (390 px)**, reload the preview, or open the site in another tab. The fullscreen button moves the editing tools over the preview. Press **F** three times while focus is in the notebook to toggle it, or use **Esc** to exit. With a text label focused, arrow keys move it, **Enter** edits it, and **Delete** removes it.
