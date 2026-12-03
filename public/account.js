@@ -65,6 +65,11 @@ export const ready = (async () => {
   if (sessionId) {
     const button = document.getElementById('account-button');
     clerk.mountUserButton(button, { appearance, userProfileProps: { appearance }, customMenuItems: [{
+      label: 'Link sign-in methods',
+      onClick: () => clerk.openUserProfile({ appearance }),
+      mountIcon: element => { element.innerHTML = '<svg aria-hidden="true"><use href="#i-link"/></svg>'; },
+      unmountIcon: element => element.replaceChildren()
+    }, {
       label: 'Open older notebooks', href: '/?library=legacy',
       mountIcon: element => { element.innerHTML = '<svg aria-hidden="true"><use href="#i-folder"/></svg>'; },
       unmountIcon: element => element.replaceChildren()

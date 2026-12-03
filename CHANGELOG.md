@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.3 - 2026-12-03
+
+- Added Clerk sign-in and account-synced notebooks, with guest access through review invitations.
+- Added a way to link sign-in methods for the same notebook library and recover notebooks saved with a Developer Key.
+- Temporary private notebooks can be saved to an account or moved into a shareable notebook after signing in.
+- Added public privacy and terms pages, and preserved Clerk dashboard variables during Worker deployments.
+
 ## 0.4.2 - 2026-12-02
 
 ### Added
@@ -39,3 +46,34 @@
 - The MCP inbox gained durable claims, expiration, release, and claim filters.
 - Local Bridge gained support for quoted, shell-escaped, home-relative, and `file://` paths. Folder previews exclude Finder metadata.
 - Snapshot capture skips offscreen image assets and allows more time for cold renders.
+
+## 0.3.7 - 2026-11-30
+
+- Made client text editing, live draft updates, and countdowns lighter on mobile.
+- Hardened the cross-platform Local Bridge launcher after the release.
+
+## 0.3.6 - 2026-11-30
+
+- Added timed saves for client marks, owner settings, and Local Bridge support for a server, file, or static folder.
+- Used a session-scoped proxy for Live URL previews at this stage; version 0.4.0 changed Live URLs to load directly.
+- Added DOM context and on-demand MCP snapshots during the preceding development work.
+
+## 0.3.5 - 2026-11-29
+
+- Commit `2992c31` introduced Cloudflare Workers, SQLite-backed Durable Objects for review rooms, and the hosted preview relay.
+
+## 0.3.0 - 2026-11-29
+
+- Early Checkpoint 2, commit `ada3ad3` and tag `early-checkpoint-2`, included the SiteNote review workflow, local bridge, annotations, snapshots, and MCP integration.
+
+## 0.2.0 - 2026-11-29
+
+- Commit `d03ab4d` implemented the SiteNote review workflow, including text annotations, review exports, and MCP integration.
+
+## 0.1.0 - 2026-11-28
+
+- Early stage 1, commit `360b2df`, captured the initial ScopeShield notebook, relay, review workflow, and tests. The project was subsequently renamed SiteNote.
+
+## Other checkpoints
+
+- **Pre-0.3.8 rollback point** (2026-11-30): `safepoint/pre-v0.3.8-phase1`, at commit `9c76365`, after the bridge launcher improvements.

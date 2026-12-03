@@ -2,7 +2,7 @@
 
 SiteNote is an open-source notebook for reviewing websites and files. Draw on a working preview, leave feedback with a screenshot, and compare the before and after views when a fix is ready. The notebook keeps each note, its markup, and its review history together.
 
-[Open SiteNote](https://sitenote.dpdns.org/) · [What’s new in 0.4.2](CHANGELOG.md#042---2026-12-02)
+[Open SiteNote](https://sitenote.dpdns.org/) · [What’s new in 0.4.3](CHANGELOG.md#043---2026-12-03)
 
 ## Choose a notebook
 
@@ -12,6 +12,8 @@ SiteNote is an open-source notebook for reviewing websites and files. Draw on a 
 | **Slate** | Keep notes private and hand work to your coding agent through MCP. Start temporarily without an account, or sign in to save a private notebook and return to it on another device. |
 
 A temporary Slate notebook keeps notes and snapshots in memory for up to one hour and can be lost if the Worker restarts. Signing in from the notebook lets you save the submitted notes and snapshots or move them into a shareable Zephyr notebook. Finish any open drafts before moving the notebook. To recover older notebooks stored with a Developer Key, choose **Open older notebooks** from the account menu.
+
+To use Google and GitHub with the same notebook library, sign in to the account that already has your notebooks. Open your avatar menu, choose **Link sign-in methods**, then use **Connected accounts → Connect account** to add the other provider. Once connected, you can use either provider to sign in to that account. If you already created two separate SiteNote accounts, linking providers does not merge their notebooks.
 
 ## Start a review
 
