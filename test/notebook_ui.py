@@ -175,7 +175,7 @@ class NotebookInteractionTests(unittest.TestCase):
         expect(page.get_by_role("option")).to_contain_text("4 notes")
         page.get_by_role("combobox", name="Project name").press("ArrowDown")
         page.get_by_role("combobox", name="Project name").press("Enter")
-        expect(page.locator("#create-button")).to_have_text("Resume client review")
+        expect(page.locator("#create-button")).to_have_text("Resume Zephyr")
         page.locator("#create-button").click()
         page.wait_for_url(owner_url)
         expect(page.locator("#notes-count")).to_have_text("4")

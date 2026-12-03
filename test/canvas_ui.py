@@ -218,12 +218,13 @@ class CanvasReviewTest(unittest.TestCase):
         self.assertEqual(len(self.load_shapes()), len(shapes) + 1)
         self.assertEqual(self.errors, [])
 
-    def test_flight_deck_uses_browse_and_guards_viewport_switches(self):
+    def test_slate_uses_browse_and_guards_viewport_switches(self):
         self.notebook("live_url", "flight_deck")
         self.owner.route("https://example.com/example", lambda route: route.fulfill(
             content_type="text/html", body="<h1>Canvas preview fixture</h1>"))
         self.owner.add_init_script("Object.defineProperty(window,'RestrictionTarget',{value:undefined})")
         self.open_party("owner", self.owner)
+        expect(self.owner.locator("#role-label")).to_have_text("Slate")
         before = self.owner.locator("#preview").screenshot()
         self.tool(self.owner, "draw")
         self.drag(self.owner, 70, 110, 200, 125)

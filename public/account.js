@@ -1,0 +1,161 @@
+const root = '/__sitenote_notebook';
+const screen = document.getElementById('account-screen');
+const status = document.getElementById('account-status');
+const accountNav = document.getElementById('account-nav');
+let clerk;
+export let mode;
+const returnKey = 'sitenote.account.return';
+const temporaryIntentKey = 'sitenote.account.temporary-intent';
+const ownerPath = /^\/owner\/[a-f0-9]{32}[\w-]{24}\/?$/;
+
+const appearance = {
+  variables: {
+    colorPrimary: '#fff', colorPrimaryForeground: '#111', colorBackground: '#171717',
+    colorForeground: '#fff', colorMuted: '#252525', colorMutedForeground: '#bababa',
+    colorInput: '#222', colorInputForeground: '#fff', colorNeutral: '#fff',
+    colorDanger: '#e0e0e0', colorSuccess: '#fff', colorWarning: '#d6d6d6',
+    colorRing: '#e6e6e6', borderRadius: '0.5rem'
+  },
+  elements: {
+    card: { background: '#171717' }, footer: { background: '#171717', filter: 'grayscale(1)' },
+    footerAction: { background: '#171717' }, socialButtonsProviderIcon: { filter: 'grayscale(1)' },
+    avatarImage: { filter: 'grayscale(1)' }, userButtonAvatarBox: { width: '2.25rem', height: '2.25rem' },
+    userButtonTrigger: { minWidth: '44px', minHeight: '44px', justifyContent: 'center' }
+  }
+};
+
+const authAppearance = {
+  options: { socialButtonsPlacement: 'bottom' },
+  elements: {
+    rootBox: 'account-clerk', cardBox: 'account-clerk-frame', card: 'account-clerk-card',
+    header: 'account-clerk-header', headerTitle: 'account-clerk-title', headerSubtitle: 'account-clerk-subtitle'
+  }
+};
+
+const localization = {
+  signIn: { start: { title: 'Sign in to SiteNote', subtitle: 'Open your notebook library.' } },
+  signUp: {
+    start: { title: 'Create an account', subtitle: 'Save your notebooks and invite reviewers.' },
+    emailCode: { subtitle: 'Enter the code we sent to finish creating your SiteNote account.' }
+  }
+};
+
+function loadUi(frontend) {
+  return new Promise((resolve, reject) => {
+    const script = document.createElement('script');
+    script.src = frontend + '/npm/@clerk/ui@1/dist/ui.browser.js';
+    script.crossOrigin = 'anonymous';
+    script.onload = resolve;
+    script.onerror = () => reject(Error('Could not load the sign-in controls.'));
+    document.head.append(script);
+  });
+}
+
+export const ready = (async () => {
+  const response = await fetch(root + '/api/auth/config', { signal: AbortSignal.timeout(10000) });
+  if (response.status === 404) { mode = 'local'; return; }
+  if (!response.ok) throw Error('Could not load sign-in settings.');
+  const config = await response.json();
+  mode = config.mode;
+  if (mode !== 'clerk') return;
+  const [{ Clerk }] = await Promise.all([import(root + '/clerk.bundle.js'), loadUi(config.frontend)]);
+  clerk = new Clerk(config.publishableKey);
+  await clerk.load({ ui: { ClerkUI: window.__internal_ClerkUICtor }, appearance, localization, telemetry: { disabled: true } });
+  const sessionId = clerk.session?.status === 'active' ? clerk.session.id : undefined;
+  if (sessionId) {
+    const button = document.getElementById('account-button');
+    clerk.mountUserButton(button, { appearance, userProfileProps: { appearance }, customMenuItems: [{
+      label: 'Open older notebooks', href: '/?library=legacy',
+      mountIcon: element => { element.innerHTML = '<svg aria-hidden="true"><use href="#i-folder"/></svg>'; },
+      unmountIcon: element => element.replaceChildren()
+    }] });
+    button.hidden = false;
+  }
+  clerk.addListener(({ session }) => {
+    const activeId = session?.status === 'active' ? session.id : undefined;
+    if (activeId !== sessionId) location.replace('/');
+  }, { skipInitialEmit: true });
+})();
+
+export const signedIn = () => clerk?.session?.status === 'active';
+export const getToken = () => signedIn() ? clerk.session.getToken() : undefined;
+
+export function resumeOwner() {
+  try {
+    const path = sessionStorage.getItem(returnKey) || '';
+    sessionStorage.removeItem(returnKey);
+    if (ownerPath.test(path)) {
+      location.replace(path);
+      return true;
+    }
+  } catch { /* Sign-in still opens the account library when tab storage is blocked. */ }
+}
+
+export function startSignIn(path, temporaryAction) {
+  if (ownerPath.test(path || '')) {
+    try {
+      sessionStorage.setItem(returnKey, path);
+      if (temporaryAction) sessionStorage.setItem(temporaryIntentKey, JSON.stringify({ path, action: temporaryAction }));
+    } catch { /* Account access still works when tab storage is blocked. */ }
+  }
+  location.assign('/?auth=signin');
+}
+
+export function takeTemporaryIntent() {
+  try {
+    const intent = JSON.parse(sessionStorage.getItem(temporaryIntentKey));
+    if (intent?.path !== location.pathname) return;
+    sessionStorage.removeItem(temporaryIntentKey);
+    if (['save', 'share'].includes(intent.action)) return intent.action;
+  } catch { /* An unavailable intent leaves the temporary notebook open. */ }
+}
+
+export function showSignIn(message) {
+  document.getElementById('home').hidden = true;
+  document.getElementById('session-message').hidden = true;
+  if (!message && clerk?.loaded && ownerPath.test(location.pathname)) {
+    startSignIn(location.pathname);
+    return;
+  }
+  const preview = document.getElementById('account-preview');
+  if (!preview.hasChildNodes()) preview.append(document.querySelector('#home .review-example').cloneNode(true));
+  screen.hidden = false;
+  document.getElementById('account-skip').onclick = event => {
+    event.preventDefault();
+    let destination = '/';
+    try {
+      const path = sessionStorage.getItem(returnKey) || '';
+      const intent = JSON.parse(sessionStorage.getItem(temporaryIntentKey));
+      if (ownerPath.test(path) && intent?.path === path) destination = path;
+      sessionStorage.removeItem(returnKey);
+      sessionStorage.removeItem(temporaryIntentKey);
+    } catch { /* Opening the home page still works without tab storage. */ }
+    location.assign(destination);
+  };
+  if (message || !clerk?.loaded) {
+    accountNav.hidden = true;
+    document.getElementById('account-error').hidden = false;
+    status.textContent = message || 'The sign-in service did not load. Try again.';
+    document.getElementById('account-retry').onclick = () => location.reload();
+    return;
+  }
+  const host = document.getElementById('account-form');
+  if (host.childNodes.length) return;
+  const signup = new URLSearchParams(location.search).get('auth') === 'signup';
+  document.getElementById(signup ? 'sign-up-link' : 'sign-in-link').setAttribute('aria-current', 'page');
+  document.title = signup ? 'Create account | SiteNote' : 'Sign in | SiteNote';
+  const props = { appearance: authAppearance, routing: 'hash', signInUrl: '/?auth=signin', signUpUrl: '/?auth=signup',
+    fallbackRedirectUrl: '/' };
+  if (signup) clerk.mountSignUp(host, props);
+  else clerk.mountSignIn(host, props);
+}
+
+export async function signedFetch(url, options) {
+  const token = await getToken();
+  if (!token) return fetch(url, options);
+  const headers = new Headers(options?.headers);
+  const review = /^Bearer ([\w-]{56})$/i.exec(headers.get('Authorization') || '')?.[1];
+  if (review) headers.set('X-SiteNote-Review', review);
+  headers.set('Authorization', 'Bearer ' + token);
+  return fetch(url, { ...options, headers });
+}

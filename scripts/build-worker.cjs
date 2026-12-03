@@ -6,6 +6,7 @@ const { bridgeDefines } = require('./bridge-defines.cjs');
 
 const jobs = [
   ['public/bridge.js', 'bridge', 'node', 'cjs'],
+  ['src/clerk-browser.js', 'clerk', 'browser', 'esm', 'public/clerk.bundle.js'],
   ['sitenote-mcp.cjs', 'mcp-launcher', 'node', 'cjs'],
   ['public/dom-snapshot.js', 'dom-snapshot', 'browser', 'esm'],
   ['public/preview-hook.js', 'preview-hook', 'browser', 'iife'],
@@ -20,8 +21,7 @@ async function sameBundle(path, contents) {
 async function buildBundles() {
   const dir = 'src/bundles';
   await mkdir(dir, { recursive: true });
-  await Promise.all(jobs.map(async ([entry, name, platform, format]) => {
-    const outfile = dir + '/' + name + '.bundle.txt';
+  await Promise.all(jobs.map(async ([entry, name, platform, format, outfile = dir + '/' + name + '.bundle.txt']) => {
     const { outputFiles: [file] } = await build({
       entryPoints: [entry], outfile, write: false,
       bundle: true, platform, format, minify: true, target: platform === 'node' ? 'node22' : 'es2022',

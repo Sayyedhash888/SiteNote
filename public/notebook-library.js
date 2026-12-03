@@ -6,14 +6,14 @@ const root = '/__sitenote_notebook';
 const keyName = 'sitenote.dev_key';
 const localPrefix = 'sitenote.local-notebook:';
 const readKey = () => { try { return localStorage.getItem(keyName); } catch { return null; } };
-const modeName = mode => mode === 'flight_deck' ? 'Flight Deck' : 'Client Review';
+const modeName = mode => mode === 'flight_deck' ? 'Slate' : 'Zephyr';
 const day = 86400000;
 export const linkTime = expires => {
   const hours = Math.max(0, Math.ceil((expires - Date.now()) / 3600000));
   return hours >= 24 ? Math.floor(hours / 24) + 'd ' + hours % 24 + 'h' : hours + 'h';
 };
 
-export function notebookLibrary({ route, ownerKey, update, refresh, notify, mcpChanged }) {
+export function notebookLibrary({ route, ownerKey, account, update, refresh, notify, mcpChanged }) {
   let key, enabled, localRuntime, rows = [], selected, fresh = false, index = -1, archive, listed = [];
   let focusTimer, activeId, focusId, lastSeen, configured, refreshVersion = 0;
   let folder, folderManifest, manifestPending;
@@ -30,7 +30,9 @@ export function notebookLibrary({ route, ownerKey, update, refresh, notify, mcpC
     mcpChanged();
   };
   async function request(path, body, { method, idempotencyKey, credential = key } = {}) {
-    const headers = { Authorization: 'Bearer ' + credential };
+    const token = account ? await account.getToken() : credential;
+    if (!token) throw Error('Sign in to access your notebooks.');
+    const headers = { Authorization: 'Bearer ' + token };
     if (body) headers['Content-Type'] = 'application/json';
     if (idempotencyKey) headers['Idempotency-Key'] = idempotencyKey;
     const response = await fetch(root + path, { headers, method: method || (body ? 'POST' : 'GET'),
@@ -70,7 +72,7 @@ export function notebookLibrary({ route, ownerKey, update, refresh, notify, mcpC
     rows = data.notebooks;
     lastSeen = data.mcp_last_seen_at;
     configured = !!activeId && rows.some(row => row.notebook_id === activeId);
-    $('developer-sync').hidden = false;
+    $('developer-sync').hidden = !!account;
     renderLibrary();
     updateStatus();
   }
@@ -87,7 +89,7 @@ export function notebookLibrary({ route, ownerKey, update, refresh, notify, mcpC
   }
   async function rememberLocal(state) {
     await ready;
-    if (!localRuntime || !ownerKey || state.role !== 'owner' || !state.roomId) return;
+    if (state.temporary || !localRuntime || !ownerKey || state.role !== 'owner' || !state.roomId) return;
     let previous = localRows.get(state.roomId);
     try { previous = JSON.parse(localStorage.getItem(localPrefix + state.roomId)) || previous; } catch {}
     const preview_source = state.source === 'file' ? 'file_folder' : state.local ? 'localhost' : 'live_url';
@@ -127,6 +129,14 @@ export function notebookLibrary({ route, ownerKey, update, refresh, notify, mcpC
     if (candidates.size) await load();
   }
   const ready = route === 'r' ? Promise.resolve(false) : (async () => {
+    if (account) {
+      $('mcp-key-sync').hidden = true;
+      if (!account.signedIn()) return false;
+      enabled = true;
+      $('pick-folder-label').hidden = typeof window.showDirectoryPicker !== 'function';
+      try { await load(); } catch (error) { notify(error.message); }
+      return true;
+    }
     key = readKey() || await notebookMeta(keyName);
     if (!devKeyPattern.test(key || '')) {
       key = 'sn_dev_' + btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32))))
@@ -257,7 +267,7 @@ export function notebookLibrary({ route, ownerKey, update, refresh, notify, mcpC
           elapsed < day ? Math.floor(elapsed / 3600000) + 'h' : Math.floor(elapsed / day) + 'd') + ' ago'].join(' · ');
       details.title = details.textContent;
       state.className = 'notebook-option-status';
-      state.textContent = row.mode === 'flight_deck' ? 'Solo' : row.share_link_status === 'active'
+      state.textContent = row.mode === 'flight_deck' ? 'Private' : row.share_link_status === 'active'
         ? row.share_expires_at ? 'Active · ' + linkTime(row.share_expires_at) + ' left' : 'Active'
         : row.share_link_status === 'expired' ? 'Link expired' : 'No client link';
       option.append(headline, state, details);
@@ -333,6 +343,11 @@ export function notebookLibrary({ route, ownerKey, update, refresh, notify, mcpC
     activeId = id;
     configured = rows.some(row => row.notebook_id === id);
     updateStatus();
+    if (account && !key) void ready.then(async () => {
+      if (!rows.some(row => row.notebook_id === id)) return;
+      ({ agentKey: key } = await request('/api/dev/agent-key', {}));
+      updateStatus();
+    }).catch(error => notify(error.message));
     if (focusId !== id) {
       focusId = id;
       heartbeat();

@@ -117,7 +117,7 @@ function createNotebookMcp({ origin, token, pinned }) {
     return result(await api(path + '/feedback/' + annotation_id + '/reply',
       { text, author: 'Agent', operationId: operation_id || digest(JSON.stringify([annotation_id, text])) }));
   }, false);
-  register('resolve_annotation', 'Mark feedback fixed with a summary, or reopen a Flight Deck note.', {
+  register('resolve_annotation', 'Mark feedback fixed with a summary, or reopen a Slate note.', {
     notebook_id, annotation_id: annotationId, version: z.number().int().nonnegative(),
     status: z.enum(['open', 'resolved']).default('resolved'), summary: z.string().trim().min(1).max(500).optional(),
     agent_id: z.string().regex(/^[\w.-]{1,80}$/).optional()

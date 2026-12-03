@@ -18,7 +18,8 @@ function configuration() {
       (url.protocol !== 'https:' && !(local && url.protocol === 'http:'))) {
     throw new Error('Set SITENOTE_API_URL and SITENOTE_DEV_KEY, or use a legacy SITENOTE_REVIEW_URL. Hosted reviews require HTTPS.');
   }
-  if (workspace && (!/^sn_dev_[\w-]{43}$/.test(workspace) || (pinned && !/^[a-f0-9]{32}$/.test(pinned)))) {
+  if (workspace && (!/^(?:sn_dev_[\w-]{43}|sn_agent_[\w-]{43}_[\w-]{24})$/.test(workspace) ||
+      (pinned && !/^[a-f0-9]{32}$/.test(pinned)))) {
     throw new Error('Use a valid SiteNote Developer Key and optional notebook ID.');
   }
   return { origin: url.origin, token, workspace, pinned };

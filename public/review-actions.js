@@ -315,7 +315,7 @@ async function submitAction() {
       const capture = candidate ?? action.retryDraft ?? await automaticEvidence(type);
       if (terminated) return;
       details.viewport = capture.viewport ?? capture.context.viewport;
-      details.snapshot = capture.image ? await (await localSnapshots).prepareSnapshot(capture.image, !!state.notebookId) : capture.snapshot;
+      details.snapshot = capture.image ? await (await localSnapshots).prepareSnapshot(capture.image, !!state.notebookId, !state.temporary) : capture.snapshot;
       if (capture.image) {
         capture.image.id = details.snapshot.id;
         // Retain the same image and operation ID if the write needs to be retried.

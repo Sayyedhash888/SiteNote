@@ -15,7 +15,7 @@ export class PreviewRelay {
   constructor(room) { this.room = room; }
 
   get bridge() {
-    return this.room.ctx.getWebSockets('bridge').find(ws => ws.readyState === WebSocket.OPEN);
+    return this.room.sockets('bridge').find(ws => ws.readyState === WebSocket.OPEN);
   }
 
   receive(socket, message) {

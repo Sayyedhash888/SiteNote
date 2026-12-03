@@ -276,9 +276,9 @@ function unzip(bytes) {
   });
 }
 
-test('Flight Deck keeps notes private and lets the owner verify agent fixes', async t => {
+test('Slate keeps notes private and lets the owner verify agent fixes', async t => {
   const { base, post, get, restart } = await notebook(t);
-  const creation = request({ name: 'Flight Deck', mode: 'solo', port: 3210 });
+  const creation = request({ name: 'Slate', mode: 'solo', port: 3210 });
   const { owner, guest } = await json(await post('/api/sessions', creation));
   assert.equal(guest, null);
   const route = '/api/session/' + owner;

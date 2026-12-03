@@ -45,12 +45,12 @@ export function imageBlob(image) {
   return new Blob([Uint8Array.from(data, char => char.charCodeAt(0))], { type: 'image/webp' });
 }
 
-export async function prepareSnapshot(image, managed = false) {
+export async function prepareSnapshot(image, managed = false, persistent = true) {
   const blob = imageBlob(image);
   if (blob.type !== 'image/webp' || !blob.size || blob.size > (managed ? 512 : 120) * 1024) throw Error('Invalid snapshot.');
   const id = image.id ?? crypto.randomUUID();
   const data = (await webpDataUrl(blob)).split(',')[1];
-  void cacheSnapshot(id, blob);
+  if (persistent) void cacheSnapshot(id, blob);
   return { id, width: image.width, height: image.height, data, ...(managed && image.visual_patch ? { visual_patch: image.visual_patch } : {}) };
 }
 

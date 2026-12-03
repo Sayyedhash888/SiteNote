@@ -25,7 +25,13 @@ async function main() {
     throw new Error('Use HTTPS for a hosted notebook.');
   }
   const source = hosted ? await selectSource(mode, target) : null;
-  const session = await fetch(new URL('/api/session/' + encodeURIComponent(key), origin), { signal: AbortSignal.timeout(10000) });
+  let session = await fetch(new URL('/api/dev/bridge', origin), {
+    headers: { Authorization: 'Bearer ' + key }, redirect: 'error', signal: AbortSignal.timeout(10000)
+  });
+  if (session.status === 404) {
+    await session.body?.cancel();
+    session = await fetch(new URL('/api/session/' + encodeURIComponent(key), origin), { signal: AbortSignal.timeout(10000) });
+  }
   if (!session.ok) throw new Error('Could not open the review session (HTTP ' + session.status + ').');
   const { role, previewId } = await session.json();
   if (role !== 'owner' || !previewId) throw new Error('Use the developer link for a local review to connect a bridge.');

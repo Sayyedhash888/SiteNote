@@ -10,7 +10,7 @@ async function main() {
   const origin = 'http://127.0.0.1:3000';
   const response = await fetch(`${origin}/api/sessions`, {
     method: 'POST', headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ name: 'Client review', source: 'local', port })
+    body: JSON.stringify({ name: 'Zephyr demo', source: 'local', port })
   });
   if (!response.ok) throw new Error(`Could not create review (HTTP ${response.status})`);
   const session = await response.json();

@@ -32,7 +32,7 @@
 
 ## 0.3.9
 
-- Owner Settings shows the running server version. Client reviews gained a touch toolbar, a keyboard-aware notes panel, and offline connection status.
+- Owner Settings shows the running server version. Reviews opened from client links gained a touch toolbar, a keyboard-aware notes panel, and offline connection status.
 
 ## 0.3.8
 

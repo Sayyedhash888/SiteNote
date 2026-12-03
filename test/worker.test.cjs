@@ -15,6 +15,7 @@ test('Worker keeps review writes, snapshot WebPs and hibernating sockets in thei
   if (!base) {
     const worker = await unstable_dev('src/worker.js', {
       config: 'wrangler.jsonc', local: true, persist: false, port: 0, inspect: false, logLevel: 'error',
+      vars: { DISABLE_AUTH: 'true' },
       experimental: { disableExperimentalWarning: true, watch: false }
     });
     t.after(() => worker.stop());

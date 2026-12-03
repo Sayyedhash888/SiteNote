@@ -12,6 +12,7 @@ import { creationInput } from '../review-input.js';
 import { PreviewRelay } from './preview-relay.js';
 import { bearer, failure, json, livePath, privateHeaders, readBytes, readJson, reply, requireSameHost, widgetHeaders } from './worker-http.js';
 import { devHash, developerRegistry, notebookFields } from './developer-registry.js';
+import { agentHeader, authConfig, requireUser, userHeader } from './auth.js';
 import { DEFAULT_LINK_TTL_MS, devKeyPattern } from '../public/notebook-normalize.mjs';
 import { assetIdPattern, notebookAssets } from './notebook-assets.js';
 import { createCanvasStore } from './canvas-store.mjs';
@@ -22,6 +23,8 @@ const invalidLink = () => new ReviewError(404, 'This review link is invalid or i
 const digest = value => createHash('sha256').update(value).digest('hex').slice(0, 32);
 const widgetId = session => digest('widget:' + session.owner);
 const draftKey = id => 'draft:' + id;
+const temporaryLifetime = 60 * 60 * 1000;
+const temporarySnapshotLimit = 8 * 1024 * 1024;
 const safeHash = (a, b) => /^[a-f0-9]{64}$/.test(a || '') && /^[a-f0-9]{64}$/.test(b || '') &&
   timingSafeEqual(Buffer.from(a, 'hex'), Buffer.from(b, 'hex'));
 
@@ -33,6 +36,9 @@ export class ReviewRoomDO extends DurableObject {
     ctx.blockConcurrencyWhile(async () => {
       const sql = ctx.storage.sql;
       sql.exec(schema + snapshotSchema);
+      if (!sql.exec('PRAGMA table_info(sessions)').toArray().some(column => column.name === 'owner_id')) {
+        sql.exec('ALTER TABLE sessions ADD COLUMN owner_id TEXT');
+      }
       this.sql = sql;
       this.canvas = createCanvasStore(ctx.storage);
       sql.exec(`
@@ -69,44 +75,95 @@ export class ReviewRoomDO extends DurableObject {
           }
           return { ...row, payload: JSON.stringify(payload) };
         }),
-        readImage: (id, noteId) => this.assets.read(id, noteId) ??
-          sql.exec('SELECT data FROM snapshots WHERE id = ? AND note_id = ?', id, noteId).toArray()[0]?.data,
+        readImage: (id, noteId) => {
+          if (this.temporary) {
+            const image = this.temporary.images.get(id);
+            return image?.noteId === noteId ? image.bytes : undefined;
+          }
+          return this.assets.read(id, noteId) ??
+            sql.exec('SELECT data FROM snapshots WHERE id = ? AND note_id = ?', id, noteId).toArray()[0]?.data;
+        },
         readAsset: (id, noteId) => {
           const image = this.assets.meta(id);
           return image?.annotation_id === noteId ? image : undefined;
         },
-        write: (owner, payload, image, deletedNoteId) => ctx.storage.transactionSync(() => {
-          if (image) this.assets.write({ ...image, kind: image.kind === 'before' ? 'context' : 'session_snapshot' });
-          if (deletedNoteId) {
-            this.assets.remove(deletedNoteId);
-            sql.exec('DELETE FROM snapshots WHERE note_id = ?', deletedNoteId);
-          }
+        write: (owner, payload, image, deletedNoteId) => {
           const { notes, ...next } = JSON.parse(payload);
-          const previous = this.store.current();
-          if (deletedNoteId) sql.exec('DELETE FROM annotations WHERE annotation_id = ?', deletedNoteId);
-          const old = new Map(previous?.notes.map((note, index) => [note.id, { note, index }]));
-          notes.forEach((note, index) => {
-            const saved = old.get(note.id);
-            if (!saved || saved.index !== index || JSON.stringify(saved.note) !== JSON.stringify(note)) saveAnnotation(note, index);
+          if (this.temporary && !next.notebook) return this.writeTemporaryImage(image, deletedNoteId);
+          ctx.storage.transactionSync(() => {
+            if (this.temporary) for (const snapshot of this.temporary.images.values()) this.saveImage(snapshot);
+            if (image) this.saveImage(image);
+            if (deletedNoteId) {
+              this.assets.remove(deletedNoteId);
+              sql.exec('DELETE FROM snapshots WHERE note_id = ?', deletedNoteId);
+              sql.exec('DELETE FROM annotations WHERE annotation_id = ?', deletedNoteId);
+            }
+            const previous = this.temporary ? undefined : this.store.current();
+            const old = new Map(previous?.notes.map((note, index) => [note.id, { note, index }]));
+            notes.forEach((note, index) => {
+              const saved = old.get(note.id);
+              if (!saved || saved.index !== index || JSON.stringify(saved.note) !== JSON.stringify(note)) saveAnnotation(note, index);
+            });
+            if (next.notebook) {
+              const now = Date.now();
+              if (previous?.guest && previous.guest !== next.guest) {
+                sql.exec('UPDATE share_links SET revoked_at = ? WHERE share_slug = ?', now, previous.guest);
+              }
+              if (next.guest) {
+                sql.exec(`INSERT INTO share_links (share_slug, created_at, expires_at) VALUES (?, ?, ?)
+                  ON CONFLICT(share_slug) DO UPDATE SET expires_at = excluded.expires_at`, next.guest, now, next.guestExpiresAt);
+              }
+              this.kv.put('notebookRevision', (this.kv.get('notebookRevision') || 0) + 1);
+              this.kv.put('notebookUpdatedAt', now);
+            }
+            sql.exec('INSERT INTO sessions (owner, payload) VALUES (?, ?) ON CONFLICT(owner) DO UPDATE SET payload = excluded.payload',
+              owner, JSON.stringify(next));
           });
-          if (next.notebook) {
-            const now = Date.now();
-            if (previous?.guest && previous.guest !== next.guest) {
-              sql.exec('UPDATE share_links SET revoked_at = ? WHERE share_slug = ?', now, previous.guest);
-            }
-            if (next.guest) {
-              sql.exec(`INSERT INTO share_links (share_slug, created_at, expires_at) VALUES (?, ?, ?)
-                ON CONFLICT(share_slug) DO UPDATE SET expires_at = excluded.expires_at`, next.guest, now, next.guestExpiresAt);
-            }
-            this.kv.put('notebookRevision', (this.kv.get('notebookRevision') || 0) + 1);
-            this.kv.put('notebookUpdatedAt', now);
-          }
-          sql.exec('INSERT INTO sessions (owner, payload) VALUES (?, ?) ON CONFLICT(owner) DO UPDATE SET payload = excluded.payload',
-            owner, JSON.stringify(next));
-        })
+        }
       }, () => this.roomId + randomBytes(18).toString('base64url'));
       this.roomId = this.store.current()?.owner.slice(0, 32);
     });
+  }
+
+  saveImage(image) {
+    this.assets.write({ ...image, kind: image.kind === 'before' ? 'context' : 'session_snapshot' });
+  }
+
+  writeTemporaryImage(image, deletedNoteId) {
+    const { images } = this.temporary;
+    if (image) {
+      const previous = images.get(image.id);
+      if (previous && (previous.noteId !== image.noteId || previous.kind !== image.kind ||
+          !previous.bytes.equals(image.bytes))) throw new ReviewError(409, 'This screenshot ID is already in use.');
+      const used = [...images.values()].reduce((sum, snapshot) => sum + snapshot.bytes.length, 0);
+      if (!previous && used + image.bytes.length > temporarySnapshotLimit) {
+        throw new ReviewError(507, 'This temporary notebook has reached its snapshot limit. Sign in to keep working.');
+      }
+      images.set(image.id, image);
+    }
+    if (deletedNoteId) {
+      for (const [id, snapshot] of images) if (snapshot.noteId === deletedNoteId) images.delete(id);
+    }
+  }
+
+  stopTemporary(expired = false) {
+    const temporary = this.temporary;
+    if (!temporary) return;
+    this.temporary = undefined;
+    clearTimeout(temporary.timer);
+    if (expired) {
+      this.purged = true;
+      this.store = createStore({ sessions: () => [] });
+    }
+    for (const [socket, role] of temporary.sockets) {
+      if (role === 'bridge') this.relay.disconnect(socket);
+      socket.close(expired ? 4012 : 1001, expired ? 'Temporary notebook expired' : 'Notebook saved');
+    }
+  }
+
+  sockets(role) {
+    if (!this.temporary) return this.ctx.getWebSockets(role);
+    return [...this.temporary.sockets].filter(([, tag]) => !role || tag === role).map(([socket]) => socket);
   }
 
   send(socket, message) {
@@ -116,6 +173,10 @@ export class ReviewRoomDO extends DurableObject {
   }
 
   broadcast(message = changed, role) {
+    if (this.temporary) {
+      if (role !== 'guest') for (const socket of this.sockets('owner')) this.send(socket, message);
+      return;
+    }
     if (message === changed && this.store.current()?.notebook) this.syncNotebook();
     for (const socket of this.ctx.getWebSockets()) {
       const data = socket.deserializeAttachment();
@@ -138,6 +199,7 @@ export class ReviewRoomDO extends DurableObject {
     if (request.headers.get('Upgrade')?.toLowerCase() !== 'websocket') return reply(null, 426);
     const session = this.store.current();
     let role, key;
+    const protocol = request.headers.get('Sec-WebSocket-Protocol');
     if (path.startsWith('/relay/')) {
       if (!session?.local || path !== '/relay/' + session.previewId || bearer(request) !== session.owner) return reply(null, 401);
       role = 'bridge';
@@ -154,10 +216,32 @@ export class ReviewRoomDO extends DurableObject {
         return error ? failure(error) : reply(null, 401);
       }
       role = key === session.owner ? 'owner' : 'guest';
-      if (this.ctx.getWebSockets(role).length >= 32) return reply(null, 429);
+      if (role === 'owner') {
+        try { this.requireOwner(request); } catch (error) { return failure(error); }
+      }
+      if (this.sockets(role).length >= 32) return reply(null, 429);
     }
 
     const [client, socket] = Object.values(new WebSocketPair());
+    const temporary = this.temporary;
+    if (temporary) {
+      // Keep transient review state live with ordinary sockets. Hibernation discards JS state.
+      socket.accept();
+      temporary.sockets.set(socket, role);
+      if (role === 'bridge') socket.addEventListener('message', event => this.relay.receive(socket, event.data));
+      socket.addEventListener('close', () => {
+        temporary.sockets.delete(socket);
+        if (role === 'bridge') {
+          this.relay.disconnect(socket);
+          if (this.temporary === temporary) this.broadcast();
+        }
+      });
+      socket.addEventListener('error', () => socket.close(1011));
+      this.send(socket, '{"type":"ready"}');
+      if (role === 'bridge') this.broadcast();
+      return new Response(null, { status: 101, webSocket: client,
+        ...(protocol === 'sitenote' ? { headers: { 'Sec-WebSocket-Protocol': protocol } } : {}) });
+    }
     const id = crypto.randomUUID();
     this.ctx.acceptWebSocket(socket, [role]);
     const sessionId = role !== 'bridge' && this.trackSession(request, role);
@@ -178,7 +262,8 @@ export class ReviewRoomDO extends DurableObject {
       this.kv.delete('packetPending');
       this.ctx.waitUntil(this.scheduleAlarm());
     }
-    return new Response(null, { status: 101, webSocket: client });
+    return new Response(null, { status: 101, webSocket: client,
+      ...(protocol === 'sitenote' ? { headers: { 'Sec-WebSocket-Protocol': protocol } } : {}) });
   }
 
   webSocketMessage(socket, message) {
@@ -285,6 +370,7 @@ export class ReviewRoomDO extends DurableObject {
       mode: session.mode,
       notes: session.notes.map(publicNote),
       role,
+      ...(this.temporary ? { temporary: true } : {}),
       draftId: digest(session[role]),
       ...(session.notebook ? { notebookId: this.roomId, sessions: this.sessionHistory(), canvasEnabled: true,
         ...(role === 'owner' ? { storageBytes: this.assets.used(), rawSource: session.notebook.raw_source } : {}) } : {}),
@@ -310,11 +396,30 @@ export class ReviewRoomDO extends DurableObject {
     socket.close(error.code === 'LINK_REVOKED' ? 4010 : 4011, error.code);
   }
 
-  authenticate(key, developerOnly = false) {
+  ownerId() { return this.sql.exec('SELECT owner_id FROM sessions LIMIT 1').toArray()[0]?.owner_id ?? null; }
+
+  requireOwner(request) {
+    const ownerId = this.ownerId();
+    if (!ownerId) return;
+    const userId = request.headers.get(userHeader);
+    if (!userId) throw Object.assign(new ReviewError(401, 'Sign in to open this notebook.'), { code: 'SIGN_IN_REQUIRED' });
+    if (ownerId !== userId) throw invalidLink();
+  }
+
+  requireClientAccount(request, action) {
+    const config = authConfig(this.env, new URL(request.url));
+    if (action !== 'end' && config.mode !== 'local') requireUser(request.headers.get(userHeader), config);
+  }
+
+  authenticate(request, developerOnly = false) {
     if (this.purged) throw invalidLink();
     const current = this.store.current();
     if (!current?.notebook) throw invalidLink();
-    const owner = key === current.owner || (devKeyPattern.test(key || '') && safeHash(devHash(key), current.notebook.dev_key_hash));
+    const key = bearer(request);
+    const ownerId = this.ownerId();
+    const owner = ownerId ? request.headers.get(userHeader) === ownerId ||
+      safeHash(request.headers.get(agentHeader), current.notebook.dev_key_hash) :
+      key === current.owner || (devKeyPattern.test(key || '') && safeHash(devHash(key), current.notebook.dev_key_hash));
     if (owner) return { session: current, role: 'owner' };
     if (!developerOnly && this.store.find(key) === current) return { session: current, role: 'guest' };
     if (!developerOnly) {
@@ -342,7 +447,7 @@ export class ReviewRoomDO extends DurableObject {
     this.syncedRevision = revision;
     const registry = developerRegistry(this.env, session.notebook.dev_key_hash);
     this.syncing = registry.fetch('https://notebook.internal/_sync', { method: 'POST',
-      body: JSON.stringify({ id: this.roomId, metadata: this.notebookMetadata(session) })
+      body: JSON.stringify({ id: this.roomId, metadata: this.notebookMetadata(session), ownerId: this.ownerId() })
     }).then(response => {
       if (!response.ok) throw Error('Registry sync failed');
     }).catch(() => { if (this.syncedRevision === revision) this.syncedRevision = undefined; });
@@ -373,7 +478,7 @@ export class ReviewRoomDO extends DurableObject {
     return this.sql.exec('SELECT * FROM notebook_sessions ORDER BY started_at DESC LIMIT 200').toArray();
   }
 
-  async manage(id, action, { hash, owner, input, raw, fields, manifest }) {
+  async manage(id, action, { hash, owner, ownerId = null, input, raw, fields, manifest, clientReview }) {
     if (this.purged) {
       if (action === 'purge') {
         await this.purging;
@@ -383,7 +488,7 @@ export class ReviewRoomDO extends DurableObject {
     }
     let session = this.store.current();
     if (!safeHash(hash, hash) || (session && this.roomId !== id)) throw invalidLink();
-    if (session?.notebook && !safeHash(hash, session.notebook.dev_key_hash)) throw invalidLink();
+    if (session?.notebook && (this.ownerId() !== ownerId || !safeHash(hash, session.notebook.dev_key_hash))) throw invalidLink();
     if (action === 'purge') {
       if (!session) return json({ deleted: true });
       if (!session.notebook) throw invalidLink();
@@ -396,14 +501,26 @@ export class ReviewRoomDO extends DurableObject {
     if (action === 'create') {
       if (!session) {
         this.roomId = id;
-        this.store.create({ ...input, notebook: { ...fields, dev_key_hash: hash }, linkTtl: DEFAULT_LINK_TTL_MS });
+        this.ctx.storage.transactionSync(() => {
+          this.store.create({ ...input, notebook: { ...fields, dev_key_hash: hash }, linkTtl: DEFAULT_LINK_TTL_MS });
+          this.sql.exec('UPDATE sessions SET owner_id = ?', ownerId);
+        });
         session = this.store.current();
         this.ctx.waitUntil(this.scheduleAlarm());
       } else if (!session.notebook) throw invalidLink();
     } else if (action === 'import' && session?.owner === owner) {
       if (!session.notebook) {
-        const fields = notebookFields({ ...session, source: session.source || (session.local ? 'local' : 'url') });
-        session = this.store.updateNotebook(session, { ...fields, dev_key_hash: hash }, undefined, DEFAULT_LINK_TTL_MS);
+        const temporary = !!this.temporary;
+        if (temporary && !ownerId) throw invalidLink();
+        const promoteClientReview = temporary && clientReview === true;
+        const fields = notebookFields({ ...session, ...(promoteClientReview ? { mode: 'client' } : {}),
+          source: session.source || (session.local ? 'local' : 'url') });
+        this.ctx.storage.transactionSync(() => {
+          session = this.store.updateNotebook(session, { ...fields, dev_key_hash: hash }, undefined, DEFAULT_LINK_TTL_MS, promoteClientReview);
+          this.sql.exec('UPDATE sessions SET owner_id = ?', ownerId);
+        });
+        if (temporary) this.stopTemporary();
+        if (ownerId) for (const socket of this.ctx.getWebSockets('owner')) socket.close(4003, 'Notebook ownership updated');
         this.ctx.waitUntil(this.scheduleAlarm());
         this.broadcast();
       }
@@ -429,19 +546,20 @@ export class ReviewRoomDO extends DurableObject {
     if (method !== 'GET') requireSameHost(request);
     const body = method === 'POST' ? await readJson(request) : {};
     const credential = bearer(request);
-    const { session } = this.authenticate(credential, resource !== 'canvas');
+    const { session } = this.authenticate(request, resource !== 'canvas');
     if (resource === 'canvas' && !noteId && method === 'GET') {
       const route = new URL(request.url).searchParams.get('route');
       if (route !== null && !validRoute(route)) throw new ReviewError(400, 'Invalid preview route.');
       return json({ shapes: this.canvas.list(route === null ? undefined : routePath(route)) });
     }
-    if (devKeyPattern.test(credential || '')) this.trackSession(request, 'mcp', 'Agent');
+    if (request.headers.has(agentHeader) || devKeyPattern.test(credential || '')) this.trackSession(request, 'mcp', 'Agent');
     if (resource === 'launcher' && !noteId && method === 'GET') {
       return reply(launcher, 200, { 'Content-Type': 'application/octet-stream',
         'Content-Disposition': 'attachment; filename="sitenote-mcp.cjs"' });
     }
     if (resource === 'share-link' && !noteId && ['GET', 'POST'].includes(method)) {
       const type = method === 'GET' ? 'get' : body.action === 'regenerate' && body.confirm !== true ? '' : body.action;
+      if (method === 'POST') this.requireClientAccount(request, type);
       const next = this.store.notebookAccess(session, type, DEFAULT_LINK_TTL_MS, body.share_slug);
       if (next !== session) {
         this.broadcast();
@@ -460,6 +578,7 @@ export class ReviewRoomDO extends DurableObject {
         author_role: shape.author_role
       })) });
     if (resource === 'feedback' && noteId && method === 'POST') {
+      if (request.headers.has(agentHeader) && !['reply', 'resolve'].includes(action)) throw invalidLink();
       const note = session.notes.find(item => item.id === noteId);
       if (!note) throw new ReviewError(404, 'This review item could not be found.');
       if (action === 'repin') {
@@ -502,13 +621,19 @@ export class ReviewRoomDO extends DurableObject {
     try {
       if (parts[0] === '_notebook' && method === 'POST') return await this.manage(parts[1], parts[2], await readJson(request));
       if (this.purged) throw invalidLink();
-      if (parts[0] === '_create' && method === 'POST') {
+      if (['_create', '_temporary'].includes(parts[0]) && method === 'POST') {
         const input = creationInput(await readJson(request), url.host);
         const existing = this.store.current();
+        const temporary = parts[0] === '_temporary';
         if (existing && (!input.operationId || existing.creationId !== input.operationId)) {
           throw new ReviewError(409, 'This review ID is already in use.');
         }
+        if (existing && temporary !== !!this.temporary) throw new ReviewError(409, 'This review was already saved.');
         this.roomId ??= parts[1];
+        if (temporary) {
+          input.mode = 'solo';
+          this.temporary ??= { images: new Map(), sockets: new Map(), timer: setTimeout(() => this.stopTemporary(true), temporaryLifetime) };
+        }
         return json(this.store.create(input));
       }
       if (path === '/mcp') return await this.mcp(request);
@@ -525,7 +650,7 @@ export class ReviewRoomDO extends DurableObject {
             'Access-Control-Allow-Headers': 'Authorization, Content-Type, X-Content-SHA256', 'Access-Control-Allow-Methods': 'PUT' });
           if (method === 'PUT' && !stage) requireSameHost(request);
           const result = await this.assets.fetchAsset(request, parts.slice(4), () => {
-            const actor = this.authenticate(bearer(request));
+            const actor = this.authenticate(request);
             if (crossOrigin && (!stage || actor.role !== 'guest' || method !== 'PUT')) throw invalidLink();
             return actor;
           });
@@ -539,7 +664,10 @@ export class ReviewRoomDO extends DurableObject {
 
       if (parts[1] === 'rooms' && parts[3] === 'snapshots' && parts.length === 5 && ['GET', 'HEAD'].includes(method)) {
         const key = bearer(request);
-        const session = this.store.find(key);
+        const ownerId = this.ownerId();
+        const current = this.store.current();
+        const session = ownerId && request.headers.get(userHeader) === ownerId ? current : this.store.find(key);
+        if (session && key === session.owner) this.requireOwner(request);
         if (!session && this.guestError(key)) throw this.guestError(key);
         const image = session && parts[2] === this.roomId && this.store.snapshotBytes(session, parts[4]);
         if (!image) throw new ReviewError(404, 'This snapshot could not be found.');
@@ -574,6 +702,7 @@ export class ReviewRoomDO extends DurableObject {
       }
       if (parts[1] !== 'session' || !session) throw this.guestError(key) || invalidLink();
       const role = session.owner === key ? 'owner' : 'guest';
+      if (role === 'owner') this.requireOwner(request);
       const [resource, noteId, action, extra] = parts.slice(3);
       if (extra) throw invalidLink();
       if (method === 'GET' && !resource) {
@@ -591,6 +720,7 @@ export class ReviewRoomDO extends DurableObject {
       }
       if (method === 'POST' && resource === 'client-access' && !noteId) {
         if (role !== 'owner') throw new ReviewError(403, 'Only the developer can change access.');
+        this.requireClientAccount(request, body.action);
         const next = session.notebook
           ? this.store.notebookAccess(session, body.action === 'invite' ? 'renew' : body.action, DEFAULT_LINK_TTL_MS, body.guest)
           : this.store.setClientAccess(session, body.action, body.guest, body.expiresInDays);
@@ -636,6 +766,9 @@ export class ReviewRoomDO extends DurableObject {
   }
 
   developer(session, [resource, id, action, extra], method, body) {
+    if (resource === 'bridge' && method === 'GET' && !id && session.local) {
+      return json({ role: 'owner', previewId: session.previewId });
+    }
     const api = this.developerApi(session.owner);
     if (method === 'GET' && resource === 'notes' && action === 'snapshot' && extra) return json(api.snapshot(id, extra));
     if (method === 'GET' && resource === 'review' && !id) return json(api.review());

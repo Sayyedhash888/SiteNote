@@ -7,3 +7,7 @@ data.json.snapshots/
 
 /.wrangler/
 /src/bundles/
+/public/clerk.bundle.js
+/.env*
+!/.env.example
+/.dev.vars*

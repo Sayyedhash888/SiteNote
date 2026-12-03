@@ -5,10 +5,10 @@ import { encodeSnapshot } from './snapshot-encoding.js';
 const root = '/__sitenote_notebook/api/notebooks/';
 const pause = time => new Promise(resolve => setTimeout(resolve, time));
 
-export async function fetchNotebookAsset(notebookId, id, credential) {
+export async function fetchNotebookAsset(notebookId, id, credential, request = fetch) {
   const cached = await loadNotebookAsset(notebookId, id);
   if (cached) return cached;
-  const response = await fetch(root + notebookId + '/assets/' + encodeURIComponent(id), {
+  const response = await request(root + notebookId + '/assets/' + encodeURIComponent(id), {
     headers: { Authorization: 'Bearer ' + credential }, signal: AbortSignal.timeout(10000)
   });
   if (!response.ok || response.headers.get('Content-Type') !== 'image/webp') return;
@@ -64,7 +64,7 @@ async function cropFor(blob, pin) {
   } finally { bitmap.close(); }
 }
 
-export function notebookEvidence({ notebookId, credential, update, message, origin = '' }) {
+export function notebookEvidence({ notebookId, credential, update, message, origin = '', request = fetch }) {
   const pending = new Map();
   let draining;
   let stopped = false;
@@ -73,7 +73,7 @@ export function notebookEvidence({ notebookId, credential, update, message, orig
     const { id, noteId, kind, blob, dpr } = asset;
     const params = new URLSearchParams({ annotation_id: noteId, kind, dpr });
     const hash = await assetDigest(blob);
-    const response = await fetch(origin + root + notebookId + '/assets/' + id + '?' + params, {
+    const response = await request(origin + root + notebookId + '/assets/' + id + '?' + params, {
       method: 'PUT', headers: { 'Content-Type': 'image/webp', Authorization: 'Bearer ' + credential, 'X-Content-SHA256': hash },
       body: blob, signal: AbortSignal.timeout(20000)
     });

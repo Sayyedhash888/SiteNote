@@ -11,6 +11,7 @@ test('Browse commits persist drawings and notes atomically, isolate routes, and 
   let origin = process.env.SITENOTE_TEST_ORIGIN;
   if (!origin) {
     const worker = await unstable_dev('src/worker.js', { config: 'wrangler.jsonc', local: true, persist: false,
+      vars: { DISABLE_AUTH: 'true' },
       port: 0, inspect: false, logLevel: 'error', experimental: { disableExperimentalWarning: true, watch: false } });
     t.after(() => worker.stop());
     origin = 'http://' + worker.address + ':' + worker.port;

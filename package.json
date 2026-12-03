@@ -10,6 +10,7 @@
     "start": "node server.js",
     "test": "node --test test/*.test.cjs",
     "mcp": "node mcp-server.js",
+    "seed:clerk": "node scripts/seed-clerk.cjs",
     "deploy": "wrangler deploy",
     "dev:cf": "wrangler dev"
   },
@@ -18,6 +19,8 @@
   "license": "ISC",
   "type": "commonjs",
   "dependencies": {
+    "@clerk/backend": "^3.35.1",
+    "@clerk/clerk-js": "^6.50.0",
     "@modelcontextprotocol/sdk": "^1.32.2",
     "es-module-lexer": "^3.0.5",
     "esbuild": "^0.28.2",

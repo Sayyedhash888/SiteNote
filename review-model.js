@@ -348,7 +348,7 @@ function createStore(storage, credential = id) {
   }
 
   function setClientAccess(session, action, guest, expiresInDays) {
-    if (session.mode === 'solo') throw new ReviewError(403, 'Flight Deck does not issue client links.');
+    if (session.mode === 'solo') throw new ReviewError(403, 'Client links are available in Zephyr. Slate notebooks are private.');
     if (!['end', 'invite'].includes(action)) throw new ReviewError(400, 'Choose an access action.');
     if (guest !== (session.guest ?? null)) throw new ReviewError(409, 'The client link changed. Reopen invite settings and try again.');
     if (expiresInDays !== undefined && ![1, 7, 30].includes(expiresInDays)) throw new ReviewError(400, 'Choose a valid link expiry.');
@@ -364,7 +364,7 @@ function createStore(storage, credential = id) {
   }
 
   function notebookAccess(session, action, ttl, expected = session.guest) {
-    if (session.mode === 'solo') throw new ReviewError(403, 'Flight Deck does not issue client links.');
+    if (session.mode === 'solo') throw new ReviewError(403, 'Client links are available in Zephyr. Slate notebooks are private.');
     if (expected !== session.guest) throw new ReviewError(409, 'The client link changed. Reopen sharing and try again.');
     if (action === 'get' || (action === 'renew' && session.guest && !expired(session))) return session;
     if (!['renew', 'regenerate', 'extend', 'end'].includes(action)) throw new ReviewError(400, 'Choose an access action.');
@@ -385,8 +385,9 @@ function createStore(storage, credential = id) {
     return next;
   }
 
-  function updateNotebook(session, notebook, input, ttl) {
+  function updateNotebook(session, notebook, input, ttl, clientReview = false) {
     const next = { ...session, notebook: { created_at: session.notebook?.created_at || Date.now(), ...notebook } };
+    if (clientReview) Object.assign(next, { mode: 'client', guest: credential() });
     if (input) {
       Object.assign(next, { source: input.source, url: input.url, port: input.port, local: !input.url });
       if (next.local && (!session.local || session.source !== input.source || session.port !== input.port ||

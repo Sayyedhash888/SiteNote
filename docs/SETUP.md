@@ -9,7 +9,7 @@ npm install
 npm start
 ```
 
-Open [localhost:3000](http://localhost:3000). To develop against the Cloudflare runtime, run `npm run dev:cf` and open [127.0.0.1:8787](http://127.0.0.1:8787). The Worker supports managed notebooks, developer-key sync, and the notebook-level MCP launcher.
+Open [localhost:3000](http://localhost:3000). To develop against the Cloudflare runtime, configure Clerk or set `DISABLE_AUTH=true` in `.dev.vars`, run `npm run dev:cf`, and open [localhost:8787](http://localhost:8787). The Worker supports account-synced notebooks and the notebook-level MCP launcher. [Clerk setup and dev account](../README.md#set-up-clerk-on-cloudflare-workers)
 
 ## Connect a preview
 

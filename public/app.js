@@ -2,6 +2,16 @@ const $ = id => document.getElementById(id);
 const root = '/__sitenote_notebook';
 const reviewRoute = /^\/(owner|r)\/([^/]+)\/?$/.exec(location.pathname);
 const key = reviewRoute?.[2];
+const search = new URLSearchParams(location.search);
+const legacyLibrary = !reviewRoute && search.get('library') === 'legacy';
+const pendingCreateKey = 'sitenote.account.pending-notebook';
+let account, accountError;
+const accountReady = reviewRoute?.[1] === 'r' ? Promise.resolve() : import('./account.js').then(async module => {
+  account = module;
+  await account.ready;
+}).catch(error => { accountError = error; });
+const reviewFetch = (url, options) => account?.signedIn() && !legacyLibrary ? account.signedFetch(url, options) : fetch(url, options);
+const signedOut = () => account && account.mode !== 'local' && !account.signedIn();
 const localSnapshots = import('./local-snapshots.js');
 const reviewApi = '/api/session/' + encodeURIComponent(key || '');
 const notebookModules = import('./notebook-library.js');
@@ -70,7 +80,7 @@ async function api(path, body, method = 'POST', keepalive = false) {
   try {
     const json = body && JSON.stringify(body);
     const scoped = reviewSessionId ? { 'X-Review-Session': reviewSessionId } : {};
-    response = await fetch(root + path, body ? {
+    response = await reviewFetch(root + path, body ? {
       method, headers: { 'Content-Type': 'application/json', ...scoped },
       body: json, signal: AbortSignal.timeout(20000),
       ...(keepalive && new Blob([json]).size <= 60 * 1024 ? { keepalive: true } : {})
@@ -99,8 +109,12 @@ function updateCreateButton() {
   if ($('create-button').disabled) return;
   const match = notebooks?.syncLabel();
   const solo = $('create').elements.mode.value === 'solo';
-  $('create-button').firstChild.textContent = match ? (solo ? 'Resume Flight Deck' : 'Resume client review') :
-    (solo ? 'Create Flight Deck' : 'Create client review');
+  $('create-button').firstChild.textContent = legacyLibrary ? 'Open saved notebook' :
+    signedOut() ? (solo ? 'Start a temporary notebook' : 'Sign in to create a client link') :
+    (match ? 'Resume ' : 'Create ') + (solo ? 'Slate' : 'Zephyr');
+  $('temporary-home-note').hidden = !signedOut();
+  $('temporary-home-note').textContent = solo ? 'Temporary Slate notebooks aren’t saved. Sign in to keep your notebook or invite a client.' :
+    'Sign in to save your Zephyr notebook and create a link for your client.';
 }
 $('create').addEventListener('change', event => {
   if (['mode', 'source'].includes(event.target.name)) updateSource();
@@ -124,7 +138,7 @@ for (const id of ['name', 'url', 'port', 'note', 'feedback', 'reviewer-name']) {
   });
 }
 
-async function submitNotebook(extra = {}) {
+async function submitNotebook(extra = {}, openInvite = false) {
   if ($('create-button').disabled) return;
   const source = $('create').elements.source.value;
   const name = $('name').value.trim();
@@ -139,6 +153,7 @@ async function submitNotebook(extra = {}) {
     const { normalizeSource } = await notebookNormalization;
     const draft = notebooks.input();
     const existing = notebooks.matching().match;
+    if (legacyLibrary && !existing) throw Error('Open the account library to create a notebook.');
     const owner = notebooks.localOwner(existing);
     if (owner) {
       location.assign('/owner/' + encodeURIComponent(owner));
@@ -160,15 +175,20 @@ async function submitNotebook(extra = {}) {
     }
     const details = enabled ? { ...draft, ...extra } : { name, source, mode: $('create').elements.mode.value,
       ...(source === 'url' ? { url } : source === 'local' ? { port } : {}) };
+    if (signedOut() && details.mode === 'client') {
+      try { sessionStorage.setItem(pendingCreateKey, JSON.stringify({ ...details, folderLabel: $('folder-label').value })); } catch {}
+      account.startSignIn();
+      return;
+    }
     const signature = JSON.stringify(details);
     if (createRequest?.signature !== signature) createRequest = { signature, operationId: newId() };
     const result = enabled ? await notebooks.request('/api/notebooks/open-or-create', details, { idempotencyKey: createRequest.operationId }) :
-      await api('/api/sessions', { ...details, operationId: createRequest.operationId });
+      await api('/api/sessions', { ...details, ...(signedOut() ? { temporary: true } : {}), operationId: createRequest.operationId });
     if (enabled) {
       await notebooks.rememberFolder(result.notebook_id);
       notebooks.changed(result.notebook_id);
     }
-    location.assign('/owner/' + result.owner);
+    location.assign('/owner/' + result.owner + (openInvite && result.guest ? '?invite=1' : ''));
   } catch (error) {
     if (error.code === 'SOURCE_CONFLICT') notebooks.conflict(error.notebook, submitNotebook);
     else $('create-error').textContent = error.message;
@@ -181,6 +201,24 @@ $('create').onsubmit = event => {
   event.preventDefault();
   void submitNotebook();
 };
+
+function restorePendingNotebook() {
+  let pending;
+  try {
+    pending = JSON.parse(sessionStorage.getItem(pendingCreateKey));
+    sessionStorage.removeItem(pendingCreateKey);
+  } catch {}
+  if (!pending) return false;
+  $('name').value = pending.name || '';
+  $('create').elements.source.value = pending.source;
+  $('url').value = pending.url || '';
+  $('port').value = pending.port || '';
+  $('folder-label').value = pending.folderLabel || '';
+  $('create').elements.mode.value = signedOut() ? 'solo' : pending.mode;
+  updateSource();
+  updateCreateButton();
+  return true;
+}
 
 function node(tag, className, text) {
   const element = document.createElement(tag);
@@ -254,16 +292,16 @@ function snapshotFigure(label, snapshot, { strokes = [], text, textPosition, tex
     localSnapshots.then(async storage => {
       const cachedId = snapshot.bytes && state?.roomId ? state.roomId + '/' + snapshot.id : snapshot.id;
       let blob = snapshot.blob || snapshot.url ? storage.imageBlob(snapshot) : state?.notebookId
-        ? await (await notebookEvidenceModule).fetchNotebookAsset(state.notebookId, snapshot.id, key)
-        : await storage.loadSnapshot(cachedId);
+        ? await (await notebookEvidenceModule).fetchNotebookAsset(state.notebookId, snapshot.id, key, reviewFetch)
+        : state?.temporary ? undefined : await storage.loadSnapshot(cachedId);
       if (!blob && state?.roomId) {
-        const response = await fetch(root + '/api/rooms/' + encodeURIComponent(state.roomId) +
+        const response = await reviewFetch(root + '/api/rooms/' + encodeURIComponent(state.roomId) +
           '/snapshots/' + encodeURIComponent(snapshot.id), {
           headers: { Authorization: 'Bearer ' + key }, signal: AbortSignal.timeout(10000)
         });
         if (response.ok && response.headers.get('Content-Type') === 'image/webp') {
           blob = await response.blob();
-          void storage.cacheSnapshot(cachedId, blob);
+          if (!state.temporary) void storage.cacheSnapshot(cachedId, blob);
         }
       }
       if (!blob) throw Error('Snapshot unavailable.');
@@ -675,16 +713,20 @@ function persist(typing = false) {
   const annotations = clientReview ? [] : preview.draftAnnotations();
   const hiddenNotes = preview.hiddenNotes();
   const hasDraft = text || annotations.length || Object.keys(pending).length;
-  try {
-    if (Object.keys(pending).length || hiddenNotes.length || (!clientReview && hasDraft)) sessionStorage.setItem(draftKey, JSON.stringify({ text: clientReview ? '' : text, annotations, hiddenNotes, pending: Object.entries(pending).map(([name, draft]) => {
-      if (!draft.snapshot?.data) return [name, draft];
-      const { data, ...snapshot } = draft.snapshot;
-      return [name, { ...draft, snapshot }];
-    }) }));
-    else sessionStorage.removeItem(draftKey);
-    changeText($('draft-status'), hasDraft ? 'Draft kept in this tab' : '');
-  } catch {
-    changeText($('draft-status'), 'Draft kept until this page closes');
+  if (state.temporary) {
+    changeText($('draft-status'), hasDraft ? 'Draft kept until this page closes' : '');
+  } else {
+    try {
+      if (Object.keys(pending).length || hiddenNotes.length || (!clientReview && hasDraft)) sessionStorage.setItem(draftKey, JSON.stringify({ text: clientReview ? '' : text, annotations, hiddenNotes, pending: Object.entries(pending).map(([name, draft]) => {
+        if (!draft.snapshot?.data) return [name, draft];
+        const { data, ...snapshot } = draft.snapshot;
+        return [name, { ...draft, snapshot }];
+      }) }));
+      else sessionStorage.removeItem(draftKey);
+      changeText($('draft-status'), hasDraft ? 'Draft kept in this tab' : '');
+    } catch {
+      changeText($('draft-status'), 'Draft kept until this page closes');
+    }
   }
   $('note-length').textContent = text.length + ' / 500';
   clientReview?.update();
@@ -735,12 +777,13 @@ async function setupDrawing() {
   const { pinPosition } = await notebookEvidenceModule;
   clientReview = createClientReview({ preview, getCanvas: () => canvasEditor, getRoute: currentNotebookRoute,
     getText: () => $('note').value, clearText: setDraftText, storage: localSnapshots,
+    persistent: !state.temporary,
     saved: note => {
       if (note && state && !state.notes.some(item => item.id === note.id)) render({ ...state, notes: [...state.notes, note] });
       void refreshState();
     },
     author: () => state.role === 'guest' ? identity() : 'Dev',
-    label: () => state.mode === 'solo' ? 'Note saved' : 'Note saved & shared',
+    label: () => state.temporary ? 'Note added to temporary notebook' : state.mode === 'solo' ? 'Note saved' : 'Note saved & shared',
     onUnavailable: showReviewUnavailable, notify: statusMessage, managed: () => !!state.notebookId,
     capturePreview: (viewport, point) => state.local ? preview.takeSnapshot({ point }) : screenshots.canCapturePreview() &&
       screenshots.capturePreview(preview.frame, viewport, state.notebookId ? 'context' : 'legacy', point),
@@ -770,7 +813,7 @@ async function setupDrawing() {
     },
     load: async route => {
       if (!state.notebookId) return (await api(reviewApi + '/canvas?route=' + encodeURIComponent(route))).shapes;
-      const response = await fetch(root + '/api/notebooks/' + state.notebookId + '/canvas?route=' + encodeURIComponent(route),
+      const response = await reviewFetch(root + '/api/notebooks/' + state.notebookId + '/canvas?route=' + encodeURIComponent(route),
         { headers: { Authorization: 'Bearer ' + key }, signal: AbortSignal.timeout(8000) });
       if (!response.ok) throw Error('Could not open the drawing layer.');
       return (await response.json()).shapes;
@@ -789,6 +832,7 @@ window.addEventListener('keydown', event => {
 });
 function restoreDraft() {
   draftKey = 'scopeshield.draft.' + state.draftId;
+  if (state.temporary) { draftReady = true; persist(); return; }
   try {
     const saved = JSON.parse(sessionStorage.getItem(draftKey));
     if (saved) {
@@ -1074,7 +1118,23 @@ function renderClientAccess() {
     clientAccessTimer = setTimeout(renderClientAccess, Math.min(3600000, state.guestExpiresAt - Date.now()));
   }
 }
+async function promoteTemporaryNotebook(clientReview) {
+  if (signedOut()) { account.startSignIn(location.pathname, clientReview ? 'share' : 'save'); return; }
+  const share = $('share'), save = $('save-temporary-notebook');
+  if (share.disabled || save.disabled) return;
+  share.disabled = save.disabled = true;
+  try {
+    const library = await notebookInitialization;
+    const result = await library.request('/api/notebooks/import', { owner: key, clientReview });
+    location.replace(location.pathname + (clientReview && result.guest ? '?invite=1' : ''));
+  } catch (error) {
+    statusMessage(error.message);
+  } finally { share.disabled = save.disabled = false; }
+}
+
+$('save-temporary-notebook').onclick = () => void promoteTemporaryNotebook(false);
 $('share').onclick = () => {
+  if (state.temporary) { void promoteTemporaryNotebook(true); return; }
   $('share-dialog').showModal();
   renderClientAccess();
   $('share-hint').textContent = state.guest && ['127.0.0.1', 'localhost', '[::1]'].includes(location.hostname) ?
@@ -1124,6 +1184,7 @@ async function changeClientAccess(action, button) {
     notebooks?.changed(state.notebookId);
     (result.guest ? $('copy-link') : $('new-client-link')).focus();
   } catch (error) {
+    if (error.code === 'SIGN_IN_REQUIRED' && signedOut()) { account.startSignIn(location.pathname); return; }
     changeText($('share-hint'), error.message);
   } finally {
     changingClientAccess = button.disabled = false;
@@ -1229,7 +1290,7 @@ async function downloadPacket(version) {
   const retry = $('packet-retry');
   if (!version) changeText($('settings-data-status'), 'Preparing feedback packet…');
   try {
-    const response = await fetch(packetPath + (version ? '?version=' + version : ''), { signal: AbortSignal.timeout(90000) });
+    const response = await reviewFetch(packetPath + (version ? '?version=' + version : ''), { signal: AbortSignal.timeout(90000) });
     if (response.status === 204) {
       if (!version) changeText($('settings-data-status'), 'No feedback packet is available yet.');
       return;
@@ -1322,14 +1383,14 @@ function updateSettingsContext() {
   changeText($('settings-version'), state.siteNoteVersion ? 'SiteNote v' + state.siteNoteVersion : '');
   const shared = state.mode !== 'solo';
   if (shared) renderClientAccess();
-  $('settings-session-mode').textContent = shared ? 'Shared review' : 'Solo review';
+  $('settings-session-mode').textContent = shared ? 'Zephyr' : 'Slate';
   $('settings-storage-usage').hidden = !state.notebookId;
   $('settings-storage-usage').textContent = state.notebookId ? 'Shared screenshot storage ' +
     new Intl.NumberFormat(undefined, { maximumFractionDigits: 1, style: 'unit', unit: 'megabyte' }).format(state.storageBytes / 1000000) : '';
   $('settings-share-fields').hidden = !shared || !$('share-link').value;
   $('settings-share-link').value = shared ? $('share-link').value : '';
   $('settings-access').hidden = !shared;
-  $('settings-access-status').textContent = shared ? $('client-access-description').textContent : 'Solo reviews do not have a client link.';
+  $('settings-access-status').textContent = shared ? $('client-access-description').textContent : 'Slate notebooks are private.';
   $('settings-preview-status').textContent = $('preview-status').textContent;
   $('settings-preview-target').textContent = state.local
     ? (state.source === 'file' ? 'File / folder' : state.source === 'local' ? 'Localhost' : 'Local preview')
@@ -1406,9 +1467,12 @@ function render(next) {
       previous?.notes.some(item => item.id === note.id && item.status === note.status))) preview.showNote(undefined);
   $('project-title').textContent = state.name;
   $('project-title').title = state.name;
-  $('role-label').textContent = state.mode === 'solo' ? 'Flight Deck' : roleName(state.role);
+  $('role-label').textContent = state.mode === 'solo' ? 'Slate' : 'Zephyr · ' + roleName(state.role);
   $('project').hidden = false;
-  $('share').hidden = state.role !== 'owner' || state.mode === 'solo';
+  $('share').hidden = state.role !== 'owner' || (state.mode === 'solo' && !state.temporary);
+  $('share').lastChild.textContent = state.temporary ? (signedOut() ? 'Sign in for a client link' : 'Create client link') : 'Invite client';
+  $('temporary-review-note').hidden = !state.temporary;
+  $('save-temporary-notebook').textContent = signedOut() ? 'Sign in to save' : 'Save notebook';
   $('owner-settings-open').hidden = state.role !== 'owner' || reviewRoute?.[1] !== 'owner';
   if (state.role === 'owner') {
     if (state.notebookId) notebooks?.setActive(state.notebookId);
@@ -1452,6 +1516,20 @@ function render(next) {
     $('auto-packet-control').hidden = !developer || state.mode === 'solo';
     if (developer) {
       $('download-mcp-launcher').href = root + reviewApi + '/mcp-launcher';
+      $('download-mcp-launcher').onclick = async event => {
+        if (!account?.signedIn()) return;
+        event.preventDefault();
+        try {
+          const response = await reviewFetch(event.currentTarget.href, { signal: AbortSignal.timeout(10000) });
+          if (!response.ok) throw Error('Could not download the MCP launcher.');
+          const objectUrl = URL.createObjectURL(await response.blob());
+          const link = document.createElement('a');
+          link.href = objectUrl;
+          link.download = 'sitenote-mcp.cjs';
+          link.click();
+          setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+        } catch (error) { statusMessage(error.message); }
+      };
       updateMcpConfig();
       try { $('auto-packet').checked = localStorage.getItem(packetPreference()) !== 'false'; } catch {}
       startPendingPacket();
@@ -1473,7 +1551,7 @@ function render(next) {
     const notebookId = state.notebookId;
     evidenceReady = notebookEvidenceModule.then(({ notebookEvidence }) => {
       if (terminated) return;
-      evidenceSync = notebookEvidence({ notebookId, credential: key, update: refreshState, message: (text, retry) => {
+      evidenceSync = notebookEvidence({ notebookId, credential: key, request: reviewFetch, update: refreshState, message: (text, retry) => {
         $('asset-sync-status').textContent = text;
         $('asset-sync').hidden = !text || terminated;
         $('asset-sync-retry').hidden = !retry;
@@ -1614,7 +1692,7 @@ function repinNote(note) {
         const image = await preview.takeSnapshot();
         if (image) pin = await (await notebookEvidenceModule).pinWithPatch(pin, (await localSnapshots).imageBlob(image));
       }
-      const response = await fetch(root + '/api/notebooks/' + state.notebookId + '/feedback/' + note.id + '/repin',
+      const response = await reviewFetch(root + '/api/notebooks/' + state.notebookId + '/feedback/' + note.id + '/repin',
         { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + key },
           body: JSON.stringify({ version: note.version, pin }) });
       if (!response.ok) throw Error((await response.json()).error || 'Could not move the pin.');
@@ -1964,7 +2042,9 @@ function showReviewUnavailable(ended = false) {
   $('workspace').hidden = true;
   for (const id of ['project', 'share', 'client-presence', 'owner-settings-open']) $(id).hidden = true;
   $('connection').hidden = true;
-  sessionMessage(ended === 'LINK_EXPIRED' ? 'Client link expired' : ended === 'LINK_REVOKED' ? 'Client link revoked' : ended ? 'Client access ended' : 'Review link unavailable', ended ?
+  if (ended === 'TEMPORARY_EXPIRED') {
+    sessionMessage('Temporary notebook expired', 'Start a new review, or sign in to keep your next notebook.', false);
+  } else sessionMessage(ended === 'LINK_EXPIRED' ? 'Client link expired' : ended === 'LINK_REVOKED' ? 'Client link revoked' : ended ? 'Client access ended' : 'Review link unavailable', ended ?
     'Ask the developer for a new review link if you need to continue.' : 'Check the full link with the person who shared it.', false);
   $('home-link').focus({ preventScroll: true });
 }
@@ -1985,15 +2065,25 @@ async function refreshState() {
       await setupDrawing();
       restoreDraft();
       const scope = state.roomId + ':' + state.draftId + ':' + reviewSessionId;
-      try { sessionStorage.setItem('sitenote.expired.' + key + ':scope', scope); } catch {}
+      if (!state.temporary) try { sessionStorage.setItem('sitenote.expired.' + key + ':scope', scope); } catch {}
       void clientReview?.start(scope);
+      void connect();
+      const intent = state.temporary && account?.signedIn() && account.takeTemporaryIntent();
+      if (intent) void promoteTemporaryNotebook(intent === 'share');
+      else if (search.get('invite') === '1' && state.role === 'owner' && state.guest) {
+        search.delete('invite');
+        history.replaceState(null, '', location.pathname);
+        $('share').click();
+      }
     }
     void canvasEditor?.refresh();
     const live = socket?.readyState === WebSocket.OPEN;
     connection(live ? 'Live' : navigator.onLine ? 'Connecting' : 'Offline', live);
   } catch (error) {
     if (terminated) return;
-    if ([401, 403, 404, 410].includes(error?.status)) {
+    if (error.code === 'SIGN_IN_REQUIRED' && account && !account.signedIn()) {
+      account.showSignIn(accountError?.message);
+    } else if ([401, 403, 404, 410].includes(error?.status)) {
       showReviewUnavailable(error.code || (error.status === 401 || error.status === 403));
     } else {
       connection('Offline');
@@ -2005,15 +2095,24 @@ async function refreshState() {
     if (queued) { queued = false; refreshState(); }
   }
 }
-function connect() {
-  if (terminated || (socket && socket.readyState <= WebSocket.OPEN)) return;
+let connecting = false;
+async function connect() {
+  if (!state || terminated || connecting || (socket && socket.readyState <= WebSocket.OPEN)) return;
   clearTimeout(reconnect);
-  if (state) refreshState();
+  let token;
+  connecting = true;
+  try { token = await account?.getToken(); }
+  catch {
+    connection('Reconnecting');
+    reconnect = setTimeout(connect, wait);
+    return;
+  } finally { connecting = false; }
+  if (terminated) return;
   const url = new URL(root + '/live', location.href);
   url.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
   url.searchParams.set('key', key);
   if (reviewSessionId) url.searchParams.set('sid', reviewSessionId);
-  socket = new WebSocket(url);
+  socket = token ? new WebSocket(url, ['sitenote', token]) : new WebSocket(url);
   socket.onmessage = event => {
     let message;
     try { message = JSON.parse(event.data); } catch { return; }
@@ -2039,14 +2138,16 @@ function connect() {
     }
     if (terminated) return;
     if (event.code === 4003) return showReviewUnavailable(true);
+    if (event.code === 4012) return showReviewUnavailable('TEMPORARY_EXPIRED');
     if ([4010, 4011].includes(event.code)) return showReviewUnavailable(event.code === 4010 ? 'LINK_REVOKED' : 'LINK_EXPIRED');
     connection('Reconnecting');
     reconnect = setTimeout(connect, wait);
     wait = Math.min(wait * 2, 12000);
   };
 }
-notebookInitialization = notebookModules.then(({ notebookLibrary }) => {
+notebookInitialization = Promise.all([notebookModules, accountReady]).then(([{ notebookLibrary }]) => {
   notebooks = notebookLibrary({ route: reviewRoute?.[1], ownerKey: reviewRoute?.[1] === 'owner' ? key : undefined,
+    account: legacyLibrary || account?.mode === 'local' ? undefined : account,
     update: source => { if (source) updateSource(); updateCreateButton(); },
     refresh: refreshState, notify: statusMessage, mcpChanged: () => { if (state?.role === 'owner') updateMcpConfig(); } });
   if (state?.role === 'owner') {
@@ -2055,14 +2156,41 @@ notebookInitialization = notebookModules.then(({ notebookLibrary }) => {
   }
   return notebooks;
 });
-$('retry-session').onclick = () => { refreshState(); connect(); };
-function startReview() {
-  if (!key) return;
+$('retry-session').onclick = () => { refreshState(); void connect(); };
+async function startReview() {
+  if (!key) {
+    $('home-loading').hidden = false;
+    await accountReady;
+    $('home-loading').hidden = true;
+    if (account?.signedIn()) {
+      if (account.resumeOwner()) return;
+      if (legacyLibrary) {
+        $('back-to-notebooks').hidden = false;
+        $('legacy-notebooks-help').hidden = false;
+        $('create-title').textContent = 'Open older notebooks';
+        $('create-title').parentElement.classList.add('legacy-start');
+      }
+      $('home').hidden = false;
+      if (!legacyLibrary && restorePendingNotebook()) void submitNotebook({}, true);
+    } else if (signedOut() && (['signin', 'signup'].includes(search.get('auth')) || legacyLibrary)) {
+      account.showSignIn(accountError?.message || (account.mode === 'unconfigured' ? 'SiteNote sign-in is not configured.' : undefined));
+    } else if (!account && accountError) {
+      sessionMessage('Could not load SiteNote', 'Reload the page to try again.', false);
+    } else {
+      $('home').hidden = false;
+      if (signedOut()) {
+        $('home-sign-in').hidden = false;
+        $('create').elements.mode.value = 'solo';
+        if (!restorePendingNotebook()) updateCreateButton();
+      }
+    }
+    return;
+  }
   $('home').hidden = true;
   sessionMessage('Opening your review…', 'Loading the preview and saved notes.', true);
   $('retry-session').hidden = true;
+  await accountReady;
   refreshState();
-  connect();
-  window.addEventListener('online', () => { refreshState(); connect(); });
+  window.addEventListener('online', () => { refreshState(); void connect(); });
   window.addEventListener('offline', () => connection('Offline'));
 }

@@ -1,5 +1,5 @@
 function createClientReview({ preview, send, storage, saved, onUnavailable, author, capturePreview, composite, onCaptureRequired,
-  getRoute, getCanvas, getText, clearText, label, managed, pinFor, notify }) {
+  getRoute, getCanvas, getText, clearText, label, managed, pinFor, notify, persistent = true }) {
   const $ = id => document.getElementById(id);
   const queue = new Map();
   let namespace, draftRoute, stopped, committing, drainPromise, recovered, statusTimer, status, warning = false;
@@ -48,6 +48,7 @@ function createClientReview({ preview, send, storage, saved, onUnavailable, auth
     }
   }
   function localSet(key, data, serialized) {
+    if (!persistent) return;
     try {
       if (data == null) localStorage.removeItem(key);
       else localStorage.setItem(key, serialized ?? JSON.stringify(data));
@@ -105,6 +106,7 @@ function createClientReview({ preview, send, storage, saved, onUnavailable, auth
     phase = phaseNames.browse;
   }
   async function remember(entry, remove = false) {
+    if (!persistent) return;
     try {
       const key = 'sitenote.pending:' + namespace + ':' + entry.id;
       if (remove) sessionStorage.removeItem(key);
@@ -213,7 +215,7 @@ function createClientReview({ preview, send, storage, saved, onUnavailable, auth
         } else {
           image = await composite(source, canvas, data, managed());
         }
-        body.snapshot = await (await storage).prepareSnapshot(image, managed());
+        body.snapshot = await (await storage).prepareSnapshot(image, managed(), persistent);
         body.canvas_composited = true;
       } catch { return false; }
       if (stopped) return false;
@@ -249,6 +251,7 @@ function createClientReview({ preview, send, storage, saved, onUnavailable, auth
 
   async function start(id) {
     namespace = id;
+    if (!persistent) { update(); return; }
     const stored = await (await storage).listPendingCommits(id).catch(() => []);
     for (const item of stored) queue.set(item.id, item);
     try {
@@ -345,7 +348,7 @@ function createClientReview({ preview, send, storage, saved, onUnavailable, auth
     if (getText().trim()) legacy.textAnnotations.push({ text: getText().trim(), position: [5, 8] });
     // The expired invitation may no longer be able to load the underlying site.
     const image = await composite(null, canvas, legacy, managed());
-    return { ...(await (await storage).prepareSnapshot(image, managed())), markupOnly: true };
+    return { ...(await (await storage).prepareSnapshot(image, managed(), persistent)), markupOnly: true };
   }
   discard.onclick = () => discardDraft();
   share.onclick = () => void transitionToBrowse();

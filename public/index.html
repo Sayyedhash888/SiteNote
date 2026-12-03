@@ -36,7 +36,23 @@
     <symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/></symbol>
     <symbol id="i-terminal" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m7 9 3 3-3 3m6 0h4"/></symbol>
     <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 18V6a1 1 0 0 1 1-1h5l2 2h9a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1Z"/></symbol>
-    <symbol id="i-flight" viewBox="0 0 24 24"><path d="m3 10 18-6-6 17-4-8-8-3zm8 3 10-9"/></symbol>
+    <symbol id="i-zephyr" viewBox="0 0 24 24">
+      <g fill="none" stroke="#000000" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M2 9 L8.5 11.5 L10.5 3 L14 10 L17.5 7.5 L22 9.5 L17 11.5 L12 20 L6.5 14.5 Z"/>
+        <path d="M8.5 11.5 L14 10"/>
+        <path d="M8.5 11.5 L12 20"/>
+        <path d="M14 10 L17 11.5"/>
+      </g>
+    </symbol>
+    <symbol id="i-slate" viewBox="0 0 24 24">
+      <g fill="none" stroke="#000000" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M5 3 H15 L19 7 V21 H9 L5 17 Z"/>
+        <path d="M15 3 V7 H19"/>
+        <path d="M5 17 H9 V21"/>
+        <path d="M8.5 11 H14.5"/>
+        <path d="M8.5 14.5 H15.5"/>
+      </g>
+    </symbol>
     <symbol id="i-cursor" viewBox="0 0 24 24"><path d="m6 4 13 9-6 1-3 6z"/></symbol>
     <symbol id="i-pen" viewBox="0 0 24 24"><path d="m5 19 1-4L17 4l3 3L9 18zm9-12 3 3m-13 11h10"/></symbol>
     <symbol id="i-text" viewBox="0 0 24 24"><path d="M5 7V4h14v3M12 4v16m-4 0h8"/></symbol>
@@ -61,6 +77,9 @@
       </a>
       <div class="project" id="project" hidden><span id="project-title"></span><span class="role" id="role-label"></span></div>
       <div class="header-actions">
+        <a class="button" id="home-sign-in" href="/?auth=signin" hidden>Sign in</a>
+        <a class="button" id="back-to-notebooks" href="/" hidden>My notebooks</a>
+        <div id="account-button" hidden></div>
         <button id="developer-sync" class="button" type="button" hidden>Developer Key / Sync</button>
         <button id="mcp-connection" class="button" type="button" hidden>MCP Ready</button>
         <span class="presence" id="client-presence" hidden></span><span class="connection" id="connection" role="status" hidden>Connecting</span>
@@ -71,7 +90,32 @@
   </header>
 
   <main id="main-content" tabindex="-1">
-    <section id="home" class="home">
+    <p id="home-loading" class="home-loading" role="status" hidden>Loading SiteNote…</p>
+    <section id="account-screen" class="account-screen" aria-label="SiteNote account" hidden>
+      <div class="account-panel">
+        <nav id="account-nav" class="account-nav" aria-label="Account access">
+          <a id="sign-in-link" href="/?auth=signin">Sign in</a>
+          <a id="sign-up-link" href="/?auth=signup">Create account</a>
+        </nav>
+        <div id="account-form"></div>
+        <div id="account-error" class="account-error" hidden>
+          <h1>Sign-in unavailable</h1>
+          <p id="account-status" role="status"></p>
+          <button id="account-retry" class="button" type="button">Try again</button>
+        </div>
+        <div class="account-skip">
+          <a id="account-skip" class="button" href="/" aria-describedby="account-skip-warning">Continue without signing in</a>
+          <p id="account-skip-warning">Temporary sessions aren’t saved. Sign in to keep your notebook and create client links.</p>
+        </div>
+      </div>
+      <div class="account-intro">
+        <h2>Website reviews,<br>in one place.</h2>
+        <p class="account-description">Mark up a live preview, share feedback, and compare the before and after.</p>
+        <div id="account-preview" aria-hidden="true"></div>
+        <p class="account-invite"><svg aria-hidden="true"><use href="#i-link"/></svg><span><strong>Invited to review?</strong> Open your invite link to leave feedback without an account.</span></p>
+      </div>
+    </section>
+    <section id="home" class="home" hidden>
       <div class="intro">
         <h1>Website feedback,<br><em>in context.</em></h1>
         <p>Mark up your preview, share feedback with a snapshot, and compare each fix in the same notebook.</p>
@@ -89,12 +133,14 @@
       </div>
       <section class="start" aria-labelledby="create-title">
         <h2 id="create-title">Start a notebook</h2>
+        <p id="temporary-home-note" class="hint" hidden></p>
+        <p id="legacy-notebooks-help" class="hint" hidden>Choose a saved notebook below, or use <strong>Developer Key / Sync</strong> to restore one from an older key.</p>
         <form id="create" novalidate>
           <fieldset class="source-field">
             <legend>Notebook mode</legend>
             <div class="source-options">
-              <label><input type="radio" name="mode" value="client" checked><span><svg aria-hidden="true"><use href="#i-notes"/></svg><strong>Client Review</strong><small>Invite a client to give feedback and approve fixes.</small></span></label>
-              <label><input type="radio" name="mode" value="solo"><span><svg aria-hidden="true"><use href="#i-flight"/></svg><strong>Flight Deck</strong><small>Private notes for you and your coding agent.</small></span></label>
+              <label><input type="radio" name="mode" value="client" checked><span><svg aria-hidden="true"><use href="#i-zephyr"/></svg><strong>Zephyr</strong><small>Invite a client to give feedback and approve fixes.</small></span></label>
+              <label><input type="radio" name="mode" value="solo"><span><svg aria-hidden="true"><use href="#i-slate"/></svg><strong>Slate</strong><small>Private notes for you and your coding agent.</small></span></label>
             </div>
           </fieldset>
           <div>
@@ -136,7 +182,7 @@
           <p class="hint" id="file-hint" hidden>After creating the notebook, use bridge setup to pick a file or enter a folder path.</p>
           <p class="error" id="create-error" role="alert"></p>
           <div id="notebook-conflict" class="notebook-conflict" hidden></div>
-          <button class="button dark create-button" id="create-button" type="submit">Create client review<svg aria-hidden="true"><use href="#i-arrow"/></svg></button>
+          <button class="button dark create-button" id="create-button" type="submit">Create Zephyr<svg aria-hidden="true"><use href="#i-arrow"/></svg></button>
           <p class="hint" id="notebook-match" role="status" hidden></p>
           <button class="button" id="notebook-archived" type="button" hidden>Archived notebooks</button>
         </form>
@@ -167,6 +213,10 @@
             <button class="button" id="toggle-notes" type="button" aria-controls="review-panel" aria-expanded="false"><svg aria-hidden="true"><use href="#i-notes"/></svg>Notes <span class="badge" id="notes-count" hidden>0</span></button>
             <button class="button icon-button" id="enter-fullscreen" type="button" aria-label="Fullscreen preview" title="Fullscreen preview (press F three times)"><svg aria-hidden="true"><use href="#i-fullscreen"/></svg></button>
           </div>
+        </div>
+        <div id="temporary-review-note" class="temporary-review-note" hidden>
+          <p>This temporary notebook is kept in memory and can expire.</p>
+          <button id="save-temporary-notebook" class="button" type="button">Sign in to save</button>
         </div>
         <div class="preview-stage">
           <div class="preview-wrap" id="preview-wrap">

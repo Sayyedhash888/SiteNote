@@ -6,8 +6,8 @@ SiteNote gives developers and reviewers a shared record of what needs to change 
 
 | Mode | Who uses it | How review works |
 | --- | --- | --- |
-| **Client Review** | A developer and a client or other reviewer | The developer sends a separate client invitation. The client leaves feedback, checks fixes, and approves or reopens them. |
-| **Flight Deck** | A developer working alone or with a coding agent | The developer keeps the notebook private, hands off tasks through MCP, and checks the results. |
+| **Zephyr** | A developer and a client or other reviewer | The developer sends a separate client invitation. The client leaves feedback, checks fixes, and approves or reopens them. |
+| **Slate** | A developer working alone or with a coding agent | The developer keeps the notebook private, hands off tasks through MCP, and checks the results. |
 
 Both modes support a public **Live URL**, a running **Localhost** app, and a local **File / folder**. Managed notebooks use **Developer Key / Sync** to bring the notebook list to another device. In a local Express installation, the **Project name** dropdown remembers developer reviews opened in that browser. [Preview setup](SETUP.md)
 
@@ -45,6 +45,6 @@ Saved drawings use percentages of the captured viewport. On supported relayed pa
 
 ## Review on your staging site
 
-Create a Client Review for the HTTPS staging URL. Under **Invite client → Review on your staging site**, copy the script tag to that site and share the separate widget invitation privately. The widget uses the guest credential in the invitation’s URL fragment and can attach page and element context to submitted notes. Use the notebook link to compare and approve fixes.
+Create a Zephyr notebook for the HTTPS staging URL. Under **Invite client → Review on your staging site**, copy the script tag to that site and share the separate widget invitation privately. The widget uses the guest credential in the invitation’s URL fragment and can attach page and element context to submitted notes. Use the notebook link to compare and approve fixes.
 
 The staging site’s content security policy must allow the script, API requests, and widget styles. Only the configured staging origin can submit widget notes. [Browser and capture troubleshooting](SETUP.md#troubleshooting)
