@@ -1,6 +1,6 @@
 import { box, caps, colors, defaultStyle, fractionalIndex, geometry, hitShape, normalizeStyle, rotatePoint,
   routePath, shapeKinds, simplify } from './canvas-engine.mjs';
-import { hatchDefinitions, hatchId, paintShapes } from './canvas-render.mjs';
+import { hatchDefinitions, hatchId, paintShapes, paintSketch } from './canvas-render.mjs';
 
 const tools = [
   ['browse', 'Browse', 'I'], ['select', 'Select', 'V', 'M4 8V4h4m8 0h4v4m0 8v4h-4M8 20H4v-4'],
@@ -840,14 +840,7 @@ export function createCanvasEditor({ wrap, dock, primary, preview, getRoute, get
 
   savedDrawings.onclick = () => {
     if (savedDrawings.hidden) return;
-    const sketch = document.getElementById('saved-drawings-canvas');
-    const { width, height } = base.values().next().value.anchor;
-    const ratio = Math.min(1, 1280 / Math.max(width, height));
-    sketch.width = Math.max(1, Math.round(width * ratio));
-    sketch.height = Math.max(1, Math.round(height * ratio));
-    const context = sketch.getContext('2d');
-    context.scale(sketch.width / width, sketch.height / height);
-    paintShapes(context, base, { width, height, scrollX: 0, scrollY: 0 });
+    paintSketch(document.getElementById('saved-drawings-canvas'), [...base.values()], base.values().next().value.anchor);
     document.getElementById('saved-drawings-dialog').showModal();
   };
 

@@ -214,6 +214,16 @@ export function paintShapes(ctx, shapes, view, pinPoint, dimmed = new Set()) {
   for (const shape of ordered) paintShape(ctx, shape, view, shapes, pinPoint, dimmed.has(shape.id) ? .3 : 1);
 }
 
+export function paintSketch(canvas, shapes, { width, height }, scroll) {
+  const ratio = Math.min(1, 1280 / Math.max(width, height));
+  canvas.width = Math.max(1, Math.round(width * ratio));
+  canvas.height = Math.max(1, Math.round(height * ratio));
+  const context = canvas.getContext('2d');
+  context.scale(canvas.width / width, canvas.height / height);
+  paintShapes(context, new Map(shapes.map(shape => [shape.id, shape])),
+    { width, height, scrollX: scroll?.x || 0, scrollY: scroll?.y || 0 });
+}
+
 export async function compositeEvidence(image, view, shapes, pinPositions, legacy, managed = true) {
   const { encodeSnapshot, webpDataUrl } = await import('./snapshot-encoding.js');
   const { imageBlob } = await import('./local-snapshots.js');

@@ -64,6 +64,7 @@ export function createCanvasStore(storage) {
     );
     CREATE INDEX IF NOT EXISTS idx_shapes_route ON canvas_shapes(route_path, deleted_at, z_index);
     CREATE TABLE IF NOT EXISTS canvas_commits (commit_id TEXT PRIMARY KEY, actor TEXT NOT NULL, payload_hash TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS canvas_note_sketches (commit_id TEXT PRIMARY KEY, shapes TEXT NOT NULL);
   `);
   const decode = (row, scope) => {
     const { shape_id: id, shape_type: type, props_json, anchor_json, ...fields } = row;
@@ -167,18 +168,26 @@ export function createCanvasStore(storage) {
       }
       detach(removed, before, after, pins, now, scope);
       sql.exec('INSERT INTO canvas_commits VALUES (?, ?, ?)', receiptId, actor, signature);
+      const sketch = body.snapshot === undefined ? [...touched].map(id => after.get(id)).filter(Boolean) : [];
+      if (sketch.length) sql.exec('INSERT INTO canvas_note_sketches VALUES (?, ?)', receiptId, JSON.stringify(sketch));
       // The existing note writer commits under the same synchronous SQLite transaction.
-      const result = save();
+      const result = save(sketch.length > 0);
       if (result.replayed) fail(409, 'This note request ID was already used.');
       return result;
     });
   }
-  function detachPin(note, notes, scope = '') {
+  function noteSketch(note, scope = '') {
+    if (!note?.hasCanvasSketch || !note.operation?.id) return;
+    const row = sql.exec('SELECT shapes FROM canvas_note_sketches WHERE commit_id = ?', storedId(scope, note.operation.id)).toArray()[0];
+    return row && JSON.parse(row.shapes);
+  }
+  function removeNote(note, notes, scope = '') {
+    if (note?.hasCanvasSketch) sql.exec('DELETE FROM canvas_note_sketches WHERE commit_id = ?', storedId(scope, note.operation.id));
     const pin = note?.livePin || note?.pin;
     if (!pin) return;
     const route = routePath(pin.route);
     const shapes = new Map(list(route, scope).map(shape => [shape.id, shape]));
     detach(new Set([note.id]), shapes, shapes, pinLocation(notes, route), Date.now(), scope);
   }
-  return { list, commit, detachPin };
+  return { list, commit, noteSketch, removeNote };
 }

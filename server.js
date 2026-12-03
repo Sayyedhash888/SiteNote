@@ -329,7 +329,7 @@ async function respondAi(req, res, result) {
 app.post('/api/session/:key/notes', review, (req, res) => {
   const sessionId = req.get('X-Review-Session');
   const reviewSessionId = /^[a-f0-9-]{36}$/i.test(sessionId || '') ? sessionId : undefined;
-  const save = () => store.add(req.review, req.role, req.body, { reviewSessionId });
+  const save = hasCanvasSketch => store.add(req.review, req.role, req.body, { reviewSessionId, hasCanvasSketch });
   if (req.body.canvas_ops !== undefined && req.get('Origin') && !sameHost(req.get('Origin'), req)) {
     throw new ReviewError(403, 'Open the notebook directly to make changes.');
   }
@@ -340,6 +340,12 @@ app.post('/api/session/:key/notes', review, (req, res) => {
   respond(res, result);
 });
 app.post('/api/session/:key/notes/:id/replies', review, (req, res) => respond(res, store.addReply(req.review, req.role, req.params.id, req.body)));
+app.get('/api/session/:key/notes/:id/sketch', review, (req, res) => {
+  const note = req.review.notes.find(item => item.id === req.params.id);
+  const shapes = store.canvas.noteSketch(note, roomId(req.review));
+  if (!shapes) throw new ReviewError(404, 'This note has no saved drawing.');
+  res.set('Cache-Control', 'private, no-store').json({ shapes });
+});
 app.post('/api/session/:key/notes/:id/ai', review, (req, res) => {
   if (req.role !== 'owner') throw new ReviewError(403, 'Only the developer can queue a note for AI.');
   return respondAi(req, res, store.requestAi(req.review, req.params.id, req.body));
@@ -352,7 +358,7 @@ app.delete('/api/session/:key/notes/:id', review, (req, res) => {
   const next = store.transactionSync(() => {
     const note = session.notes.find(item => item.id === id);
     if (note && note.version === version && (role === 'owner' || note.role === 'guest')) {
-      store.canvas.detachPin(note, session.notes, roomId(session));
+      store.canvas.removeNote(note, session.notes, roomId(session));
     }
     return store.deleteNote(session, id, version, role);
   });

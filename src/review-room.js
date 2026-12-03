@@ -734,11 +734,17 @@ export class ReviewRoomDO extends DurableObject {
       if (resource !== 'notes') throw invalidLink();
       if (method === 'POST' && !noteId) {
         const reviewSessionId = this.trackSession(request, role, body.author, body.pin);
-        const save = () => this.store.add(session, role, body, { reviewSessionId });
+        const save = hasCanvasSketch => this.store.add(session, role, body, { reviewSessionId, hasCanvasSketch });
         if (body.canvas_ops !== undefined && !session.notebook) throw new ReviewError(400, 'This review does not support canvas shapes.');
         const result = body.canvas_ops === undefined ? save() : this.canvas.commit(body, session, role, reviewSessionId, save);
         if (role === 'guest' && result.session) this.clearGuestDrafts();
         return this.respond(result, role === 'owner' && body.sendToAi === true ? 'queued' : undefined);
+      }
+      if (method === 'GET' && noteId && action === 'sketch') {
+        const note = session.notes.find(item => item.id === noteId);
+        const shapes = this.canvas.noteSketch(note);
+        if (!shapes) throw new ReviewError(404, 'This note has no saved drawing.');
+        return json({ shapes }, 200, privateHeaders);
       }
       if (method === 'POST' && noteId && action === 'replies') return this.respond(this.store.addReply(session, role, noteId, body));
       if (method === 'POST' && action === 'ai') {
@@ -750,7 +756,7 @@ export class ReviewRoomDO extends DurableObject {
         const file = session.notes.find(item => item.id === noteId);
         const next = this.ctx.storage.transactionSync(() => {
           if (session.notebook && file?.version === body.version && (role === 'owner' || file.role === 'guest')) {
-            this.canvas.detachPin(file, session.notes);
+            this.canvas.removeNote(file, session.notes);
           }
           return this.store.deleteNote(session, noteId, body.version, role);
         });

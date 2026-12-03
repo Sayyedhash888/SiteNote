@@ -448,7 +448,7 @@ function createStore(storage, credential = id) {
     return true;
   }
 
-  function add(session, role, data, { widget = false, reviewSessionId } = {}) {
+  function add(session, role, data, { widget = false, reviewSessionId, hasCanvasSketch = false } = {}) {
     const op = operation(data, role);
     const text = typeof data.text === 'string' ? data.text.trim() : '';
     if (!text || text.length > 500) throw new ReviewError(400, 'Enter a note between 1 and 500 characters.');
@@ -491,7 +491,8 @@ function createStore(storage, credential = id) {
     if (data.canvas_composited === true && !before?.image) throw new ReviewError(400, 'Attach the before WebP to share this markup.');
     const note = { id: noteId, text, strokes, textPosition, textAnnotations, anchor, viewport, before: before?.meta, status: 'open', author, role, replies: [], version: 1,
       created: new Date().toISOString(), history: [], operation: op, pin, sessionId: reviewSessionId,
-      ...(data.canvas_composited === true ? { canvasComposited: true } : {}) };
+      ...(data.canvas_composited === true ? { canvasComposited: true } : {}),
+      ...(hasCanvasSketch ? { hasCanvasSketch: true } : {}) };
     if (sendToAi) Object.assign(note, { aiRequestedAt: note.created, aiRequestId: op.id });
     const next = { ...session, notes: [...session.notes, note] };
     if (next.liveDraft && (role === 'guest' || next.liveDraft.role === role)) next.liveDraft = null;

@@ -99,6 +99,13 @@ test('local canvases commit with notes, survive restart and isolate identical ID
   const stored = await get(room(first.owner)).then(json);
   assert.equal(stored.canvasEnabled, true);
   assert.deepEqual(new Set(stored.notes.map(note => note.id)), new Set([earlier.note.id, results[0].note.id]));
+  const sketchPath = '/notes/' + results[0].note.id + '/sketch';
+  assert.equal(results[0].note.hasCanvasSketch, true);
+  assert.equal((await get(room(second.owner) + sketchPath)).status, 404);
+  for (const key of [first.owner, first.guest]) {
+    const { shapes } = await get(room(key) + sketchPath).then(json);
+    assert.deepEqual(shapes.map(shape => [shape.id, shape.x]), [[shape.id, 20]]);
+  }
   for (const [key, x] of [[first.guest, 20], [second.owner, 60]]) {
     const [saved] = (await canvas(key)).shapes;
     assert.equal(saved.id, shape.id);

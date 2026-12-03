@@ -7,6 +7,7 @@
 - The temporary notebook notice can be dismissed until the page reloads.
 - The signed-out homepage skips Clerk startup when there is no sign-in route or existing session to check.
 - Text can be dragged in Text mode, including by a move handle while typing. Saved Live URL drawings stay in Notes when the preview cannot track their page position.
+- Notes with drawings show their own saved sketch when automatic preview capture is unavailable.
 
 ## 0.4.3 - 2026-12-03
 

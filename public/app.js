@@ -246,15 +246,17 @@ function strokeOverlay(strokes, width, height) {
   }
   return overlay;
 }
-function snapshotFigure(label, snapshot, { strokes = [], text, textPosition, textAnnotations, viewport, thumbnail = false, pin, canvasComposited } = {}) {
+function snapshotFigure(label, snapshot, { id, strokes = [], text, textPosition, textAnnotations, viewport,
+  thumbnail = false, pin, canvasComposited, hasCanvasSketch } = {}) {
   const labels = textAnnotations?.length ? textAnnotations : textPosition ? [{ text, position: textPosition }] : [];
-  const hasMarkup = strokes.some(stroke => stroke.points?.length) || labels.length > 0;
+  const hasMarkup = hasCanvasSketch || strokes.some(stroke => stroke.points?.length) || labels.length > 0;
   if (!snapshot && !hasMarkup) return node('p', 'hint snapshot-notice', 'No snapshot was saved for this view.');
 
   const figure = node('figure', 'snapshot');
   figure.append(node('figcaption', '', snapshot ? `${label} · ${snapshot.viewport.width} × ${snapshot.viewport.height}` : label));
   const notice = node('p', 'hint snapshot-notice', snapshot ? 'Snapshot is unavailable.' : 'No snapshot was saved for this view.');
   figure.append(notice);
+  notice.hidden = !!snapshot || !!hasCanvasSketch;
   const container = node('div', 'snapshot-image');
   const { width, height } = snapshot || viewport || { width: 900, height: 550 };
   const imageHeight = thumbnail ? '90px' : snapshot?.blob || snapshot?.url ? '44dvh' : '55dvh';
@@ -276,6 +278,19 @@ function snapshotFigure(label, snapshot, { strokes = [], text, textPosition, tex
       const content = node('div', 'snapshot-sketch-content');
       content.append(...container.childNodes);
       container.append(content);
+      if (hasCanvasSketch) {
+        const canvas = node('canvas', 'note-canvas-sketch');
+        canvas.setAttribute('role', 'img');
+        canvas.setAttribute('aria-label', 'Drawing saved with this note');
+        content.prepend(canvas);
+        Promise.all([api(reviewApi + '/notes/' + encodeURIComponent(id) + '/sketch', undefined, 'GET'), import('./canvas-render.mjs')])
+          .then(([{ shapes }, { paintSketch }]) => paintSketch(canvas, shapes, viewport, pin?.scroll))
+          .catch(() => {
+            canvas.remove();
+            notice.textContent = 'Saved drawing is unavailable.';
+            notice.hidden = false;
+          });
+      }
     }
     container.style.width = `min(100%, 340px, calc(180px * ${width / height}))`;
     figure.append(container);
@@ -289,7 +304,6 @@ function snapshotFigure(label, snapshot, { strokes = [], text, textPosition, tex
     container.append(point);
   }
   if (snapshot) {
-    notice.hidden = true;
     localSnapshots.then(async storage => {
       const cachedId = snapshot.bytes && state?.roomId ? state.roomId + '/' + snapshot.id : snapshot.id;
       let blob = snapshot.blob || snapshot.url ? storage.imageBlob(snapshot) : state?.notebookId
@@ -336,7 +350,7 @@ function snapshotFigure(label, snapshot, { strokes = [], text, textPosition, tex
   return figure;
 }
 function comparison(container, note, after = note.after) {
-  container.replaceChildren(snapshotFigure('Before', note.before, note));
+  container.replaceChildren(snapshotFigure(!note.before && note.hasCanvasSketch ? 'Saved markup' : 'Before', note.before, note));
   if (after) container.append(snapshotFigure('After', after));
   if (note.before && after && !screenshots.matches(after.width, after.height, note.before)) {
     container.append(node('p', 'hint', 'The snapshots have different proportions. Each is shown at its original aspect ratio.'));
@@ -461,6 +475,9 @@ function renderNotes() {
       card.append(link);
     }
     const labels = (note.textAnnotations || []).map(label => label.text);
+    const hasMarkup = note.hasCanvasSketch || note.strokes.length || labels.length || note.textPosition;
+    const hasEvidence = note.before || note.after || hasMarkup;
+    const evidenceTitle = note.before || note.after ? 'Snapshot comparison' : 'Saved markup';
     if (labels.length && labels.join('\n') !== note.text) {
       const annotations = node('ul', 'note-annotations');
       for (const label of labels) annotations.append(node('li', '', label));
@@ -481,7 +498,8 @@ function renderNotes() {
       $('compare-note').textContent = note.text;
       comparison($('compare-body'), note, after);
       $('historical-actions').hidden = !note.pin;
-      $('repin-note').hidden = state.role !== 'owner';
+      $('repin-note').hidden = state.role !== 'owner' || !state.local;
+      $('compare-live').hidden = !preview.canSnapshot() && !screenshots.canCapturePreview();
       $('compare-live').textContent = 'Compare with live view';
       $('compare-live').onclick = () => void compareLiveNote(note);
       $('repin-note').onclick = () => repinNote(note);
@@ -495,9 +513,10 @@ function renderNotes() {
         if (pin.dom?.key && preview.focusTarget({ ...pin.dom, notebookPin: true })) {
           pulsePin(note.id);
         } else pulsePin(note.id);
-      } else compare('Historical snapshot', note.after);
+      } else if (hasEvidence) compare(evidenceTitle, note.after);
+      else statusMessage('SiteNote could not locate this pin in the current preview.');
     }
-    if (pin) {
+    if (pin && state.local) {
       const status = pin.route !== currentNotebookRoute() ? 'Other page · ' + pin.route :
         layoutMismatch(pin.viewport, preview.viewport()) ? 'Captured at ' + pin.viewport.width + '×' + pin.viewport.height :
           pinMatches.has(note.id) ? 'On current view' : 'Layout changed';
@@ -505,22 +524,25 @@ function renderNotes() {
       badge.dataset.pinStatus = note.id;
       card.append(badge, button('Locate pin', 'locate', openPin));
       if (pin.route !== currentNotebookRoute() && state.local) card.append(button('Open marked page', 'route', () => {
-        guardViewChange(() => { if (!preview.navigate(pin.route)) compare('Historical snapshot', note.after); });
+        guardViewChange(() => {
+          if (preview.navigate(pin.route)) return;
+          if (hasEvidence) compare(evidenceTitle, note.after);
+          else statusMessage('The marked page could not be opened.');
+        });
       }));
     }
-    const hasMarkup = note.strokes.length || labels.length || note.textPosition;
-    if (note.before || note.after || hasMarkup) {
+    if (hasEvidence) {
       const title = note.after ? 'Snapshot comparison' : note.before ? 'Before snapshot' : 'Saved markup';
       const view = button(note.after ? 'Compare snapshots' : note.before ? 'View snapshot' : 'View markup', 'view',
         () => compare(title, note.after));
       const thumbs = node('div', 'snapshot-thumbs');
       for (const [label, asset, markup] of [['Before', note.crop || note.before, note.crop ? {} : note], ['After', note.after, {}]]) {
-        if (!asset) continue;
-        const thumbnailKey = [note.id, label, asset.id].join(':');
+        if (!asset && (label !== 'Before' || !note.hasCanvasSketch)) continue;
+        const thumbnailKey = [note.id, label, asset?.id || 'sketch'].join(':');
         const thumb = existingThumbs.get(thumbnailKey) || node('div', 'snapshot-thumb');
         thumb.dataset.preview = thumbnailKey;
         if (!thumb.hasChildNodes()) {
-          const load = () => thumb.replaceChildren(snapshotFigure(label, asset, { ...markup, thumbnail: true }));
+          const load = () => thumb.replaceChildren(snapshotFigure(asset ? label : 'Saved markup', asset, { ...markup, thumbnail: true }));
           if (thumbnailObserver) {
             pendingThumbnails.set(thumb, load);
             thumbnailObserver.observe(thumb);
@@ -1660,7 +1682,7 @@ async function compareLiveNote(note) {
   dialog.close();
   try {
     const view = preview.clientView();
-    const image = state.local ? await preview.takeSnapshot() : await screenshots.capturePreview(preview.frame, view.viewport);
+    const image = preview.canSnapshot() ? await preview.takeSnapshot() : await screenshots.capturePreview(preview.frame, view.viewport);
     if (!image) throw Error('The current preview could not be captured.');
     const livePin = note.livePin || note.pin;
     if (livePin.route === currentNotebookRoute()) {

@@ -206,9 +206,12 @@ class NotebookInteractionTests(unittest.TestCase):
             return bounds["x"] + bounds["width"] / 2, bounds["y"] + bounds["height"] / 2
 
         desktop.goto(self.origin + "/owner/" + keys["owner"])
-        desktop.locator("#text-mode").click()
         canvas = desktop.locator(".shape-canvas")
+        desktop.locator("#marker").click()
+        expect(desktop.locator("#marker")).to_have_attribute("aria-pressed", "true")
         bounds = canvas.bounding_box()
+        mouse_drag(bounds["x"] + 650, bounds["y"] + 350, 100, 120)
+        desktop.locator("#text-mode").click()
         canvas.click(position={"x": 120, "y": 190})
         editor = desktop.get_by_role("textbox", name="Drawing text")
         editor.fill("Move this drawing text")
@@ -222,7 +225,8 @@ class NotebookInteractionTests(unittest.TestCase):
         expect(editor).to_be_hidden()
         desktop.locator("#client-batch-share").click()
         expect(desktop.locator("#notes-count")).to_have_text("1")
-        shape, = desktop.request.get(room + "/canvas", params={"route": "/text-move"}).json()["shapes"]
+        shapes = desktop.request.get(room + "/canvas", params={"route": "/text-move"}).json()["shapes"]
+        shape, = [shape for shape in shapes if shape["type"] == "text"]
         self.assertEqual(shape["props"]["text"], "Move this drawing text")
         self.assertAlmostEqual(shape["x"] * bounds["width"] / 100, 275, delta=4)
         self.assertAlmostEqual(shape["y"] * bounds["height"] / 100, 310, delta=4)
@@ -241,6 +245,27 @@ class NotebookInteractionTests(unittest.TestCase):
         desktop.get_by_role("button", name="View saved drawings").click()
         expect(desktop.get_by_role("dialog", name="Saved drawings")).to_be_visible()
         self.assertTrue(desktop.locator("#saved-drawings-canvas").evaluate(ink))
+        desktop.get_by_role("dialog", name="Saved drawings").get_by_role("button", name="Close").click()
+        card = desktop.locator(".note-card").filter(has_text="Move this drawing text")
+        expect(card.get_by_role("button", name="Locate pin")).to_have_count(0)
+        note = desktop.request.get(room).json()["notes"][0]
+        sketch_response = desktop.request.get(room + f"/notes/{note['id']}/sketch")
+        self.assertTrue(sketch_response.ok)
+        self.assertCountEqual([shape["type"] for shape in sketch_response.json()["shapes"]], ["draw", "text"])
+        expect(card.locator(".snapshot-thumb canvas")).to_be_visible()
+        card.get_by_role("button", name="View markup").click()
+        sketch = desktop.get_by_role("dialog", name="Saved markup").get_by_role("img", name="Drawing saved with this note")
+        expect(sketch).to_be_visible()
+        self.assertTrue(sketch.evaluate("""canvas => new Promise(resolve => {
+          const start = performance.now();
+          function rendered() {
+            const pixels = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data;
+            if (pixels.some((value, index) => index % 4 === 3 && value > 0)) return resolve(true);
+            if (performance.now() - start > 3000) return resolve(false);
+            requestAnimationFrame(rendered);
+          }
+          rendered();
+        })"""))
 
         phone.goto(self.origin + "/r/" + keys["guest"])
         phone.locator("#client-text").tap()

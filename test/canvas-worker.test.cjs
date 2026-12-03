@@ -102,6 +102,13 @@ test('Browse commits persist drawings and notes atomically, isolate routes, and 
   assert.equal(remaining.id, arrow.id);
   assert.equal(remaining.version, 2);
   assert.equal(remaining.props.endBinding, undefined);
+  const noSnapshot = await read(post(bodyFor([{ id: arrow.id, version: remaining.version, type: 'shape:patch',
+    shape: { ...remaining, x: 40 } }])));
+  assert.equal(noSnapshot.note.hasCanvasSketch, true);
+  await read(post(bodyFor([{ id: arrow.id, version: remaining.version + 1, type: 'shape:patch',
+    shape: { ...remaining, x: 70 } }])));
+  const { shapes: sketch } = await read(request('/api/session/' + owner + '/notes/' + noSnapshot.note.id + '/sketch'));
+  assert.deepEqual(sketch.map(shape => [shape.id, shape.x]), [[arrow.id, 40]]);
   assert.equal(remaining.props.end.length, 2);
   await read(request('/api/session/' + owner + '/client-access', { body: { action: 'end', guest } }));
   await read(post(bodyFor([])), 410);

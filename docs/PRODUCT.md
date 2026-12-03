@@ -16,7 +16,7 @@ Both modes support a public **Live URL**, a running **Localhost** app, and a loc
 1. Use **Browse** to navigate, scroll, or change the preview state.
 2. Use **Marker** or **Mark** to draw, or **Text** to place a label on the page. The desktop toolbar also offers **Shapes**, **Arrow**, and more drawing tools. Developers can choose **Add note** to type feedback in the notebook.
 3. Select **Share note** or return to **Browse** to commit the draft. Press **I** while focus is outside an editor to use the Browse shortcut. A clean draft creates no note.
-4. SiteNote automatically captures a before image where the preview supports it. If capture is unavailable, your markup and note still share. To include your own image, choose **Draft options → Add screenshot** before sharing. The same tab can restore drafts and retry pending saves when browser storage is available.
+4. SiteNote automatically captures a before image where the preview supports it. If capture is unavailable, the note shares with its own markup sketch. Older canvas drawings are available under **View saved drawings**. To include your own image, choose **Draft options → Add screenshot** before sharing. The same tab can restore drafts and retry pending saves when browser storage is available.
 
 Desktop developers can switch between **Fit** and **Mobile (390 px)**, reload the preview, or open the site in another tab. The fullscreen button moves the editing tools over the preview. Press **F** three times while focus is in the notebook to toggle it, or use **Esc** to exit. With a text label focused, arrow keys move it, **Enter** edits it, and **Delete** removes it.
 
