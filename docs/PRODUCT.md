@@ -16,7 +16,7 @@ Both modes support a public **Live URL**, a running **Localhost** app, and a loc
 1. Use **Browse** to navigate, scroll, or change the preview state.
 2. Use **Marker** or **Mark** to draw, or **Text** to place a label on the page. The desktop toolbar also offers **Shapes**, **Arrow**, and more drawing tools. Developers can choose **Add note** to type feedback in the notebook.
 3. Select **Share note** or return to **Browse** to commit the draft. Press **I** while focus is outside an editor to use the Browse shortcut. A clean draft creates no note.
-4. If automatic capture is unavailable, choose and crop a PNG, JPEG, or WebP screenshot of the marked view. The draft remains private until a before image is ready. The same tab can restore drafts and retry pending saves when browser storage is available.
+4. SiteNote automatically captures a before image where the preview supports it. If capture is unavailable, your markup and note still share. To include your own image, choose **Draft options → Add screenshot** before sharing. The same tab can restore drafts and retry pending saves when browser storage is available.
 
 Desktop developers can switch between **Fit** and **Mobile (390 px)**, reload the preview, or open the site in another tab. The fullscreen button moves the editing tools over the preview. Press **F** three times while focus is in the notebook to toggle it, or use **Esc** to exit. With a text label focused, arrow keys move it, **Enter** edits it, and **Delete** removes it.
 
@@ -48,3 +48,5 @@ Saved drawings use percentages of the captured viewport. On supported relayed pa
 Create a Zephyr notebook for the HTTPS staging URL. Under **Invite client → Review on your staging site**, copy the script tag to that site and share the separate widget invitation privately. The widget uses the guest credential in the invitation’s URL fragment and can attach page and element context to submitted notes. Use the notebook link to compare and approve fixes.
 
 The staging site’s content security policy must allow the script, API requests, and widget styles. Only the configured staging origin can submit widget notes. [Browser and capture troubleshooting](SETUP.md#troubleshooting)
+
+The generated widget tag includes `data-preview-capture`. This opts the page into automatic snapshots when it is framed by the SiteNote origin that serves the widget. Update an existing widget tag to enable iframe capture. The iframe continues to load directly from the staging site.

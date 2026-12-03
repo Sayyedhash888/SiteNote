@@ -237,8 +237,9 @@ class NotebookInteractionTests(unittest.TestCase):
         self.assertEqual(desktop.request.get(room + "/canvas").json()["shapes"], [])
         note_path = "/api/session/" + keys["owner"] + "/notes"
         screenshot = desktop.locator("#preview").screenshot()
-        tools.get_by_role("button", name="Browse").click()
-        expect(desktop.locator("#action-title")).to_have_text("Attach a before snapshot")
+        desktop.locator("#client-batch-options summary").click()
+        desktop.locator("#attach-note-image").click()
+        expect(desktop.locator("#action-title")).to_have_text("Add a screenshot")
         self.assertEqual(desktop.request.get(room + "/canvas").json()["shapes"], [])
         desktop.locator("#snapshot-file").set_input_files({"name": "preview.png", "mimeType": "image/png", "buffer": screenshot})
         desktop.locator("#apply-crop").click()
@@ -409,6 +410,8 @@ class NotebookInteractionTests(unittest.TestCase):
         page.locator("#focus-note").click()
         expect(page.locator("#note")).to_be_focused()
         page.locator("#note").fill("Check this view")
+        page.locator("#close-notes").click()
+        page.locator("#client-batch-options summary").click()
         page.locator("#attach-note-image").click()
         picker = page.locator("#snapshot-file")
         image = {"name": "preview.png", "mimeType": "image/png", "buffer": page.locator("#preview-empty-title").screenshot()}
@@ -421,7 +424,7 @@ class NotebookInteractionTests(unittest.TestCase):
         picker.set_input_files(image)
         expect(confirm).to_be_disabled()
         page.locator("#remove-image").click()
-        expect(confirm).to_have_text("Browse & share")
+        expect(confirm).to_have_text("Share with screenshot")
         expect(confirm).to_be_disabled()
 
     def test_client_switching_to_browse_saves_marker_and_text_notes_immediately(self):

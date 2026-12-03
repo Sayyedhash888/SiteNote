@@ -9,8 +9,6 @@ from pathlib import Path
 from uuid import uuid4
 
 from playwright.sync_api import expect, sync_playwright
-from notebook_041_ui import attach_screenshot
-
 
 class CanvasReviewTest(unittest.TestCase):
     def setUp(self):
@@ -225,43 +223,73 @@ class CanvasReviewTest(unittest.TestCase):
         self.owner.add_init_script("Object.defineProperty(window,'RestrictionTarget',{value:undefined})")
         self.open_party("owner", self.owner)
         expect(self.owner.locator("#role-label")).to_have_text("Slate")
-        before = self.owner.locator("#preview").screenshot()
         self.tool(self.owner, "draw")
         self.drag(self.owner, 70, 110, 200, 125)
-        self.assertEqual(
-            self.owner.evaluate("""() => {
-              const wrap = document.getElementById('preview-wrap');
-              wrap.classList.add('capturing-draft');
-              const vis = getComputedStyle(document.querySelector('.shape-canvas')).visibility;
-              wrap.classList.remove('capturing-draft');
-              return vis;
-            }"""),
-            "hidden",
-        )
         self.owner.locator("#viewport-size").select_option("mobile")
         expect(self.owner.get_by_role("dialog", name="Save & share current draft before switching?")).to_be_visible()
         self.owner.get_by_role("button", name="Cancel", exact=True).click()
         self.assertEqual(self.notes(), [])
         self.owner.locator("#viewport-size").select_option("mobile")
         self.owner.get_by_role("button", name="Save & Switch").click()
-        expect(self.owner.locator("#action-title")).to_have_text("Attach a before snapshot")
-        attach_screenshot(self.owner, before)
+        expect(self.owner.locator("#action-dialog")).to_be_hidden()
         expect(self.owner.locator("#viewport-size")).to_have_value("mobile")
         expect(self.owner.locator("#client-batch-message")).to_have_text("Note saved")
         self.assertEqual(len(self.notes()), 1)
         self.assertEqual(len(self.load_shapes("/example")), 1)
-        mobile_before = self.owner.locator("#preview").screenshot()
         self.owner.context.set_offline(True)
         self.tool(self.owner, "draw")
         self.drag(self.owner, 100, 260, 200, 290)
         self.tool(self.owner, "browse")
-        attach_screenshot(self.owner, mobile_before)
         expect(self.owner.locator("#client-batch-retry")).to_be_visible()
         self.assertEqual(len(self.notes()), 1)
         self.owner.context.set_offline(False)
         expect(self.owner.locator("#client-batch-message")).to_have_text("Note saved", timeout=10000)
         self.assertEqual(len(self.notes()), 2)
         self.assertEqual(self.errors, [])
+
+    def test_mobile_developer_dock_and_automatic_staging_snapshot(self):
+        self.notebook("live_url")
+        owner = self.browser.new_page(viewport={"width": 390, "height": 780}, has_touch=True, is_mobile=True)
+        self.addCleanup(owner.close)
+        target = "https://example.com/example"
+        widget = self.origin + "/sitenote-widget.js"
+        fixture = f"""<!doctype html><meta name="viewport" content="width=device-width">
+            <body style="background:#cc3333"><h1>Canvas preview fixture</h1>
+            <script src="{widget}" data-preview-capture></script>"""
+        widget_bundle = owner.request.get(widget).body()
+        owner.route(widget, lambda route: route.fulfill(content_type="text/javascript", body=widget_bundle))
+        owner.route(target, lambda route: route.fulfill(content_type="text/html", body=fixture))
+        self.open_party("owner", owner)
+        expect(owner.locator("#mcp-connection")).to_be_visible()
+        expect(owner.locator("#share")).to_be_visible()
+        expect(owner.locator("#connection")).to_have_text("Live")
+        for width in (320, 390, 639):
+            owner.set_viewport_size({"width": width, "height": 780})
+            self.assertTrue(owner.evaluate("document.documentElement.scrollWidth === innerWidth"))
+            self.assertAlmostEqual(owner.locator("#mcp-connection").bounding_box()["y"],
+                                   owner.locator("#share").bounding_box()["y"], delta=1)
+            preview = owner.locator("#preview").bounding_box()
+            self.assertGreaterEqual(preview["height"], 400)
+            self.assertLess(preview["y"] - owner.locator(".top").bounding_box()["height"], 100)
+
+        owner.set_viewport_size({"width": 390, "height": 780})
+        owner.locator("#focus-note").tap()
+        owner.locator("#note").fill("Mobile developer feedback")
+        owner.locator("#close-notes").tap()
+        owner.reload(wait_until="networkidle")
+        expect(owner.locator("#client-batch-message")).to_have_text("Recovered unsaved draft")
+        preview = owner.locator("#preview").bounding_box()
+        draft = owner.locator("#client-batch").bounding_box()
+        self.assertGreaterEqual(draft["y"], preview["y"] + preview["height"])
+        self.assertGreaterEqual(owner.locator("#marker").bounding_box()["height"], 44)
+        with owner.expect_response(lambda response: response.request.method == "POST" and
+                                   response.url.endswith("/notes")) as saved:
+            owner.locator("#client-batch-share").tap()
+        expect(owner.locator("#action-dialog")).to_be_hidden()
+        note = saved.value.json()["note"]
+        self.assertEqual(note["text"], "Mobile developer feedback")
+        self.assertGreater(note["before"]["bytes"], 0)
+        self.assertEqual(note["viewport"]["height"], round(preview["height"]))
 
 
 if __name__ == "__main__":

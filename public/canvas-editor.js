@@ -219,7 +219,7 @@ export function createCanvasEditor({ wrap, dock, primary, preview, getRoute, get
     path.setAttribute('d', d);
     icon.append(path);
     button.append(icon);
-    if (label) button.append(label);
+    if (label) add('span', button, { textContent: label });
     return button;
   }
   for (const [id, title, key, d] of tools) {

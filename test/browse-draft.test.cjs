@@ -31,12 +31,11 @@ function harness(t, { shared, send, capture, online = true } = {}) {
   const client = context.create({
     preview: { draftAnnotations: () => [], mode: () => mode, setMode: value => { mode = value; actions.push(value); },
       finishInput: () => actions.push('flush'), viewport: () => viewport, clientView: () => ({ viewport }),
-      canSnapshot: () => true, takeSnapshot: () => { actions.push('capture'); return capture ? capture() : null; },
       textAnnotations: () => [], drawing: () => [], clearCaptured() {}, restoreDraft() {} },
     getText: () => text, clearText: next => { text = next; }, getRoute: () => '/',
     storage: Promise.resolve(storage), getCanvas: () => undefined, managed: () => false,
     composite: async image => image, label: () => 'Saved', author: () => 'Client', saved() {}, notify() {},
-    onCaptureRequired: () => actions.push('attach'),
+    capturePreview: () => { actions.push('capture'); return capture ? capture() : null; },
     onUnavailable: code => actions.push(code), send: async body => {
       sent.push(structuredClone(body));
       return send ? send(body) : { note: {} };
@@ -109,19 +108,20 @@ test('offline queue recovers a frozen operation ID and a 410 preserves the note 
   assert.equal((await retry.client.exportEvidence()).id, saved.body.snapshot.id);
 });
 
-test('failed capture keeps the original draft private until a before image is provided', async t => {
-  const h = harness(t);
+test('a failed automatic capture still shares the draft with its viewport and operation ID', async t => {
+  const h = harness(t, { capture: () => { throw Error('Capture unavailable'); } });
   await h.client.start('tab');
   h.input('Keep this markup');
-  assert.equal(await h.client.browse(), false);
-  assert.deepEqual(h.actions, ['flush', 'capture', 'attach']);
-  assert.equal(h.client.phase(), 'MARKUP_DIRTY');
-  assert.equal(h.local.get('unsaved_draft:tab:/').text, 'Keep this markup');
-  assert.equal(h.sent.length, 0);
-  assert.equal(await h.client.browse({ image: {} }), true);
+  assert.equal(await h.client.browse(), true);
   await tick();
+  assert.deepEqual(h.actions, ['flush', 'capture', 'browse']);
+  assert.equal(h.client.phase(), 'BROWSE_IDLE');
+  assert.equal(h.sent.length, 1);
   assert.equal(h.sent[0].text, 'Keep this markup');
-  assert.ok(h.sent[0].snapshot.data);
+  assert.deepEqual(h.sent[0].viewport, { width: 400, height: 600 });
+  assert.ok(h.sent[0].operationId);
+  assert.equal(h.sent[0].snapshot, undefined);
+  assert.equal(h.sent[0].canvas_composited, undefined);
 });
 
 test('restored saves keep submission order and a rejected save can be opened as a private draft', async t => {

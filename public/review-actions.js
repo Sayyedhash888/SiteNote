@@ -28,14 +28,13 @@ noteDialog.addEventListener('close', () => {
   syncFixReview();
 });
 
-async function openAction(type, note, opener, { captureRequired = false, sendToAi = false, afterCapture, onDecision } = {}) {
+async function openAction(type, note, opener, { onDecision } = {}) {
   if (saving || noteDialog.open || action?.restoring) return;
-  action = { type, note, opener, sendToAi, afterCapture, onDecision, pendingKey: note ? type + ':' + note.id : type };
+  action = { type, note, opener, onDecision, pendingKey: note ? type + ':' + note.id : type };
   const isCapture = captureAction(type);
   const fromDraft = pending[action.pendingKey];
   const labels = {
-    add: ['Attach a before snapshot', captureRequired ? 'Your draft is saved on this browser. Capture the preview or attach a cropped screenshot to share it.' :
-      'Capture the preview or attach a cropped screenshot of the marked view.', 'Browse & share'],
+    add: ['Add a screenshot', 'Capture the preview or crop an existing image of the marked view.', 'Share with screenshot'],
     fixed: [note?.status === 'fixed' ? 'Attach after snapshot' : 'Mark fixed',
       'Capture the updated page so reviewers can see the fix.',
       state.mode === 'solo' ? 'Save fix evidence' : 'Send for approval'],
@@ -198,7 +197,7 @@ function clearImageChoice() {
 $('remove-image').onclick = () => {
   clearImageChoice();
   showActionError('');
-  $('capture-hint').textContent = action.type === 'add' ? 'Choose or capture a before image to share this note.' :
+  $('capture-hint').textContent = action.type === 'add' ? 'Choose or capture another screenshot.' :
     'Choose or capture an after image to record this fix.';
   updateConfirm();
   $('snapshot-file').focus();
@@ -286,10 +285,9 @@ async function submitAction() {
   if (saving || !action || $('confirm-action').disabled) return;
   if (action.type === 'add') {
     const { image, viewport } = candidate;
-    const { sendToAi, afterCapture } = action;
     noteDialog.close();
     setNotesOpen(false);
-    await clientReview.browse({ image, imageViewport: viewport, sendToAi, afterCapture });
+    await clientReview.browse({ image, imageViewport: viewport });
     return;
   }
   const { type, note, pendingKey } = action;

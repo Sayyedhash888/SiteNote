@@ -51,13 +51,25 @@ function loadUi(frontend) {
   });
 }
 
+function needsClerk() {
+  // Account routes and redirects always let Clerk resolve the session.
+  if (!['/', '/index.html'].includes(location.pathname) || location.search || location.hash) return true;
+  try {
+    const cookies = document.cookie;
+    if (/(?:^|;\s*)__session(?:_[\w-]+)?=[^;]+/.test(cookies)) return true;
+    const lastActive = [...cookies.matchAll(/(?:^|;\s*)__client_uat(?:_[\w-]+)?=([^;]+)/g)];
+    if (lastActive.length) return lastActive.some(([, value]) => value !== '0');
+    return /(?:^|;\s*)__clerk_db_jwt(?:_[\w-]+)?=[^;]+/.test(cookies);
+  } catch { return true; }
+}
+
 export const ready = (async () => {
   const response = await fetch(root + '/api/auth/config', { signal: AbortSignal.timeout(10000) });
   if (response.status === 404) { mode = 'local'; return; }
   if (!response.ok) throw Error('Could not load sign-in settings.');
   const config = await response.json();
   mode = config.mode;
-  if (mode !== 'clerk') return;
+  if (mode !== 'clerk' || !needsClerk()) return;
   const [{ Clerk }] = await Promise.all([import(root + '/clerk.bundle.js'), loadUi(config.frontend)]);
   clerk = new Clerk(config.publishableKey);
   await clerk.load({ ui: { ClerkUI: window.__internal_ClerkUICtor }, appearance, localization, telemetry: { disabled: true } });

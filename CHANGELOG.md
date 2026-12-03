@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.4 - 2026-12-03
+
+- Sharing a note automatically tries to capture the preview through the Local Bridge or an opted-in staging widget. Notes still share with their markup when capture is unavailable. An optional screenshot can be added from **Draft options**.
+- The mobile developer view has a compact header, a taller preview, and touch-friendly controls. Recovered draft actions dock below the preview.
+- The temporary notebook notice can be dismissed until the page reloads.
+- The signed-out homepage skips Clerk startup when there is no sign-in route or existing session to check.
+
 ## 0.4.3 - 2026-12-03
 
 - Added Clerk sign-in and account-synced notebooks, with guest access through review invitations.

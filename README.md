@@ -2,7 +2,7 @@
 
 SiteNote is an open-source notebook for reviewing websites and files. Draw on a working preview, leave feedback with a screenshot, and compare the before and after views when a fix is ready. The notebook keeps each note, its markup, and its review history together.
 
-[Open SiteNote](https://sitenote.dpdns.org/) · [What’s new in 0.4.3](CHANGELOG.md#043---2026-12-03)
+[Open SiteNote](https://sitenote.dpdns.org/) · [What’s new in 0.4.4](CHANGELOG.md#044---2026-12-03)
 
 ## Choose a notebook
 
@@ -24,7 +24,7 @@ To use Google and GitHub with the same notebook library, sign in to the account 
 | **File / folder** | Run the bridge with a supported HTML, PDF, or image file, or point it at a static folder with an `index.html`. |
 
 1. Create a notebook and open the preview. For a local source, keep the bridge terminal running while people review.
-2. Use **Browse** to navigate and **Marker** or **Text** to leave feedback. Submit the note with a before image. If browser capture is unavailable, choose and crop a screenshot from a file.
+2. Use **Browse** to navigate and **Marker** or **Text** to leave feedback. SiteNote adds a before image automatically when the preview supports capture. You can share without an image or add one from **Draft options**.
 3. In Zephyr, use **Invite client** to copy the client link. Keep the developer URL and bridge command private. An invitation grants access to its notebook until it expires or you revoke it.
 4. After applying a fix, reload the preview, choose **Mark fixed**, and attach an after image. Send the **Review fixes** link so the client can compare the images and choose **Looks good** or **Needs more work**.
 

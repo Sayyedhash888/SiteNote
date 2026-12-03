@@ -46,7 +46,7 @@ The workspace contains a preview, Browse, Marker, and Text tools, and a thread o
 
 ## Before and after snapshots
 
-Select **Share note** from the draft controls or return to **Browse** to share a changed draft. The notebook flushes inline input and composites the visible vector markup over a still preview before switching modes. In a compatible Live URL review, the browser may prompt for **This Tab**. SiteNote accepts only the current tab and restricts the capture to the preview iframe. When capture is unavailable, reviewers can attach a cropped screenshot. SiteNote keeps the draft private until the before image is ready.
+Select **Share note** from the draft controls or return to **Browse** to share a changed draft. SiteNote flushes inline input and automatically tries to capture the visible viewport through the relay helper or an opted-in staging widget. When capture succeeds, the notebook composites the vector markup over the still preview. When capture is unavailable or times out, the notebook shares the note, viewport metadata, and vector markup. The draft options menu offers optional capture or file cropping. Explicit browser tab capture accepts only the current tab and restricts capture to the preview iframe.
 
 Closing or hiding a dirty review retains its draft locally. A frozen Browse commit keeps its ID across offline retries and shares through the authenticated room. The staging widget captures when submitting and retains feedback if capture fails.
 
@@ -74,7 +74,7 @@ The developer can copy a **Review fixes** link from the invite dialog. It uses t
 - A preview blocks iframe embedding, redirects to another origin, requires login, or breaks due to third-party cookies. Explain the possible limitation and allow opening the URL separately. Do not bypass its policy or proxy it.
 - If the bridge disconnects or the local port is unavailable, show an offline or upstream error and preserve the session history.
 - Viewports differ, the page scrolls or changes between capture and review, or a mark is off-screen. Show the immutable before snapshot with its marks at the original aspect ratio when the image is available. Otherwise show the saved markup in a compact sketch, or a single notice for a text-only note.
-- When DOM capture cannot produce WebP, keep the note as a draft and offer manual crop and conversion. Commit the compressed file with its metadata.
+- When DOM capture cannot produce WebP, share the note with its markup. A reviewer who wants to provide an image can open draft options before sharing.
 - A reviewer disconnects or simultaneous transitions occur. Resync on reconnect, retain committed data, enforce state versioning, and report rejected stale actions.
 - A session URL is malformed, points to HTTP, or is inaccessible. Validate the URL without server-side fetching. Explain that availability and frame compatibility are browser-dependent.
 - Two sessions with the same local port stay isolated. Their review data, credentials, and owner actions stay in their own sessions.

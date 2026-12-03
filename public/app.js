@@ -15,7 +15,7 @@ const signedOut = () => account && account.mode !== 'local' && !account.signedIn
 const localSnapshots = import('./local-snapshots.js');
 const reviewApi = '/api/session/' + encodeURIComponent(key || '');
 const notebookModules = import('./notebook-library.js');
-const notebookEvidenceModule = import('./notebook-evidence.js');
+const notebookEvidenceModule = key ? import('./notebook-evidence.js') : undefined;
 const notebookNormalization = import('./notebook-normalize.mjs');
 let notebooks, evidenceSync, evidenceReady, notebookInitialization;
 let historyMode = 'all';
@@ -35,6 +35,7 @@ if (key) {
 let draftKey, clientReview;
 let canvasEditor, canvasModules;
 let state, filter = 'all', toastTimer, createRequest;
+let temporaryNoticeDismissed = false;
 let guestName = '';
 try { guestName = localStorage.getItem('sitenote.guestName.v1') || ''; } catch {}
 let unreadReplies = false;
@@ -785,11 +786,9 @@ async function setupDrawing() {
     author: () => state.role === 'guest' ? identity() : 'Dev',
     label: () => state.temporary ? 'Note added to temporary notebook' : state.mode === 'solo' ? 'Note saved' : 'Note saved & shared',
     onUnavailable: showReviewUnavailable, notify: statusMessage, managed: () => !!state.notebookId,
-    capturePreview: (viewport, point) => state.local ? preview.takeSnapshot({ point }) : screenshots.canCapturePreview() &&
-      screenshots.capturePreview(preview.frame, viewport, state.notebookId ? 'context' : 'legacy', point),
-    onCaptureRequired: ({ sendToAi, afterCapture }) => {
-      const opener = $(sendToAi ? 'send-note-to-ai' : state.role === 'guest' ? 'client-browse' : 'browse');
-      void openAction('add', null, opener, { captureRequired: true, sendToAi, afterCapture });
+    capturePreview: async (viewport, point) => {
+      const image = await preview.takeSnapshot({ point });
+      return image && screenshots.matches(image.width, image.height, viewport) ? image : null;
     },
     composite: (image, canvas, legacy, managed) => compositeEvidence(image, canvas.view, canvas.shapes, canvas.pins, legacy, managed),
     pinFor: pinPosition, send: sendReviewNote });
@@ -938,7 +937,7 @@ $('focus-note').onclick = event => {
   setNotesOpen(true, event.currentTarget);
   $('note').focus();
 };
-function startNote(opener, manual = false) {
+function startNote(opener) {
   if (state?.role === 'guest') return;
   if (!clientReview?.dirty()) {
     const message = 'Describe the change before sending the note.';
@@ -950,12 +949,15 @@ function startNote(opener, manual = false) {
   }
   $('note-error').textContent = '';
   const sendToAi = opener === $('send-note-to-ai');
-  if (manual) return openAction('add', null, opener, { sendToAi });
   setNotesOpen(false);
   return clientReview.browse({ sendToAi });
 }
 $('quick-attach').onclick = () => startNote($('quick-attach'));
-$('attach-note-image').onclick = () => startNote($('attach-note-image'), true);
+$('attach-note-image').onclick = () => {
+  const options = $('client-batch-options');
+  options.open = false;
+  void openAction('add', null, options.querySelector('summary'));
+};
 $('send-note-to-ai').onclick = event => {
   if (clientReview?.dirty()) return startNote(event.currentTarget);
   if (preview.hasDraft()) {
@@ -1106,7 +1108,7 @@ function renderClientAccess() {
     if (launch.hash) invite.set('route', launch.hash.slice(1));
     launch.hash = invite.toString();
     $('widget-link').value = launch.href;
-    $('widget-tag').value = '<script src="' + location.origin + '/sitenote-widget.js" data-review="' + state.widgetId + '"></' + 'script>';
+    $('widget-tag').value = '<script src="' + location.origin + '/sitenote-widget.js" data-review="' + state.widgetId + '" data-preview-capture></' + 'script>';
   } else {
     $('widget-link').value = '';
     $('widget-tag').value = '';
@@ -1133,6 +1135,11 @@ async function promoteTemporaryNotebook(clientReview) {
 }
 
 $('save-temporary-notebook').onclick = () => void promoteTemporaryNotebook(false);
+$('dismiss-temporary-notice').onclick = () => {
+  temporaryNoticeDismissed = true;
+  $('temporary-review-note').hidden = true;
+  $(previewFullscreen() ? 'browse' : 'toggle-notes').focus({ preventScroll: true });
+};
 $('share').onclick = () => {
   if (state.temporary) { void promoteTemporaryNotebook(true); return; }
   $('share-dialog').showModal();
@@ -1352,9 +1359,8 @@ function renderPreviewStatus() {
   $('local-preview-hint').hidden = !state?.local;
   $('direct-preview-hint').hidden = !available || state.local;
   $('live-capture-hint').hidden = !available || state.local;
-  changeText($('live-capture-hint'), screenshots.canCapturePreview() ?
-    'Use ' + (state?.role === 'guest' ? 'Browse' : 'Capture preview') + ' and choose This Tab when the browser asks.' :
-    'To capture directly, open SiteNote in desktop Chrome or Edge. The owner can also attach an image.');
+  changeText($('live-capture-hint'),
+    'Live URL snapshots use the SiteNote widget when the site enables preview capture. You can also add a screenshot from the draft menu.');
   if ($('owner-settings-dialog').open) updateSettingsContext();
 }
 
@@ -1471,7 +1477,7 @@ function render(next) {
   $('project').hidden = false;
   $('share').hidden = state.role !== 'owner' || (state.mode === 'solo' && !state.temporary);
   $('share').lastChild.textContent = state.temporary ? (signedOut() ? 'Sign in for a client link' : 'Create client link') : 'Invite client';
-  $('temporary-review-note').hidden = !state.temporary;
+  $('temporary-review-note').hidden = !state.temporary || temporaryNoticeDismissed;
   $('save-temporary-notebook').textContent = signedOut() ? 'Sign in to save' : 'Save notebook';
   $('owner-settings-open').hidden = state.role !== 'owner' || reviewRoute?.[1] !== 'owner';
   if (state.role === 'owner') {
@@ -1595,8 +1601,8 @@ function render(next) {
 
 async function sendReviewNote(body, beforeSend) {
   const path = reviewApi + '/notes';
-  const { visual_patch, ...image } = body.snapshot;
-  const details = { ...body, snapshot: image };
+  const { visual_patch, ...image } = body.snapshot || {};
+  const details = { ...body, snapshot: body.snapshot ? image : undefined };
   if (!state?.notebookId) return api(path, details, 'POST', true);
   try {
     const { pinPosition, pinWithPatch } = await notebookEvidenceModule;
@@ -1604,7 +1610,7 @@ async function sendReviewNote(body, beforeSend) {
     const page = currentNotebookRoute();
     const pin = body.pin || pinPosition(body, { ...view, page });
     if (visual_patch) pin.visual_patch = visual_patch;
-    if (!pin.visual_patch && !body.canvas_composited) {
+    if (image.data && !pin.visual_patch && !body.canvas_composited) {
       try {
         const blob = (await localSnapshots).imageBlob({ url: 'data:image/webp;base64,' + image.data });
         details.pin = await pinWithPatch(pin, blob);
@@ -1613,7 +1619,7 @@ async function sendReviewNote(body, beforeSend) {
     body.pin = details.pin;
     beforeSend();
     const result = await api(path, details, 'POST', true);
-    void evidenceReady.then(sync => sync.queueCrop(result.note.id, image, details.pin)).catch(() => {});
+    if (image.data) void evidenceReady.then(sync => sync.queueCrop(result.note.id, image, details.pin)).catch(() => {});
     notebooks?.changed(state.notebookId);
     return result;
   } catch (error) {

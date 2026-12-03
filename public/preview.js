@@ -13,6 +13,7 @@ function createPreview({ changed, moved, resized, notify, health, editingText, l
   let active, mode = 'browse', relayed = false, url = '', generation = 0;
   let scale = 1;
   let ready = false;
+  let stagingOrigin, stagingCapture = false;
   let upstreamError = false;
   let checkSignature, checkSequence = 0, checkKeys = new Map(), matched = new Map();
   let page = '', focus, watchGeneration = 0;
@@ -35,7 +36,7 @@ function createPreview({ changed, moved, resized, notify, health, editingText, l
   }
 
   function available() { return !!url && ready && !upstreamError; }
-  function canSnapshot() { return available() && hookConnected; }
+  function canSnapshot() { return available() && (relayed ? hookConnected : stagingCapture); }
 
   function settleHookWaiters() {
     for (const resolve of hookWaiters) resolve();
@@ -57,6 +58,8 @@ function createPreview({ changed, moved, resized, notify, health, editingText, l
     const id = crypto.randomUUID();
     const current = generation;
     const managed = notebook();
+    const origin = relayed ? 'null' : stagingOrigin;
+    const resultType = relayed ? 'scopeshield:snapshot-result' : 'sitenote:preview-snapshot-result';
     return new Promise(resolve => {
       const finish = image => {
         clearTimeout(timer);
@@ -66,8 +69,8 @@ function createPreview({ changed, moved, resized, notify, health, editingText, l
       // Cold renders of long pages can take longer than a relay asset fetch.
       const timer = setTimeout(() => finish(null), 12000);
       function receive(event) {
-        if (event.source !== frame.contentWindow || event.origin !== 'null' ||
-            event.data?.type !== 'scopeshield:snapshot-result' || event.data.id !== id) return;
+        if (event.source !== frame.contentWindow || event.origin !== origin ||
+            event.data?.type !== resultType || event.data.id !== id) return;
         const image = event.data.image;
         finish(image && typeof image.url === 'string' && image.url.length <= (managed ? 699080 : 163863) &&
           /^data:image\/webp;base64,[A-Za-z0-9+/]+={0,2}$/.test(image.url) &&
@@ -75,7 +78,9 @@ function createPreview({ changed, moved, resized, notify, health, editingText, l
           image.width > 0 && image.height > 0 && Math.max(image.width, image.height) <= (managed ? 1440 : 1280) ? image : null);
       }
       window.addEventListener('message', receive);
-      tell('snapshot', { id, preserve, kind: managed ? 'context' : 'legacy', point });
+      const fields = { id, kind: managed ? 'context' : 'legacy', point };
+      if (relayed) tell('snapshot', { ...fields, preserve });
+      else frame.contentWindow.postMessage({ type: 'sitenote:preview-snapshot', ...fields }, origin);
     });
   }
   function canDraw() { return available() && !!context; }
@@ -170,7 +175,10 @@ function createPreview({ changed, moved, resized, notify, health, editingText, l
     if (hasMarks) cleared = undefined;
     const clearButton = controls('clear-canvas');
     clearButton.disabled = !hasMarks && !cleared;
-    clearButton.textContent = cleared ? 'Undo clear' : 'Clear canvas';
+    const clearLabel = cleared ? 'Undo clear' : 'Clear canvas';
+    clearButton.querySelector('span').textContent = clearLabel;
+    clearButton.querySelector('use').setAttribute('href', cleared ? '#i-undo' : '#i-trash');
+    clearButton.setAttribute('aria-label', clearLabel);
     clearButton.title = cleared ? 'Restore the marks you just cleared' : 'Clear draft marks and hide shown note markup';
     const otherMarks = strokes().length > visible || draftLabels > text.read().length;
     const message = blocked || (available() ? (otherMarks ? 'Some draft marks are hidden in this view.' :
@@ -303,7 +311,12 @@ function createPreview({ changed, moved, resized, notify, health, editingText, l
     finishStroke();
   });
   window.addEventListener('message', event => {
-    if (!relayed || !url || event.source !== frame.contentWindow || event.origin !== 'null' || !event.data) return;
+    if (!url || event.source !== frame.contentWindow || !event.data) return;
+    if (!relayed) {
+      if (event.origin === stagingOrigin && event.data.type === 'sitenote:preview-capture-ready') stagingCapture = true;
+      return;
+    }
+    if (event.origin !== 'null') return;
     if (event.data.type === 'scopeshield:preview-ready') {
       watchPage();
       return;
@@ -437,6 +450,7 @@ function createPreview({ changed, moved, resized, notify, health, editingText, l
     text.resetAnchors();
     page = '';
     hookConnected = false;
+    stagingCapture = false;
     settleHookWaiters();
     scroll = { x: 0, y: 0 };
     watchGeneration++;
@@ -472,6 +486,7 @@ function createPreview({ changed, moved, resized, notify, health, editingText, l
     const navigation = ready;
     ready = true;
     if (navigation) invalidate();
+    if (stagingOrigin) frame.contentWindow.postMessage({ type: 'sitenote:preview-capture-probe' }, stagingOrigin);
     watchPage();
     restoreAnchors();
     health();
@@ -552,6 +567,7 @@ function createPreview({ changed, moved, resized, notify, health, editingText, l
     if (url === next && relayed === isRelayed) return;
     url = next;
     relayed = isRelayed;
+    stagingOrigin = url && !relayed ? new URL(url).origin : undefined;
     frame.hidden = !url;
     if (!url) frame.removeAttribute('src');
     load();

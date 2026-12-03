@@ -54,6 +54,7 @@ test('client mode flushes on browse switch for both relayed and direct previews'
     hidden: false, disabled: false, textContent: '', value: '',
     classList: { toggle() {} },
     setAttribute() {}, removeAttribute() {},
+    querySelector: () => ({ setAttribute() {} }),
     addEventListener() {},
     getContext: () => null,
     contentWindow: { postMessage() {} },
@@ -69,7 +70,7 @@ test('client mode flushes on browse switch for both relayed and direct previews'
       read: () => [], draft: () => [], visibleIds: () => [],
       resetAnchors() {}, hideAnchors() {}, restoreAnchors() {}, freeze() {}, clear() {}, restore() {}
     }),
-    setTimeout, clearTimeout
+    URL, setTimeout, clearTimeout
   };
   runInNewContext(readFileSync('public/preview.js', 'utf8') + '\nglobalThis.createPreview = createPreview;', context);
   const preview = context.createPreview({

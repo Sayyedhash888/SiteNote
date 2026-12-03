@@ -67,6 +67,7 @@
     <symbol id="i-undo" viewBox="0 0 24 24"><path d="m9 6-5 5 5 5m-5-5h10a5 5 0 0 1 5 5v2"/></symbol>
     <symbol id="i-photo" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="8" cy="10" r="1"/><path d="m4 16 5-4 4 4 3-4 4 4"/></symbol>
     <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></symbol>
+    <symbol id="i-more" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></symbol>
   </svg>
 
   <a class="skip-link" href="#main-content">Skip to content</a>
@@ -76,15 +77,17 @@
         <img src="/__sitenote_notebook/sitenote-logo.svg" width="164" height="48" alt="">
       </a>
       <div class="project" id="project" hidden><span id="project-title"></span><span class="role" id="role-label"></span></div>
+      <div class="header-status">
+        <span class="presence" id="client-presence" hidden></span><span class="connection" id="connection" role="status" hidden>Connecting</span>
+      </div>
       <div class="header-actions">
         <a class="button" id="home-sign-in" href="/?auth=signin" hidden>Sign in</a>
         <a class="button" id="back-to-notebooks" href="/" hidden>My notebooks</a>
         <div id="account-button" hidden></div>
-        <button id="developer-sync" class="button" type="button" hidden>Developer Key / Sync</button>
+        <button id="developer-sync" class="button" type="button" aria-label="Developer Key / Sync" title="Developer Key / Sync" hidden><svg aria-hidden="true"><use href="#i-terminal"/></svg><span>Developer Key / Sync</span></button>
         <button id="mcp-connection" class="button" type="button" hidden>MCP Ready</button>
-        <span class="presence" id="client-presence" hidden></span><span class="connection" id="connection" role="status" hidden>Connecting</span>
-        <button id="owner-settings-open" aria-label="Settings" title="Notebook settings" class="button" type="button" hidden><svg aria-hidden="true"><use href="#i-settings"/></svg><span>Settings</span></button>
         <button id="share" class="button dark" type="button" hidden><svg aria-hidden="true"><use href="#i-link"/></svg>Invite client</button>
+        <button id="owner-settings-open" aria-label="Settings" title="Notebook settings" class="button" type="button" hidden><svg aria-hidden="true"><use href="#i-settings"/></svg><span>Settings</span></button>
       </div>
     </div>
   </header>
@@ -217,6 +220,7 @@
         <div id="temporary-review-note" class="temporary-review-note" hidden>
           <p>This temporary notebook is kept in memory and can expire.</p>
           <button id="save-temporary-notebook" class="button" type="button">Sign in to save</button>
+          <button id="dismiss-temporary-notice" class="button icon-button" type="button" aria-label="Dismiss temporary notebook notice" title="Dismiss notice"><svg aria-hidden="true"><use href="#i-close"/></svg></button>
         </div>
         <div class="preview-stage">
           <div class="preview-wrap" id="preview-wrap">
@@ -281,7 +285,7 @@
               <p id="send-snapshot-hint" class="hint" hidden>SiteNote captures the visible preview and shares it when you send the note.</p>
               <button class="button" id="discard-hidden-marks" type="button" hidden>Discard hidden marks</button>
               <div id="note-error" class="error" role="alert"></div>
-              <div class="note-actions"><span id="draft-status" class="hint" role="status"></span><button class="button" id="attach-note-image" type="button">Attach image</button><button class="button dark" id="review-note" type="submit" aria-describedby="send-snapshot-hint"><svg aria-hidden="true"><use href="#i-notes"/></svg>Send note</button></div>
+              <div class="note-actions"><span id="draft-status" class="hint" role="status"></span><button class="button dark" id="review-note" type="submit" aria-describedby="send-snapshot-hint"><svg aria-hidden="true"><use href="#i-notes"/></svg>Send note</button></div>
             </form>
             <details class="panel-help" id="preview-help">
               <summary>Preview and capture help</summary>
@@ -305,8 +309,8 @@
             <button class="button icon-button" id="marker-undo" type="button" title="Undo last stroke" aria-label="Undo last stroke"><svg aria-hidden="true"><use href="#i-undo"/></svg></button>
             <button class="button" id="marker-cancel" type="button">Cancel</button>
           </div>
-          <button class="button" id="clear-canvas" type="button" title="Clear all draft drawings and canvas text" disabled>Clear canvas</button>
           <div class="preview-note-actions">
+            <button class="button" id="clear-canvas" type="button" aria-label="Clear canvas" title="Clear all draft drawings and canvas text" disabled><svg aria-hidden="true"><use href="#i-trash"/></svg><span>Clear canvas</span></button>
             <span class="hint" id="live-sharing" role="status" hidden></span>
             <button class="button" id="send-note-to-ai" type="button" aria-describedby="send-snapshot-hint" hidden><svg aria-hidden="true"><use href="#i-arrow"/></svg>Send to AI</button>
             <button class="button dark" id="focus-note" type="button"><svg aria-hidden="true"><use href="#i-notes"/></svg>Add note</button>
@@ -318,6 +322,10 @@
           <span id="client-batch-message" role="status"></span>
           <button class="button dark" id="client-batch-share" type="button" hidden>Share note</button>
           <button class="button" id="client-batch-undo" type="button" hidden>Discard draft</button>
+          <details id="client-batch-options" class="draft-options" hidden>
+            <summary class="button icon-button" aria-label="Draft options" title="Draft options"><svg aria-hidden="true"><use href="#i-more"/></svg></summary>
+            <div class="draft-options-menu"><button class="button" id="attach-note-image" type="button">Add screenshot</button></div>
+          </details>
           <button class="button" id="client-batch-retry" type="button" hidden>Retry</button>
           <button class="button" id="client-batch-recover" type="button" hidden>Open draft</button>
           <button class="button" id="client-batch-dismiss" type="button" hidden>Discard failed save</button>
