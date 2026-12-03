@@ -240,6 +240,7 @@
                 <div class="canvas-note">
                   <span class="canvas-note-value" role="button" tabindex="0" aria-describedby="text-controls"></span>
                   <textarea class="canvas-note-editor" rows="1" maxlength="500" aria-label="Canvas text" placeholder="Type here" hidden></textarea>
+                  <button class="button icon-button text-move-handle" type="button" aria-label="Move text" title="Drag or use arrow keys to move text" hidden><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3v18M3 12h18m-12-6 3-3 3 3m-6 12 3 3 3-3M6 9l-3 3 3 3m12-6 3 3-3 3"/></svg></button>
                 </div>
               </template>
               <span class="sr-only" id="text-controls">Drag or use arrow keys to move. Press Enter to edit or Delete to remove the placement.</span>
@@ -262,6 +263,7 @@
             <section class="notes-panel" aria-labelledby="notes-title">
               <div class="notes-head"><div id="identity-banner" class="client-only identity-banner" hidden><label for="guest-name">Your name <span class="hint">(optional)</span></label><div><input id="guest-name" maxlength="60" autocomplete="name"><button class="button" id="save-guest-name" type="button">Save</button></div></div>
                 <p id="review-context"></p>
+                <button class="button" id="view-saved-drawings" type="button" aria-haspopup="dialog" hidden>View saved drawings</button>
                 <button class="button dark client-only" id="open-fix-review" type="button" aria-haspopup="dialog" hidden>Review fixes</button>
               </div>
               <div class="filters" role="group" aria-label="Filter review notes">
@@ -569,6 +571,14 @@
         <button class="button dark" id="fix-review-approve" type="button" hidden>Looks good</button>
       </div>
     </form>
+  </dialog>
+  <dialog id="saved-drawings-dialog" aria-labelledby="saved-drawings-title">
+    <div class="dialog-card">
+      <h2 id="saved-drawings-title">Saved drawings</h2>
+      <p class="hint">Drawings are shown at their recorded preview positions.</p>
+      <canvas id="saved-drawings-canvas" role="img" aria-label="Saved drawing sketch"></canvas>
+      <form method="dialog" class="dialog-actions"><button class="button">Close</button></form>
+    </div>
   </dialog>
   <dialog id="compare-dialog" aria-labelledby="compare-title">
     <form class="dialog-card" method="dialog">

@@ -437,7 +437,7 @@ dialog::backdrop { background: #0009; }
 .canvas-note-value { display: block; min-width: 28px; min-height: 27px; max-height: inherit; padding-right: 2px; overflow: hidden; white-space: pre-wrap; cursor: grab; user-select: none; touch-action: none; }
 .canvas-note-value:active { cursor: grabbing; }
 .canvas-note-value:focus-visible { outline: 0; }
-.canvas-note.editing { min-width: 5ch; }
+.canvas-note.editing { min-width: max(5ch, 44px); }
 .canvas-note.editing .canvas-note-value { visibility: hidden; }
 .canvas-note-editor {
   position: absolute; inset: 0; width: 100%; height: 100%; min-width: 0; resize: none;
@@ -445,6 +445,13 @@ dialog::backdrop { background: #0009; }
   padding: 0; border: 0; border-radius: 0; outline: 0; background: transparent;
   color: inherit; font: inherit; text-shadow: inherit; white-space: pre-wrap; overflow-wrap: anywhere;
 }
+.text-move-handle {
+  position: absolute; z-index: 1; right: 0; bottom: 100%;
+  width: 44px; min-height: 44px; pointer-events: auto; touch-action: none; cursor: grab;
+}
+.text-move-handle:active { cursor: grabbing; }
+.move-handle-below > .text-move-handle { top: 100%; bottom: auto; }
+#saved-drawings-canvas { display: block; max-width: 100%; max-height: 65dvh; object-fit: contain; border: 1px solid var(--rule); }
 .snapshot-text { overflow: auto; font-size: .88rem; white-space: pre-wrap; }
 .live-drafts, .live-draft-view, .live-draft-view > svg { position: absolute; pointer-events: none; }
 .live-drafts { inset: 0; }
@@ -801,7 +808,8 @@ label.settings-option:not(.button) { display: flex; align-items: center; justify
 .shape-picker { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; width: min(288px, calc(100vw - 40px)); }
 .shape-picker .button { min-height: 40px; padding: 4px 6px; background: var(--desk); font-size: .81rem; white-space: normal; text-wrap: balance; }
 .shape-dimensions { position: absolute; padding: 1px 5px; color: #222; background: white; border: 1px solid #ccc; border-radius: 4px; font-size: 12px; }
-.shape-layer .shape-text-editor { position: absolute; padding: 5px; border: 1px dashed var(--ink); background: #fffc; resize: none; pointer-events: auto; }
+.shape-text-input { position: absolute; }
+.shape-layer .shape-text-editor { width: 100%; height: 100%; padding: 5px; border: 1px dashed var(--ink); background: #fffc; resize: none; pointer-events: auto; }
 .has-unsaved-draft { position: relative; }
 .has-unsaved-draft::after { position: absolute; top: 5px; right: 5px; width: 5px; height: 5px; border-radius: 50%; background: currentColor; content: ""; }
 .preview-panel { position: relative; }
@@ -852,7 +860,7 @@ body.preview-fullscreen .review-panel { z-index: 8; }
   .preview-fullscreen .drawing-tools > [data-tool="geo"] svg { display: none; }
 }
 #preview[hidden] ~ .shape-layer,
-.shape-layer.simple-client-controls :is(.shape-inspector, .shape-style-toggle, .shape-dimensions, .shape-text-editor) { display: none; }
+.shape-layer.simple-client-controls :is(.shape-inspector, .shape-style-toggle, .shape-dimensions, .shape-text-input) { display: none; }
 .preview-wrap .shape-layer.simple-client-controls .shape-canvas { pointer-events: none; }
 @media (width < 640px) {
   .shape-inspector:not([data-expanded]) { display: none; }

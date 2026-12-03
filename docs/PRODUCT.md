@@ -20,7 +20,7 @@ Both modes support a public **Live URL**, a running **Localhost** app, and a loc
 
 Desktop developers can switch between **Fit** and **Mobile (390 px)**, reload the preview, or open the site in another tab. The fullscreen button moves the editing tools over the preview. Press **F** three times while focus is in the notebook to toggle it, or use **Esc** to exit. With a text label focused, arrow keys move it, **Enter** edits it, and **Delete** removes it.
 
-Saved drawings use percentages of the captured viewport. On supported relayed pages, markup can return when the original target becomes visible. If the site layout or viewport has changed, open the saved image to see the original view. **Clear canvas** clears the current drawing draft. **Undo clear** is available for ten seconds or until you start new markup. **Show on site** brings a saved mark back into view when the target can be matched.
+Drag a placed label in **Text** mode, or use its move handle while typing. Saved drawings use percentages of the captured viewport. On supported relayed pages, markup can return when the original target becomes visible. For Live URLs whose scroll position is unavailable, use **Notes** to view saved snapshots, markup, or drawings. **Clear canvas** clears the current drawing draft. **Undo clear** is available for ten seconds or until you start new markup. **Show on site** brings a saved mark back into view when the target can be matched.
 
 ## Review a fix
 

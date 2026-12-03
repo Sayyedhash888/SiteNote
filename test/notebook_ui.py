@@ -180,6 +180,104 @@ class NotebookInteractionTests(unittest.TestCase):
         page.wait_for_url(owner_url)
         expect(page.locator("#notes-count")).to_have_text("4")
 
+    def test_reposition_text_with_mouse_and_touch(self):
+        browser = self.page.context.browser
+        desktop = browser.new_page(viewport={"width": 1100, "height": 850})
+        phone = browser.new_page(viewport={"width": 390, "height": 780}, has_touch=True, is_mobile=True)
+        self.addCleanup(desktop.close)
+        self.addCleanup(phone.close)
+        preview_url = "https://example.com/text-move"
+        for page in (desktop, phone):
+            page.route(preview_url, lambda route: route.fulfill(content_type="text/html",
+                       body="<h1>Text move fixture</h1><div style='height: 300vh'></div>"))
+        keys = desktop.request.post(self.origin + "/api/sessions", data={
+            "name": "Move text", "source": "url", "url": preview_url,
+        }).json()
+        room = self.origin + "/api/session/" + keys["owner"]
+
+        def mouse_drag(x, y, dx, dy):
+            desktop.mouse.move(x, y)
+            desktop.mouse.down()
+            desktop.mouse.move(x + dx, y + dy, steps=5)
+            desktop.mouse.up()
+
+        def middle(locator):
+            bounds = locator.bounding_box()
+            return bounds["x"] + bounds["width"] / 2, bounds["y"] + bounds["height"] / 2
+
+        desktop.goto(self.origin + "/owner/" + keys["owner"])
+        desktop.locator("#text-mode").click()
+        canvas = desktop.locator(".shape-canvas")
+        bounds = canvas.bounding_box()
+        canvas.click(position={"x": 120, "y": 190})
+        editor = desktop.get_by_role("textbox", name="Drawing text")
+        editor.fill("Move this drawing text")
+        original = editor.bounding_box()
+        mouse_drag(*middle(desktop.get_by_role("button", name="Move text")), 80, 55)
+        self.assertAlmostEqual(editor.bounding_box()["x"] - original["x"], 80, delta=2)
+        self.assertAlmostEqual(editor.bounding_box()["y"] - original["y"], 55, delta=2)
+        editor.press("Control+Enter")
+        expect(editor).to_be_hidden()
+        mouse_drag(bounds["x"] + 220, bounds["y"] + 260, 75, 65)
+        expect(editor).to_be_hidden()
+        desktop.locator("#client-batch-share").click()
+        expect(desktop.locator("#notes-count")).to_have_text("1")
+        shape, = desktop.request.get(room + "/canvas", params={"route": "/text-move"}).json()["shapes"]
+        self.assertEqual(shape["props"]["text"], "Move this drawing text")
+        self.assertAlmostEqual(shape["x"] * bounds["width"] / 100, 275, delta=4)
+        self.assertAlmostEqual(shape["y"] * bounds["height"] / 100, 310, delta=4)
+        desktop.locator("#preview").hover()
+        desktop.mouse.wheel(0, 650)
+        frame = desktop.frame_locator("#preview").locator("body")
+        self.assertTrue(frame.evaluate("""() => new Promise(resolve => {
+          if (scrollY > 0) return resolve(true);
+          const timer = setTimeout(() => resolve(false), 2000);
+          window.addEventListener('scroll', () => { clearTimeout(timer); resolve(scrollY > 0); }, { once: true });
+        })"""))
+        ink = """canvas => canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height)
+            .data.some((value, index) => index % 4 === 3 && value > 0)"""
+        self.assertFalse(canvas.evaluate(ink))
+        desktop.locator("#toggle-notes").click()
+        desktop.get_by_role("button", name="View saved drawings").click()
+        expect(desktop.get_by_role("dialog", name="Saved drawings")).to_be_visible()
+        self.assertTrue(desktop.locator("#saved-drawings-canvas").evaluate(ink))
+
+        phone.goto(self.origin + "/r/" + keys["guest"])
+        phone.locator("#client-text").tap()
+        phone.locator("#place-text").tap(position={"x": 70, "y": 180})
+        editor = phone.get_by_role("textbox", name="Canvas text")
+        editor.fill("Move this touch label")
+        touch = phone.context.new_cdp_session(phone)
+
+        def touch_drag(locator, dx, dy):
+            x, y = middle(locator)
+            touch.send("Input.dispatchTouchEvent", {"type": "touchStart", "touchPoints": [{"x": x, "y": y}]})
+            for step in range(1, 5):
+                touch.send("Input.dispatchTouchEvent", {"type": "touchMove", "touchPoints": [
+                    {"x": x + dx * step / 4, "y": y + dy * step / 4}]})
+            touch.send("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
+
+        original = editor.bounding_box()
+        touch_drag(phone.get_by_role("button", name="Move text"), 55, 65)
+        self.assertAlmostEqual(editor.bounding_box()["x"] - original["x"], 55, delta=2)
+        self.assertAlmostEqual(editor.bounding_box()["y"] - original["y"], 65, delta=2)
+        editor.press("Enter")
+        label = phone.get_by_role("button", name="Move this touch label")
+        original = label.bounding_box()
+        touch_drag(label, 35, 45)
+        self.assertAlmostEqual(label.bounding_box()["x"] - original["x"], 35, delta=2)
+        self.assertAlmostEqual(label.bounding_box()["y"] - original["y"], 45, delta=2)
+        position = label.evaluate("el => [parseFloat(el.parentElement.style.left), parseFloat(el.parentElement.style.top)]")
+        with phone.expect_response(lambda response: response.request.method == "POST" and
+                                   response.url.endswith("/notes"), timeout=8000) as shared:
+            phone.locator("#client-batch-share").press("Enter")
+        self.assertTrue(shared.value.ok, shared.value.text())
+        saved = shared.value.json()["note"]["textAnnotations"][0]
+        self.assertEqual(saved["text"], "Move this touch label")
+        for actual, expected in zip(saved["position"], position):
+            self.assertAlmostEqual(actual, expected, places=2)
+        expect(phone.locator(".saved-markup")).to_have_count(0)
+
     def test_desktop_shapes_and_original_phone_pill_share_the_same_local_notebook(self):
         browser = self.page.context.browser
         desktop = browser.new_page(viewport={"width": 1280, "height": 800})

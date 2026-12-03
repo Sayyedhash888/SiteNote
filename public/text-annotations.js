@@ -70,6 +70,8 @@ function createTextAnnotations({ annotations, locate, viewport, pct, changed, ty
       label.shape.classList.toggle('selected', enabled && label === selected);
       label.shape.classList.toggle('editing', enabled && label === editing);
       label.editor.hidden = !enabled || label !== editing;
+      label.handle.hidden = label.editor.hidden;
+      if (!label.handle.hidden) label.shape.classList.toggle('move-handle-below', point[1] * travel(label).y / 100 < 44);
       label.value.tabIndex = enabled && onScreen && label !== editing ? 0 : -1;
     }
   }
@@ -127,7 +129,8 @@ function createTextAnnotations({ annotations, locate, viewport, pct, changed, ty
     const shape = template.content.firstElementChild.cloneNode(true);
     const value = shape.querySelector('.canvas-note-value');
     const editor = shape.querySelector('textarea');
-    const label = { type: 'text', id: crypto.randomUUID(), shape, value, editor, color: '#121212', text };
+    const handle = shape.querySelector('.text-move-handle');
+    const label = { type: 'text', id: crypto.randomUUID(), shape, value, editor, handle, color: '#121212', text };
     shape.style.color = label.color;
     let drag, lastTap;
     editor.value = text;
@@ -141,7 +144,7 @@ function createTextAnnotations({ annotations, locate, viewport, pct, changed, ty
     layer.append(shape);
     annotations.push(label);
     editor.oninput = () => { syncText(); typed(); };
-    editor.onblur = () => { if (editing === label) finish(); };
+    shape.onfocusout = event => { if (editing === label && !shape.contains(event.relatedTarget)) finish(); };
     editor.onkeydown = event => {
       if (event.isComposing || !(event.key === 'Escape' || (event.key === 'Enter' && !event.shiftKey))) return;
       event.preventDefault();
@@ -154,15 +157,16 @@ function createTextAnnotations({ annotations, locate, viewport, pct, changed, ty
       changed();
     };
     value.ondblclick = () => edit(label);
-    value.onpointerdown = event => {
+    value.onpointerdown = handle.onpointerdown = event => {
       if (!interactive || !event.isPrimary || event.button !== 0) return;
       event.preventDefault();
-      value.focus({ preventScroll: true });
-      value.setPointerCapture(event.pointerId);
+      const control = event.currentTarget;
+      if (control === value) value.focus({ preventScroll: true });
+      control.setPointerCapture(event.pointerId);
       const area = travel(label);
       drag = { id: event.pointerId, x: event.clientX, y: event.clientY, position: position(label), width: area.x, height: area.y };
     };
-    value.onpointermove = event => {
+    value.onpointermove = handle.onpointermove = event => {
       if (event.pointerId !== drag?.id) return;
       const dx = event.clientX - drag.x;
       const dy = event.clientY - drag.y;
@@ -171,6 +175,7 @@ function createTextAnnotations({ annotations, locate, viewport, pct, changed, ty
       drag.moved = true;
       lastTap = null;
       move(label, drag.position[0] + dx / drag.width * 100, drag.position[1] + dy / drag.height * 100);
+      if (editing === label) shape.classList.toggle('move-handle-below', label.y * drag.height < 44);
       moved();
     };
     value.onpointerup = event => {
@@ -183,7 +188,7 @@ function createTextAnnotations({ annotations, locate, viewport, pct, changed, ty
         edit(label);
       } else lastTap = { time: event.timeStamp, x: event.clientX, y: event.clientY };
     };
-    value.onlostpointercapture = () => {
+    value.onlostpointercapture = handle.onlostpointercapture = () => {
       if (drag?.moved) { track(label); changed(); }
       drag = null;
     };
@@ -200,6 +205,10 @@ function createTextAnnotations({ annotations, locate, viewport, pct, changed, ty
         place.focus({ preventScroll: true });
         return;
       }
+      moveWithKeys(event);
+    };
+    handle.onkeydown = moveWithKeys;
+    function moveWithKeys(event) {
       const delta = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[event.key];
       if (!delta) return;
       event.preventDefault();
@@ -208,7 +217,7 @@ function createTextAnnotations({ annotations, locate, viewport, pct, changed, ty
       move(label, x + delta[0] * step, y + delta[1] * step);
       track(label);
       changed();
-    };
+    }
     return label;
   }
 

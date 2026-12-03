@@ -1753,7 +1753,7 @@ function renderLiveDrafts() {
   }
   const saved = (state?.notes || []).flatMap(item => {
     if (!(item.strokes?.length || item.textAnnotations?.length || item.textPosition)) return [];
-    if (state.local ? !preview.hookConnected() : item.pin?.route !== route) return [];
+    if (!preview.hookConnected()) return [];
     const fix = [...(item.history || [])].reverse().find(event => event.to === 'fixed' && !event.evidence);
     if (item.status === 'approved' || (item.status === 'fixed' && (fix?.agent || fix?.summary))) return [];
     return [{ id: 'note:' + item.id, item }];
@@ -1773,7 +1773,7 @@ function renderLiveDrafts() {
   }
   const routePins = (state?.notes || []).flatMap(item => {
     const pin = item.livePin || item.pin;
-    return pin && pin.route === route && !layoutMismatch(pin.viewport, own) ? [{ item, pin }] : [];
+    return preview.hookConnected() && pin && pin.route === route && !layoutMismatch(pin.viewport, own) ? [{ item, pin }] : [];
   });
   for (const { item, pin } of routePins) {
     if (pin.dom?.key) targets.unshift({ ...pin.dom, id: 'pin:' + item.id, notebookPin: true });
@@ -1872,7 +1872,6 @@ function renderLiveDrafts() {
     const { strokes: originalStrokes } = item;
     const originalLabels = item.textAnnotations?.length ? item.textAnnotations : item.textPosition ? [{ text: item.text, position: item.textPosition }] : [];
     function fallback(mark) {
-      if (!state.local) return item.pin?.route === route && !layoutMismatch(item.viewport, own) ? mark : undefined;
       if (!preview.hookConnected()) return;
       const current = preview.currentScroll();
       if (!mark.scroll || mark.scroll.page !== localPage) return;

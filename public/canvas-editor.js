@@ -37,6 +37,7 @@ const presets = [
 export function createCanvasEditor({ wrap, dock, primary, preview, getRoute, getPins, onChange, browse, begin, sendLaser, canEdit, load,
   simpleOnPhone = false }) {
   const layer = add('div', wrap, { className: 'shape-layer' });
+  const savedDrawings = document.getElementById('view-saved-drawings');
   const canvas = add('canvas', layer, { className: 'shape-canvas', tabIndex: -1 });
   canvas.setAttribute('aria-label', 'Annotation canvas');
   const ctx = canvas.getContext('2d');
@@ -78,7 +79,7 @@ export function createCanvasEditor({ wrap, dock, primary, preview, getRoute, get
   const point = event => { const bounds = canvas.getBoundingClientRect(); return [event.clientX - bounds.left, event.clientY - bounds.top]; };
   const percent = (p, v) => [p[0] * 100 / v.width, p[1] * 100 / v.height].map(clean);
   const canvasShapes = () => {
-    const map = new Map(base);
+    const map = preview.hookConnected() ? new Map(base) : new Map();
     for (const [id, shape] of changes) {
       if (shape) map.set(id, shape);
       else map.delete(id);
@@ -138,10 +139,10 @@ export function createCanvasEditor({ wrap, dock, primary, preview, getRoute, get
   function brush() { return normalizeStyle(styles[tool] || defaultStyle); }
   function finishInput() {
     if (!edit) return;
-    const { element, shape, fresh, auto } = edit;
+    const { element, editor, shape, fresh, auto } = edit;
     edit = undefined;
     const text = element.value.trim();
-    element.remove();
+    editor.remove();
     if (!text && fresh) return;
     const props = { ...shape.props, text: text || undefined };
     const next = { ...shape, props };
@@ -163,15 +164,22 @@ export function createCanvasEditor({ wrap, dock, primary, preview, getRoute, get
     const v = view();
     const pin = pins(v);
     const [cx, cy] = geometry(shape, v, map, id => pin[id]).center;
-    const element = add('textarea', layer, { className: 'shape-text-editor', value: shape.props.text || '', maxLength: 500, rows: 2 });
+    const editor = add('div', layer, { className: 'shape-text-input' });
+    const element = add('textarea', editor, { className: 'shape-text-editor', value: shape.props.text || '', maxLength: 500, rows: 2 });
     element.setAttribute('aria-label', arrow ? 'Arrow label' : 'Drawing text');
     const width = Math.min(v.width, arrow ? 180 : Math.max(60, b.w));
     const height = arrow || auto ? 36 : Math.max(36, b.h);
-    Object.assign(element.style, { width: width + 'px', height: height + 'px', left: clamp(cx - width / 2, 0, v.width - width) + 'px',
-      top: Math.max(0, cy - height / 2) + 'px', textAlign: shape.props.style.align, color: shape.props.style.color });
-    edit = { element, shape, fresh, auto };
+    function positionEditor(left, top) {
+      editor.style.left = left + 'px';
+      editor.style.top = top + 'px';
+      editor.classList.toggle('move-handle-below', top < 44);
+    }
+    positionEditor(clamp(cx - width / 2, 0, v.width - width), Math.max(0, cy - height / 2));
+    Object.assign(editor.style, { width: width + 'px', height: height + 'px' });
+    Object.assign(element.style, { textAlign: shape.props.style.align, color: shape.props.style.color });
+    edit = { element, editor, shape, fresh, auto };
     element.oninput = onChange;
-    element.onblur = finishInput;
+    editor.onfocusout = event => { if (!editor.contains(event.relatedTarget)) finishInput(); };
     element.onkeydown = event => {
       if (event.key === 'Escape' || (event.key === 'Enter' && (event.ctrlKey || event.metaKey))) {
         event.preventDefault();
@@ -179,6 +187,42 @@ export function createCanvasEditor({ wrap, dock, primary, preview, getRoute, get
         canvas.focus({ preventScroll: true });
       }
     };
+    if (shape.type === 'text') {
+      const handle = document.getElementById('text-shape-template').content.querySelector('.text-move-handle').cloneNode(true);
+      handle.hidden = false;
+      editor.append(handle);
+      let drag;
+      function origin() {
+        return { shape: edit.shape, left: parseFloat(editor.style.left), top: parseFloat(editor.style.top) };
+      }
+      function moveText(start, dx, dy) {
+        const current = view();
+        const left = clamp(start.left + dx, 0, current.width - width);
+        const top = clamp(start.top + dy, 0, current.height - height);
+        const [x, y] = percent([left - start.left, top - start.top], current);
+        edit.shape = { ...start.shape, x: start.shape.x + x, y: start.shape.y + y };
+        positionEditor(left, top);
+      }
+      handle.onpointerdown = event => {
+        if (!edit || !canEdit() || !event.isPrimary || event.button !== 0) return;
+        event.preventDefault();
+        handle.setPointerCapture(event.pointerId);
+        drag = { ...origin(), pointer: event.pointerId, x: event.clientX, y: event.clientY };
+      };
+      handle.onpointermove = event => {
+        if (!edit || event.pointerId !== drag?.pointer) return;
+        moveText(drag, event.clientX - drag.x, event.clientY - drag.y);
+      };
+      handle.onlostpointercapture = () => { drag = undefined; onChange(); };
+      handle.onkeydown = event => {
+        const delta = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[event.key];
+        if (!delta || !edit || !canEdit()) return;
+        event.preventDefault();
+        const step = event.shiftKey ? 10 : 1;
+        moveText(origin(), delta[0] * step, delta[1] * step);
+        onChange();
+      };
+    }
     if (!phone?.matches) element.focus();
   }
   function setTool(next, quiet = false) {
@@ -587,6 +631,7 @@ export function createCanvasEditor({ wrap, dock, primary, preview, getRoute, get
     finishInput();
     const p = point(event), map = canvasShapes();
     const g = { id: event.pointerId, start: p, last: p, v, map, kind: tool, point: p };
+    const hitText = tool === 'text' ? target(p, map, v) : undefined;
     if (tool === 'select') {
       const group = handles(map, v);
       const handle = group?.h.find(h => Math.hypot(h.point[0] - p[0], h.point[1] - p[1]) <= 8);
@@ -603,6 +648,10 @@ export function createCanvasEditor({ wrap, dock, primary, preview, getRoute, get
           g.handles = handles(map, v);
         } else g.marquee = true;
       }
+    } else if (hitText?.type === 'text') {
+      choose([hitText.id]);
+      g.handles = handles(map, v);
+      g.textShape = hitText;
     } else if (tool === 'erase') {
       g.erased = new Set();
       erase(g, p);
@@ -648,7 +697,8 @@ export function createCanvasEditor({ wrap, dock, primary, preview, getRoute, get
     const distance = Math.hypot(g.start[0] - p[0], g.start[1] - p[1]);
     if (!cancel) {
       if (g.erased?.size) apply([...g.erased].map(id => [id, null]));
-      if (g.handles && distance > 1) apply(modify(g, p, event).map(shape => [shape.id, shape]));
+      if (g.handles && distance >= (g.textShape ? 4 : 1)) apply(modify(g, p, event).map(shape => [shape.id, shape]));
+      else if (g.textShape) editText(g.textShape);
       if (g.marquee && distance > 6) {
         for (const shape of g.map.values()) {
           const { bounds: b } = geometry(shape, g.v, g.map);
@@ -696,6 +746,7 @@ export function createCanvasEditor({ wrap, dock, primary, preview, getRoute, get
   };
 
   function render() {
+    savedDrawings.hidden = stopped || preview.hookConnected() || !base.size || route !== routePath(getRoute());
     const hideTools = stopped || !!phone?.matches || !preview.isReady();
     if (hideTools !== dock.hidden) {
       dock.hidden = hideTools;
@@ -786,6 +837,19 @@ export function createCanvasEditor({ wrap, dock, primary, preview, getRoute, get
       }
     });
   }
+
+  savedDrawings.onclick = () => {
+    if (savedDrawings.hidden) return;
+    const sketch = document.getElementById('saved-drawings-canvas');
+    const { width, height } = base.values().next().value.anchor;
+    const ratio = Math.min(1, 1280 / Math.max(width, height));
+    sketch.width = Math.max(1, Math.round(width * ratio));
+    sketch.height = Math.max(1, Math.round(height * ratio));
+    const context = sketch.getContext('2d');
+    context.scale(sketch.width / width, sketch.height / height);
+    paintShapes(context, base, { width, height, scrollX: 0, scrollY: 0 });
+    document.getElementById('saved-drawings-dialog').showModal();
+  };
 
   function choose(ids) {
     selection.clear();
