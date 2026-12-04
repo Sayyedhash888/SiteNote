@@ -17,17 +17,22 @@
     }
   </script>
   <link rel="icon" href="/__sitenote_notebook/favicon.svg" type="image/svg+xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@500;600;700&family=Inter:wght@400;500;600&family=Newsreader:ital,wght@0,400;0,500;0,600;1,400&display=swap">
   <link rel="stylesheet" href="/__sitenote_notebook/style.css">
-  <script defer src="/__sitenote_notebook/capture.js"></script>
-  <script defer src="/__sitenote_notebook/text-annotations.js"></script>
-  <script defer src="/__sitenote_notebook/preview.js"></script>
-  <script defer src="/__sitenote_notebook/client-review.js"></script>
-  <script defer src="/__sitenote_notebook/review-summary.js"></script>
-  <script defer src="/__sitenote_notebook/owner-settings.js"></script>
-  <script defer src="/__sitenote_notebook/bridge-path.js"></script>
-  <script defer src="/__sitenote_notebook/app.js"></script>
-  <script defer src="/__sitenote_notebook/fix-review.js"></script>
-  <script defer src="/__sitenote_notebook/review-actions.js"></script>
+  <link rel="stylesheet" href="/__sitenote_notebook/orbit-hero.css">
+  <link rel="stylesheet" href="/__sitenote_notebook/shelf-hero.css">
+  <script defer crossorigin="anonymous" src="/__sitenote_notebook/capture.js"></script>
+  <script defer crossorigin="anonymous" src="/__sitenote_notebook/text-annotations.js"></script>
+  <script defer crossorigin="anonymous" src="/__sitenote_notebook/preview.js"></script>
+  <script defer crossorigin="anonymous" src="/__sitenote_notebook/client-review.js"></script>
+  <script defer crossorigin="anonymous" src="/__sitenote_notebook/review-summary.js"></script>
+  <script defer crossorigin="anonymous" src="/__sitenote_notebook/owner-settings.js"></script>
+  <script defer crossorigin="anonymous" src="/__sitenote_notebook/bridge-path.js"></script>
+  <script defer crossorigin="anonymous" src="/__sitenote_notebook/app.js"></script>
+  <script defer crossorigin="anonymous" src="/__sitenote_notebook/fix-review.js"></script>
+  <script defer crossorigin="anonymous" src="/__sitenote_notebook/review-actions.js"></script>
 </head>
 <body>
   <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
@@ -120,6 +125,539 @@
       </div>
     </section>
     <section id="home" class="home" hidden>
+      <div id="orbit-root" class="orbit-root" aria-label="SiteNote 3D Orbit Entrance">
+        <div id="orbit-stage" class="orbit-stage" aria-label="Interactive 3D demo notebooks"></div>
+
+        <header class="orbit-topbar">
+          <div class="orbit-status">
+            <span class="orbit-status-dot" aria-hidden="true"></span>
+            <span id="orbit-status-text">Zephyr · Slate · MCP</span>
+          </div>
+          <div class="orbit-center-nav">
+            <a class="orbit-wordmark" href="/" aria-label="SiteNote">
+              <span>SITE</span>
+              <span>NOTE</span>
+            </a>
+            <div class="orbit-search-wrap">
+              <div class="orbit-search-pill">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+                <input id="orbit-search" class="orbit-search-input" type="search" placeholder="Search demo reviews…" aria-label="Search demo reviews" autocomplete="off">
+                <kbd class="orbit-kbd">/</kbd>
+              </div>
+              <div id="orbit-search-results" class="orbit-search-results" hidden></div>
+            </div>
+          </div>
+          <div class="orbit-acct-wrap">
+            <button id="orbit-acct-btn" class="orbit-acct-btn" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="orbit-acct-menu">
+              <span id="orbit-acct-avatar" class="orbit-acct-avatar" aria-hidden="true"></span>
+              <span id="orbit-acct-label">Sign in</span>
+              <svg class="orbit-acct-caret" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg>
+            </button>
+            <div id="orbit-acct-menu" class="orbit-acct-menu" role="menu" aria-label="Account and settings" hidden>
+              <div class="orbit-acct-head">
+                <div class="orbit-acct-head-row">
+                  <span id="orbit-acct-menu-avatar" class="orbit-acct-avatar" aria-hidden="true"></span>
+                  <div class="orbit-acct-id">
+                    <strong id="orbit-acct-name" class="orbit-acct-name">Not signed in</strong>
+                    <span id="orbit-acct-email" class="orbit-acct-email">Sync notebooks &amp; client links</span>
+                  </div>
+                </div>
+                <button id="orbit-acct-signin" class="orbit-pill-cobalt-fill orbit-acct-signin" type="button" hidden>Sign in</button>
+              </div>
+              <div class="orbit-acct-sep" role="separator"></div>
+              <div class="orbit-acct-actions">
+                <button id="orbit-acct-shelf" class="orbit-acct-item" type="button" role="menuitem">
+                  <span>My Shelf</span>
+                  <span id="orbit-myshelf-count" class="orbit-myshelf-count">0</span>
+                </button>
+                <button id="orbit-acct-settings" class="orbit-acct-item" type="button" role="menuitem">
+                  <span>Settings</span>
+                  <span class="orbit-acct-hint">MCP · Key</span>
+                </button>
+                <a class="orbit-acct-item" href="/legacy" role="menuitem">
+                  <span>Classic UI</span>
+                  <span class="orbit-acct-hint">/legacy</span>
+                </a>
+                <button id="orbit-acct-signout" class="orbit-acct-item orbit-acct-signout" type="button" role="menuitem" hidden>
+                  <span>Sign out</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </header>
+
+        <div class="orbit-hero">
+          <div class="orbit-hero-inner">
+            <h1 class="orbit-headline">
+              <span class="orbit-headline-line">One Shelf for</span>
+              <span class="orbit-headline-line">Every <button id="orbit-mini-book" class="mini-book-btn" type="button" aria-label="Shuffle orbit shelf"><span class="mini-book-3d"><span class="mini-book-front">SN</span><span class="mini-book-back">VS</span></span></button> Web Review.</span>
+            </h1>
+            <p class="orbit-sub">A shared website review notebook for clients, solo audits, and MCP agents.</p>
+            <a class="orbit-cta" href="/workspace">
+              <span>Enter Workspace</span>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14m-6-6 6 6-6 6"/></svg>
+            </a>
+            <div id="orbit-filters" class="orbit-filters" role="group" aria-label="Filter notebooks">
+              <button class="orbit-chip" type="button" aria-pressed="false" data-orbit-cat="Zephyr">Zephyr</button>
+              <button class="orbit-chip" type="button" aria-pressed="false" data-orbit-cat="Slate">Slate</button>
+              <button class="orbit-chip" type="button" aria-pressed="false" data-orbit-cat="MCP">MCP</button>
+              <button class="orbit-chip" type="button" aria-pressed="false" data-orbit-cat="UI Audit">UI Audit</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="orbit-bottom">
+          <span class="orbit-hints">Drag to throw · Scroll to spin · Click to open</span>
+          <div class="orbit-mode-switch" role="group" aria-label="Layout mode">
+            <button class="orbit-mode-btn" type="button" aria-pressed="true" data-orbit-mode="orbit">Orbit</button>
+            <button class="orbit-mode-btn" type="button" aria-pressed="false" data-orbit-mode="grid">Grid</button>
+          </div>
+        </div>
+
+        <div id="orbit-tooltip" class="orbit-tooltip" role="status" aria-live="polite"></div>
+        <div id="orbit-toast" class="orbit-toast" role="status" aria-live="polite"></div>
+
+        <div id="orbit-focus" class="orbit-focus" aria-hidden="true">
+          <button id="orbit-focus-close" class="orbit-focus-close" type="button" aria-label="Close focus view">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg>
+          </button>
+          <div class="orbit-focus-panel">
+            <span id="orbit-focus-kicker" class="orbit-focus-kicker orbit-focus-stagger"></span>
+            <h2 id="orbit-focus-title" class="orbit-focus-title orbit-focus-stagger"></h2>
+            <div id="orbit-focus-meta" class="orbit-focus-meta orbit-focus-stagger"></div>
+            <p id="orbit-focus-desc" class="orbit-focus-desc orbit-focus-stagger"></p>
+            <div class="orbit-focus-actions orbit-focus-stagger">
+              <button id="orbit-toggle-cover" class="orbit-pill-dark" type="button">Toggle Cover</button>
+              <a class="orbit-pill-cobalt" href="/workspace">Try in Workspace →</a>
+            </div>
+          </div>
+          <div class="orbit-focus-nav">
+            <button id="orbit-focus-prev" class="orbit-focus-arrow" type="button" aria-label="Previous notebook">←</button>
+            <button id="orbit-focus-next" class="orbit-focus-arrow" type="button" aria-label="Next notebook">→</button>
+          </div>
+        </div>
+
+        <div id="orbit-onboard" class="orbit-onboard" role="dialog" aria-modal="true" aria-label="Workspace onboarding" hidden>
+          <button id="ob-close" class="orbit-focus-close ob-close" type="button" aria-label="Close onboarding">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg>
+          </button>
+          <div class="ob-stage">
+            <div id="ob-book" class="ob-book">
+              <div class="ob-cover-wing" aria-hidden="true">
+                <div class="ob-cover-front">
+                  <span class="ob-cov-kicker">SITENOTE WORKSPACE</span>
+                  <strong class="ob-cov-title">Review<br>Archive</strong>
+                  <span class="ob-cov-foot">ZEPHYR · SLATE · MCP</span>
+                </div>
+                <div class="ob-cover-inside">
+                  <div class="ob-exlibris">
+                    <span>EX LIBRIS · SITENOTE</span>
+                    <strong>Personal Notebook Shelf</strong>
+                    <small>Steps 01 — 03</small>
+                  </div>
+                  <span class="ob-cov-foot">WEB REVIEW ARCHIVE</span>
+                </div>
+              </div>
+
+              <div class="ob-pages">
+                <div class="ob-sheet" data-page="1" data-pos="front">
+                  <div class="ob-face ob-face-front">
+                    <div class="ob-head">
+                      <span>01 / 03</span>
+                      <span class="ob-tag">SIGN IN</span>
+                    </div>
+                    <h2 class="ob-title">Welcome to SiteNote</h2>
+                    <p class="ob-lead">Sign in to sync your review notebooks, share Zephyr links, and persist annotations.</p>
+                    <div id="ob-clerk-host" class="ob-clerk-host"></div>
+                    <div id="ob-auth-fallback" class="ob-auth-fallback">
+                      <a class="ob-pill-dark" href="/?auth=signin">Sign in with SiteNote</a>
+                      <a class="ob-pill-outline" href="/?auth=signup">Create Account</a>
+                    </div>
+                    <p id="ob-auth-status" class="ob-status-line" role="status"></p>
+                    <div class="ob-foot ob-foot-center">
+                      <button id="ob-guest-skip" class="ob-text-btn" type="button">Continue / Next Page →</button>
+                    </div>
+                  </div>
+                  <div class="ob-face ob-face-back" aria-hidden="true">
+                    <div class="ob-back-stamp">
+                      <span>01 / 03</span>
+                      <strong>SESSION READY</strong>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="ob-sheet" data-page="2" data-pos="under" aria-hidden="true">
+                  <div class="ob-face ob-face-front">
+                    <div class="ob-head">
+                      <span>02 / 03</span>
+                      <span class="ob-tag">MCP SERVER</span>
+                    </div>
+                    <h2 class="ob-title">Connect Your Agent</h2>
+                    <p class="ob-lead">Paste this config into your MCP client to stream visual pins and before/after diffs.</p>
+                    <pre id="ob-mcp-code" class="ob-mcp-code"></pre>
+                    <div class="ob-mcp-actions">
+                      <button id="ob-copy-mcp" class="ob-pill-dark" type="button">Copy Config</button>
+                      <button id="ob-verify-mcp" class="ob-pill-outline" type="button">Verify MCP</button>
+                      <span id="ob-mcp-status" class="ob-mcp-status" role="status">Ready</span>
+                    </div>
+                    <div class="ob-foot">
+                      <button id="ob-p2-back" class="ob-text-btn" type="button">← Back</button>
+                      <button id="ob-p2-next" class="ob-pill-dark" type="button">Next Page →</button>
+                    </div>
+                  </div>
+                  <div class="ob-face ob-face-back" aria-hidden="true">
+                    <div class="ob-back-stamp">
+                      <span>02 / 03</span>
+                      <strong>MCP CONFIGURED</strong>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="ob-sheet" data-page="3" data-pos="under" aria-hidden="true">
+                  <div class="ob-face ob-face-front">
+                    <div class="ob-head">
+                      <span>03 / 03</span>
+                      <span class="ob-tag">CREATE NOTEBOOK</span>
+                    </div>
+                    <h2 class="ob-title">Create First Notebook</h2>
+                    <form id="ob-nb-form" class="ob-nb-form" novalidate>
+                      <div class="ob-title-group-row">
+                        <div class="ob-field">
+                          <label for="ob-nb-title">Site Title</label>
+                          <input id="ob-nb-title" type="text" maxlength="80" placeholder="e.g. Meridian Studio" autocomplete="off">
+                        </div>
+                        <div class="ob-field">
+                          <label for="ob-nb-group">Group</label>
+                          <select id="ob-nb-group" name="obGroup" class="ob-group-select">
+                            <option value="">None</option>
+                          </select>
+                        </div>
+                      </div>
+                      <div class="ob-field">
+                        <span class="ob-field-lbl">Review Source</span>
+                        <div class="ob-seg" role="radiogroup" aria-label="Review source">
+                          <label class="ob-seg-opt"><input type="radio" name="obSource" value="url" checked><span>LIVE URL</span></label>
+                          <label class="ob-seg-opt"><input type="radio" name="obSource" value="local"><span>LOCALHOST</span></label>
+                          <label class="ob-seg-opt"><input type="radio" name="obSource" value="file"><span>LOCAL FILE</span></label>
+                        </div>
+                      </div>
+                      <div id="ob-src-url" class="ob-field">
+                        <label for="ob-nb-url">Target URL</label>
+                        <input id="ob-nb-url" type="url" inputmode="url" maxlength="2048" placeholder="https://example.com" autocomplete="off">
+                      </div>
+                      <div id="ob-src-local" class="ob-field" hidden>
+                        <label for="ob-nb-port">Localhost Port</label>
+                        <div class="ob-local-row">
+                          <span>http://localhost:</span>
+                          <input id="ob-nb-port" type="number" min="1" max="65535" value="3000" inputmode="numeric">
+                        </div>
+                        <div class="ob-port-chips">
+                          <button class="ob-chip" type="button" data-ob-port="3000" aria-pressed="true">3000</button>
+                          <button class="ob-chip" type="button" data-ob-port="5173" aria-pressed="false">5173</button>
+                          <button class="ob-chip" type="button" data-ob-port="8080" aria-pressed="false">8080</button>
+                          <button class="ob-chip" type="button" data-ob-port="4321" aria-pressed="false">4321</button>
+                        </div>
+                      </div>
+                      <div id="ob-src-file" class="ob-field" hidden>
+                        <label for="ob-nb-file">Local File</label>
+                        <label class="ob-file-pick" for="ob-nb-file">
+                          <input id="ob-nb-file" type="file" accept=".html,.htm,.png,.jpg,.jpeg,.webp,.pdf,.zip,text/html,image/*,application/pdf">
+                          <span id="ob-nb-filename">Choose HTML, asset, or screenshot…</span>
+                        </label>
+                      </div>
+                      <div class="ob-field">
+                        <span class="ob-field-lbl">Review Mode</span>
+                        <div class="ob-mode-cards" role="radiogroup" aria-label="Review mode">
+                          <label class="ob-mode-card">
+                            <input type="radio" name="obMode" value="ZEPHYR" checked>
+                            <span class="ob-mode-card-body">
+                              <strong>ZEPHYR · CLIENT</strong>
+                              <small>Share a live review link with clients for collaborative visual pins, comments, and approvals.</small>
+                            </span>
+                          </label>
+                          <label class="ob-mode-card">
+                            <input type="radio" name="obMode" value="SLATE">
+                            <span class="ob-mode-card-body">
+                              <strong>SLATE · SOLO</strong>
+                              <small>Private solo audit mode for personal QA, self-reviews, and direct MCP agent syncing.</small>
+                            </span>
+                          </label>
+                        </div>
+                      </div>
+                      <p id="ob-nb-error" class="ob-error" role="alert"></p>
+                      <div class="ob-foot ob-foot-3">
+                        <button id="ob-p3-back" class="ob-text-btn" type="button">← Back</button>
+                        <div class="ob-foot-actions">
+                          <button id="ob-p3-skip" class="ob-text-btn" type="button">Skip to Workspace</button>
+                          <button id="ob-p3-submit" class="ob-pill-dark" type="submit">Create &amp; Enter Workspace →</button>
+                        </div>
+                      </div>
+                    </form>
+                  </div>
+                  <div class="ob-face ob-face-back" aria-hidden="true">
+                    <div class="ob-back-stamp">
+                      <span>03 / 03</span>
+                      <strong>NOTEBOOK READY</strong>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div id="orbit-zoom-portal" class="orbit-zoom-portal" aria-hidden="true" hidden>
+          <div id="oz-book" class="oz-book">
+            <div id="oz-page" class="oz-page"></div>
+            <div id="oz-front" class="oz-front">
+              <div class="oz-front-face">
+                <span class="ob-cov-kicker">SITENOTE ARCHIVE</span>
+                <strong id="oz-title" class="ob-cov-title">Notebook<br>Shelf</strong>
+                <span id="oz-sub" class="ob-cov-foot">OPENING WORKSPACE</span>
+              </div>
+              <div class="oz-front-inside"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div id="shelf-root" class="shelf-root" aria-label="SiteNote 3D Review Archive">
+        <div class="shelf-probe" aria-hidden="true"></div>
+        <div class="shelf-grain" aria-hidden="true"></div>
+
+        <header class="shelf-topbar">
+          <div class="shelf-topbar-left">
+            <button id="shelf-workspace-btn" class="box lbl" type="button">WORKSPACE</button>
+          </div>
+          <a class="shelf-logo" href="/" aria-label="SiteNote Web Review Archive">
+            <span class="shelf-logo-word">SITENOTE</span>
+            <span class="shelf-logo-sub">WEB REVIEW ARCHIVE</span>
+          </a>
+          <div class="shelf-topbar-right lbl">ZEPHYR · SLATE · MCP</div>
+        </header>
+
+        <div class="shelf-tabs-wrap">
+          <div class="shelf-tabs-bar">
+            <div id="shelf-tabs" class="shelf-tabs" role="tablist" aria-label="Filter notebooks">
+              <div id="shelf-tab-ind" class="shelf-tab-ind" aria-hidden="true"></div>
+              <button class="shelf-tab box lbl" type="button" role="tab" aria-selected="true" data-shelf-filter="ALL">ALL</button>
+              <button class="shelf-tab box lbl" type="button" role="tab" aria-selected="false" data-shelf-filter="ZEPHYR">ZEPHYR</button>
+              <button class="shelf-tab box lbl" type="button" role="tab" aria-selected="false" data-shelf-filter="SLATE">SLATE</button>
+              <button class="shelf-tab box lbl" type="button" role="tab" aria-selected="false" data-shelf-filter="ARCHIVED">ARCHIVED</button>
+            </div>
+            <button id="shelf-add-group" class="shelf-add-group box lbl" type="button">+ GROUP</button>
+            <span id="shelf-group-cap" class="shelf-group-cap lbl" hidden>Max 4 groups</span>
+          </div>
+          <form id="shelf-group-form" class="shelf-group-form" hidden>
+            <input id="shelf-group-input" class="shelf-group-input" type="text" maxlength="24" placeholder="Section name…" aria-label="New group name" autocomplete="off">
+            <button class="shelf-group-save box lbl" type="submit">ADD</button>
+            <button id="shelf-group-cancel" class="shelf-group-cancel box lbl" type="button">CANCEL</button>
+            <span id="shelf-group-error" class="shelf-group-error lbl" role="alert"></span>
+          </form>
+        </div>
+
+        <div id="shelf-stage" class="shelf-stage" aria-label="3D Notebook Shelf">
+          <div id="shelf-track" class="shelf-track"></div>
+        </div>
+
+        <button id="shelf-play-ring" class="shelf-play-ring" type="button" aria-label="Inspect selected notebook">
+          <svg viewBox="0 0 16 16" aria-hidden="true"><polygon points="4,2 14,8 4,14"/></svg>
+        </button>
+
+        <button id="shelf-prev" class="shelf-arrow shelf-arrow-prev" type="button" aria-label="Previous notebook">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>
+        </button>
+        <div class="shelf-caption" aria-live="polite">
+          <div id="shelf-cap-title" class="cap-line cap-line-title"></div>
+          <div id="shelf-cap-sub" class="cap-line cap-line-sub"></div>
+          <div id="shelf-cap-meta" class="cap-line cap-line-meta"></div>
+        </div>
+        <button id="shelf-next" class="shelf-arrow shelf-arrow-next" type="button" aria-label="Next notebook">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg>
+        </button>
+
+        <footer class="shelf-footer lbl">
+          <span>© SITENOTE</span>
+          <span class="shelf-footer-links">
+            <a href="https://github.com" target="_blank" rel="noopener noreferrer">GITHUB</a>
+            <span>/</span>
+            <button id="shelf-mcp-btn" class="lbl" type="button">MCP</button>
+            <span>/</span>
+            <a href="/legacy">CLASSIC UI</a>
+          </span>
+        </footer>
+
+        <div id="shelf-cursor" class="shelf-cursor is-idle" data-state="default" aria-hidden="true">
+          <div class="shelf-cursor-ring">
+            <span class="shelf-cursor-open lbl">OPEN</span>
+          </div>
+          <div class="shelf-cursor-dot"></div>
+        </div>
+
+        <section id="shelf-detail" class="shelf-detail" role="dialog" aria-modal="true" aria-labelledby="ds-title" hidden>
+          <div class="ds-topbar">
+            <div class="ds-topbar-left">
+              <button id="ds-close" class="ds-close box lbl" type="button">CLOSE</button>
+            </div>
+            <div class="shelf-logo" aria-hidden="true">
+              <span class="shelf-logo-word">SITENOTE</span>
+              <span class="shelf-logo-sub">WEB REVIEW ARCHIVE</span>
+            </div>
+            <div class="ds-topbar-right lbl">DETAIL RECORD</div>
+          </div>
+
+          <div class="ds-grid">
+            <div id="ds-detail-view" class="ds-copy">
+              <div class="ds-mask"><span id="ds-kicker" class="ds-line ds-kicker lbl"></span></div>
+              <div class="ds-mask"><h2 id="ds-title" class="ds-line ds-title"></h2></div>
+              <div class="ds-mask"><span id="ds-meta" class="ds-line ds-meta lbl"></span></div>
+              <div class="ds-mask"><p id="ds-desc" class="ds-line ds-desc"></p></div>
+              <div class="ds-mask"><p id="ds-note" class="ds-line ds-note"></p></div>
+              <div class="ds-mask">
+                <div class="ds-line ds-group-row">
+                  <label class="ds-field-label lbl" for="ds-detail-group">MOVE TO GROUP</label>
+                  <select id="ds-detail-group" class="ds-group-select">
+                    <option value="">None</option>
+                  </select>
+                </div>
+              </div>
+              <div class="ds-mask">
+                <div class="ds-line ds-actions">
+                  <button id="ds-cta" class="ds-cta lbl" type="button">
+                    <span id="ds-cta-label">OPEN IN ZEPHYR</span>
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14m-6-6 6 6-6 6"/></svg>
+                  </button>
+                  <button id="ds-delete" class="ds-delete lbl" type="button">DELETE NOTEBOOK</button>
+                  <button id="ds-delete-cancel" class="ds-delete-cancel lbl" type="button" hidden>CANCEL</button>
+                </div>
+              </div>
+              <p id="ds-error" class="ds-error lbl" role="alert"></p>
+            </div>
+
+            <div id="ds-create-view" class="ds-copy" hidden>
+              <div class="ds-mask"><span class="ds-line ds-kicker lbl">NEW ARCHIVE RECORD</span></div>
+              <div class="ds-mask"><h2 id="ds-create-heading" class="ds-line ds-title">New Notebook</h2></div>
+              <form id="ds-create-form" class="ds-create-form" novalidate>
+                <div class="ds-mask">
+                  <div class="ds-line ds-field">
+                    <label class="ds-field-label lbl" for="ds-create-title">SITE TITLE</label>
+                    <input id="ds-create-title" name="title" type="text" maxlength="80" placeholder="e.g. Meridian Studio" required autocomplete="off">
+                  </div>
+                </div>
+                <div class="ds-mask">
+                  <div class="ds-line ds-field" role="group" aria-labelledby="ds-source-label">
+                    <span id="ds-source-label" class="ds-field-label lbl">REVIEW SOURCE</span>
+                    <div class="ds-mode-toggle ds-source-toggle" role="radiogroup" aria-labelledby="ds-source-label">
+                      <label class="ds-mode-option">
+                        <input type="radio" name="dsSource" value="url" checked>
+                        <span class="box lbl">LIVE URL</span>
+                      </label>
+                      <label class="ds-mode-option">
+                        <input type="radio" name="dsSource" value="local">
+                        <span class="box lbl">LOCALHOST</span>
+                      </label>
+                      <label class="ds-mode-option">
+                        <input type="radio" name="dsSource" value="file">
+                        <span class="box lbl">LOCAL FILE</span>
+                      </label>
+                    </div>
+                  </div>
+                </div>
+                <div class="ds-mask">
+                  <div class="ds-line ds-field">
+                    <div id="ds-source-url-panel">
+                      <label class="ds-field-label lbl" for="ds-create-url">TARGET URL</label>
+                      <input id="ds-create-url" name="url" type="url" inputmode="url" maxlength="2048" placeholder="https://example.com" autocomplete="off">
+                    </div>
+                    <div id="ds-source-local-panel" hidden>
+                      <label class="ds-field-label lbl" for="ds-create-port">LOCAL DEV SERVER</label>
+                      <div class="ds-localhost-row">
+                        <span class="ds-localhost-prefix lbl">http://localhost:</span>
+                        <input id="ds-create-port" name="port" type="number" min="1" max="65535" inputmode="numeric" value="3000" placeholder="3000" autocomplete="off">
+                      </div>
+                      <div class="ds-port-chips" role="group" aria-label="Quick-pick ports">
+                        <button class="ds-port-chip box lbl" type="button" data-port="3000" aria-pressed="true">3000</button>
+                        <button class="ds-port-chip box lbl" type="button" data-port="5173" aria-pressed="false">5173</button>
+                        <button class="ds-port-chip box lbl" type="button" data-port="8080" aria-pressed="false">8080</button>
+                        <button class="ds-port-chip box lbl" type="button" data-port="4321" aria-pressed="false">4321</button>
+                      </div>
+                    </div>
+                    <div id="ds-source-file-panel" hidden>
+                      <span id="ds-file-label" class="ds-field-label lbl">LOCAL FILE OR ASSET</span>
+                      <label id="ds-file-drop" class="ds-file-drop" for="ds-create-file">
+                        <input id="ds-create-file" class="ds-file-input" type="file" accept=".html,.htm,.png,.jpg,.jpeg,.webp,.pdf,.zip,text/html,image/*,application/pdf">
+                        <span class="ds-file-plus" aria-hidden="true">+</span>
+                        <span class="ds-file-prompt lbl">DROP FILE OR CLICK TO SELECT</span>
+                        <span id="ds-file-name" class="ds-file-name lbl">NO FILE SELECTED</span>
+                      </label>
+                    </div>
+                  </div>
+                </div>
+                <div class="ds-mask">
+                  <div class="ds-line ds-mode-group-row">
+                    <div class="ds-field" role="group" aria-labelledby="ds-mode-label">
+                      <span id="ds-mode-label" class="ds-field-label lbl">REVIEW MODE</span>
+                      <div class="ds-mode-toggle" role="radiogroup" aria-labelledby="ds-mode-label">
+                        <label class="ds-mode-option">
+                          <input type="radio" name="dsMode" value="ZEPHYR" checked>
+                          <span class="box lbl">ZEPHYR · CLIENT</span>
+                        </label>
+                        <label class="ds-mode-option">
+                          <input type="radio" name="dsMode" value="SLATE">
+                          <span class="box lbl">SLATE · SOLO</span>
+                        </label>
+                      </div>
+                    </div>
+                    <div class="ds-field ds-field-group">
+                      <label class="ds-field-label lbl" for="ds-create-group">GROUP</label>
+                      <select id="ds-create-group" name="dsGroup" class="ds-group-select">
+                        <option value="">None</option>
+                      </select>
+                    </div>
+                  </div>
+                </div>
+                <div class="ds-mask">
+                  <div class="ds-line ds-create-actions">
+                    <button id="ds-create-submit" class="ds-cta lbl" type="submit">
+                      <span id="ds-create-submit-label">CREATE NOTEBOOK</span>
+                      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14m-6-6 6 6-6 6"/></svg>
+                    </button>
+                  </div>
+                </div>
+                <p id="ds-create-error" class="ds-error lbl" role="alert"></p>
+              </form>
+            </div>
+
+            <div class="ds-poster">
+              <svg class="ds-poster-svg" viewBox="0 0 474 900" role="img" aria-label="Notebook preview artwork">
+                <defs>
+                  <filter id="ink-blot-filter" x="-20%" y="-20%" width="140%" height="140%">
+                    <feTurbulence type="fractalNoise" baseFrequency="0.011" numOctaves="3" seed="7" result="noise"/>
+                    <feDisplacementMap in="SourceGraphic" in2="noise" scale="120" xChannelSelector="R" yChannelSelector="G"/>
+                  </filter>
+                  <mask id="ink-blot-mask">
+                    <rect width="474" height="900" fill="black"/>
+                    <g filter="url(#ink-blot-filter)">
+                      <circle cx="105" cy="165" r="0" fill="white"/>
+                      <circle cx="365" cy="205" r="0" fill="white"/>
+                      <circle cx="225" cy="425" r="0" fill="white"/>
+                      <circle cx="95" cy="625" r="0" fill="white"/>
+                      <circle cx="380" cy="565" r="0" fill="white"/>
+                      <circle cx="240" cy="765" r="0" fill="white"/>
+                      <circle cx="245" cy="275" r="0" fill="white"/>
+                    </g>
+                  </mask>
+                </defs>
+                <g id="ds-poster-art" mask="url(#ink-blot-mask)"></g>
+              </svg>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <div class="workspace-return-bar">
+        <button id="workspace-back-shelf" class="button" type="button">← Back to 3D Archive</button>
+      </div>
       <div class="intro">
         <h1>Website feedback,<br><em>in context.</em></h1>
         <p>Mark up your preview, share feedback with a snapshot, and compare each fix in the same notebook.</p>

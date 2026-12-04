@@ -11,7 +11,7 @@ export function projectAnchor(witness, rect, width, height) {
 }
 
 if (typeof window !== 'undefined') (() => {
-  const prefix = /^\/preview\/[\w-]+/.exec(location.pathname)?.[0];
+  const prefix = /^\/(?:preview|bridge)\/[\w-]+/.exec(location.pathname)?.[0];
   const script = document.currentScript;
   const original = script?.src && new URL(script.src).searchParams.get('anchor');
   const proxyOrigin = location.origin;
@@ -33,48 +33,103 @@ if (typeof window !== 'undefined') (() => {
         Object.defineProperty(window, name, { value: storage, configurable: true });
       }
     }
-    function rebase(value) {
-      return typeof value === 'string' && /^\/(?![\/\\])/.test(value) && !value.startsWith(prefix + '/')
-        ? location.origin + prefix + value : value;
+    try {
+      void document.cookie;
+    } catch {
+      const cookies = new Map();
+      Object.defineProperty(document, 'cookie', {
+        configurable: true,
+        get() {
+          return Array.from(cookies, ([name, value]) => name + '=' + value).join('; ');
+        },
+        set(value) {
+          const [pair, ...attrs] = String(value).split(';');
+          const eq = pair.indexOf('=');
+          if (eq <= 0) return;
+          const name = pair.slice(0, eq).trim();
+          const val = pair.slice(eq + 1).trim();
+          if (!name) return;
+          const maxAge = attrs.find(attr => /^\s*max-age\s*=/i.test(attr));
+          if (maxAge && Number(maxAge.split('=')[1]) <= 0) cookies.delete(name);
+          else cookies.set(name, val);
+        }
+      });
+    }
+    const toOriginPrefix = path => (proxyOrigin && proxyOrigin !== 'null' ? proxyOrigin : '') + prefix + path;
+    function rebase(value, keepRelative = false) {
+      if (value instanceof URL) value = value.href;
+      if (typeof value !== 'string' || !value) return value;
+      if (/^(?:#|javascript:|mailto:|tel:|data:|blob:|about:)/i.test(value)) return value;
+      if (value === prefix || value.startsWith(prefix + '/') || value.startsWith(prefix + '?') || value.startsWith(prefix + '#')) {
+        return keepRelative ? value : (proxyOrigin && proxyOrigin !== 'null' ? proxyOrigin + value : value);
+      }
+      if (/^\/(?![\/\\])/.test(value)) {
+        return keepRelative ? prefix + value : toOriginPrefix(value);
+      }
+      if (/^https?:\/\//i.test(value)) {
+        try {
+          const parsed = new URL(value);
+          const sameProxy = proxyOrigin && proxyOrigin !== 'null' && parsed.origin === proxyOrigin;
+          const loopback = /^http:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/i.test(parsed.origin);
+          if ((sameProxy || loopback) && parsed.pathname !== prefix && !parsed.pathname.startsWith(prefix + '/')) {
+            const path = parsed.pathname + parsed.search + parsed.hash;
+            return keepRelative ? prefix + path : toOriginPrefix(path);
+          }
+        } catch {}
+      }
+      return value;
     }
     function rebaseSrcset(value) {
       return typeof value === 'string'
-        ? value.replace(/(^|,\s*)(\/(?!\/)[^\s,]+)/g, (_, start, url) => start + rebase(url))
+        ? value.replace(/(^|,\s*)((?:\/(?!\/)|https?:\/\/)[^\s,]+)/gi, (_, start, url) => start + rebase(url))
         : value;
     }
-    function rebaseMediaAttribute(name, value) {
-      return name === 'srcset' ? rebaseSrcset(value) : rebase(value);
+    function rebaseAttribute(name, value, keepRelative = false) {
+      return name === 'srcset' ? rebaseSrcset(value) : rebase(value, keepRelative);
     }
-    // Gallery code can assign root-relative media after the initial HTML has loaded.
-    for (const [prototype, attributes] of [
-      [HTMLImageElement.prototype, ['src', 'srcset']],
-      [HTMLSourceElement.prototype, ['src', 'srcset']],
-      [HTMLMediaElement.prototype, ['src']],
-      [HTMLVideoElement.prototype, ['poster']]
+    // Dynamic DOM updates, links, forms, and media can assign root-relative URLs after load.
+    for (const [prototype, attributes, keepRelative] of [
+      [HTMLImageElement.prototype, ['src', 'srcset'], false],
+      [HTMLSourceElement.prototype, ['src', 'srcset'], false],
+      [HTMLMediaElement.prototype, ['src'], false],
+      [HTMLVideoElement.prototype, ['poster'], false],
+      [HTMLAnchorElement.prototype, ['href'], true],
+      [HTMLAreaElement.prototype, ['href'], true],
+      [HTMLFormElement.prototype, ['action'], true],
+      [HTMLButtonElement.prototype, ['formAction'], true],
+      [HTMLInputElement.prototype, ['formAction'], true],
+      [HTMLScriptElement.prototype, ['src'], false],
+      [HTMLLinkElement.prototype, ['href'], false],
+      [HTMLIFrameElement.prototype, ['src'], false],
+      [HTMLBaseElement.prototype, ['href'], true]
     ]) {
       for (const name of attributes) {
         const descriptor = Object.getOwnPropertyDescriptor(prototype, name);
+        if (!descriptor?.set) continue;
         Object.defineProperty(prototype, name, {
           ...descriptor,
-          set(value) { descriptor.set.call(this, rebaseMediaAttribute(name, value)); }
+          set(value) { descriptor.set.call(this, rebaseAttribute(name.toLowerCase(), value, keepRelative)); }
         });
       }
     }
     const setAttribute = Element.prototype.setAttribute;
     Element.prototype.setAttribute = function (name, value) {
       const attribute = String(name).toLowerCase();
-      if (/^(IMG|SOURCE|VIDEO|AUDIO)$/.test(this.tagName) && /^(src|srcset|poster)$/.test(attribute)) {
-        value = rebaseMediaAttribute(attribute, value);
+      if (/^(IMG|SOURCE|VIDEO|AUDIO|A|AREA|FORM|BUTTON|INPUT|SCRIPT|LINK|IFRAME|BASE)$/.test(this.tagName) &&
+          /^(src|srcset|poster|href|action|formaction|data)$/.test(attribute)) {
+        const keepRel = /^(A|AREA|FORM|BUTTON|INPUT|BASE)$/.test(this.tagName);
+        value = rebaseAttribute(attribute, value, keepRel);
       }
       return setAttribute.call(this, name, value);
     };
-    function rebaseMediaMarkup(markup) {
+    function rebaseMarkup(markup) {
       if (typeof markup !== 'string') return markup;
-      return markup.replace(/<(?:img|source|video|audio)\b(?:"[^"]*"|'[^']*'|[^'">])*>/gi, tag =>
-        tag.replace(/\s(?:(src|srcset|poster)\s*=\s*("([^"]*)"|'([^']*)'|([^\s>]+))|[\w:-]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+))/gi,
+      return markup.replace(/<(?:img|source|video|audio|a|area|form|button|input|script|link|iframe|base)\b(?:"[^"]*"|'[^']*'|[^'">])*>/gi, tag =>
+        tag.replace(/\s(?:(src|srcset|poster|href|action|formaction|data)\s*=\s*("([^"]*)"|'([^']*)'|([^\s>]+))|[\w:-]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+))/gi,
           (attribute, name, raw, double, single, bare) => {
             if (!name) return attribute;
-            const value = rebaseMediaAttribute(name.toLowerCase(), double ?? single ?? bare);
+            const attr = name.toLowerCase();
+            const value = rebaseAttribute(attr, double ?? single ?? bare, /^(href|action|formaction)$/.test(attr));
             const quote = double !== undefined ? '"' : single !== undefined ? "'" : '';
             return attribute.slice(0, -raw.length) + quote + value + quote;
           }));
@@ -82,20 +137,113 @@ if (typeof window !== 'undefined') (() => {
     const innerHTML = Object.getOwnPropertyDescriptor(Element.prototype, 'innerHTML');
     Object.defineProperty(Element.prototype, 'innerHTML', {
       ...innerHTML,
-      set(markup) { innerHTML.set.call(this, rebaseMediaMarkup(markup)); }
+      set(markup) { innerHTML.set.call(this, rebaseMarkup(markup)); }
     });
     const insertAdjacentHTML = Element.prototype.insertAdjacentHTML;
     Element.prototype.insertAdjacentHTML = function (position, markup) {
-      return insertAdjacentHTML.call(this, position, rebaseMediaMarkup(markup));
+      return insertAdjacentHTML.call(this, position, rebaseMarkup(markup));
     };
+    // Keep SPA pushState/replaceState routes inside the active preview prefix.
+    for (const method of ['pushState', 'replaceState']) {
+      const originalHistoryMethod = history[method];
+      if (typeof originalHistoryMethod === 'function') {
+        history[method] = function (state, unused, url) {
+          if (url !== undefined && url !== null && url !== '') {
+            const raw = String(url);
+            const next = rebase(raw, true);
+            if (next === raw && !raw.startsWith('#') && !raw.startsWith('?')) {
+              try {
+                const resolved = new URL(raw, location.href);
+                if (resolved.origin === proxyOrigin && resolved.pathname !== prefix && !resolved.pathname.startsWith(prefix + '/')) {
+                  arguments[2] = prefix + resolved.pathname + resolved.search + resolved.hash;
+                }
+              } catch {}
+            } else {
+              arguments[2] = next;
+            }
+          }
+          return originalHistoryMethod.apply(this, arguments);
+        };
+      }
+    }
+    // Intercept uncancelled link clicks and form submissions as a fallback before native navigation.
+    window.addEventListener('click', event => {
+      if (event.defaultPrevented) return;
+      const link = event.target?.closest?.('a[href], area[href]');
+      if (!link) return;
+      const raw = link.getAttribute('href') || '';
+      if (!raw || raw.startsWith('#') || /^(?:javascript|mailto|tel|data|blob|about):/i.test(raw)) return;
+      const nextAttr = rebase(raw, true);
+      if (nextAttr !== raw) {
+        setAttribute.call(link, 'href', nextAttr);
+        return;
+      }
+      try {
+        const resolved = new URL(link.href);
+        if (resolved.origin === proxyOrigin && resolved.pathname !== prefix && !resolved.pathname.startsWith(prefix + '/')) {
+          setAttribute.call(link, 'href', prefix + resolved.pathname + resolved.search + resolved.hash);
+        }
+      } catch {}
+    });
+    window.addEventListener('submit', event => {
+      if (event.defaultPrevented) return;
+      const form = event.target;
+      const submitter = event.submitter;
+      if (submitter?.hasAttribute?.('formaction')) {
+        const rawFormAction = submitter.getAttribute('formaction') || '';
+        const nextFormAction = rebase(rawFormAction, true);
+        if (nextFormAction !== rawFormAction) setAttribute.call(submitter, 'formaction', nextFormAction);
+      }
+      if (form?.hasAttribute?.('action')) {
+        const rawAction = form.getAttribute('action') || '';
+        const nextAction = rebase(rawAction, true);
+        if (nextAction !== rawAction) setAttribute.call(form, 'action', nextAction);
+      }
+    });
+    const origOpen = window.open;
+    if (typeof origOpen === 'function') {
+      window.open = function (url, target, features) {
+        return origOpen.call(this, typeof url === 'string' ? rebase(url) : url, target, features);
+      };
+    }
     const fetchPage = window.fetch;
+    function isRelayedUrl(value) {
+      try {
+        const url = new URL(value, document.baseURI);
+        return url.origin === proxyOrigin && (url.pathname === prefix || url.pathname.startsWith(prefix + '/'));
+      } catch { return false; }
+    }
     window.fetch = function (input, options) {
-      return fetchPage.call(this, rebase(input), options);
+      const request = input instanceof Request ? input : null;
+      const url = rebase(request ? request.url : input);
+      const settings = isRelayedUrl(url) && (options?.credentials ?? request?.credentials) !== 'omit'
+        ? { ...options, credentials: 'include' } : options;
+      if (!request || url === request.url) return fetchPage.call(this, request || url, settings);
+      const target = new Request(url, request);
+      if (target.body && settings?.body == null) {
+        // A copied Request exposes its body as a stream. Chromium rejects streaming uploads over HTTP/1.1.
+        return target.arrayBuffer().then(body => fetchPage.call(this, target, { ...settings, body }));
+      }
+      return fetchPage.call(this, target, settings);
     };
     const openRequest = XMLHttpRequest.prototype.open;
     XMLHttpRequest.prototype.open = function (method, url, ...options) {
-      return openRequest.call(this, method, rebase(url), ...options);
+      url = rebase(url);
+      const result = openRequest.call(this, method, url, ...options);
+      if (isRelayedUrl(url)) this.withCredentials = true;
+      return result;
     };
+    if (typeof window.EventSource === 'function') {
+      const NativeEventSource = window.EventSource;
+      window.EventSource = function EventSource(url, eventSourceInitDict) {
+        const nextUrl = rebase(url);
+        const init = isRelayedUrl(nextUrl) && eventSourceInitDict?.withCredentials === undefined
+          ? { ...eventSourceInitDict, withCredentials: true } : eventSourceInitDict;
+        return new NativeEventSource(nextUrl, init);
+      };
+      window.EventSource.prototype = NativeEventSource.prototype;
+      Object.assign(window.EventSource, { CONNECTING: 0, OPEN: 1, CLOSED: 2 });
+    }
   }
 
   const parentWindow = window.parent;

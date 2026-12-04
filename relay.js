@@ -1,10 +1,35 @@
 const { randomUUID } = require('node:crypto');
 const { WebSocketServer, WebSocket } = require('ws');
+const { previewErrorPage } = require('./preview-error');
+const { readPreviewCookies, scopePreviewCookies } = require('./preview-cookies');
 
 const maxResponse = 16 * 1024 * 1024;
 const requestHeaders = ['accept', 'accept-language', 'content-type', 'range', 'if-range', 'user-agent'];
 const responseHeaders = ['content-type', 'content-language', 'content-range', 'accept-ranges',
   'content-disposition', 'content-security-policy', 'content-security-policy-report-only', 'location'];
+
+function stripFrameAncestors(value) {
+  return value.split(',').map(policy =>
+    policy.split(';').filter(part => !/^\s*frame-ancestors(?:\s|$)/i.test(part)).join(';')
+  ).filter(Boolean).join(',');
+}
+
+function rebaseLocationHeader(value, prefix, host) {
+  if (typeof value !== 'string' || !value) return value;
+  if (value === prefix || value.startsWith(prefix + '/') || value.startsWith(prefix + '?') || value.startsWith(prefix + '#')) {
+    return value;
+  }
+  if (/^\/(?![\/\\])/.test(value)) return prefix + value;
+  if (host && /^https?:\/\//i.test(value)) {
+    try {
+      const target = new URL(value);
+      if (target.host === host && target.pathname !== prefix && !target.pathname.startsWith(prefix + '/')) {
+        return prefix + target.pathname + target.search + target.hash;
+      }
+    } catch {}
+  }
+  return value;
+}
 
 function createRelay({ findPreview, findPreviewAccess, viewChanged }) {
   const sockets = new WebSocketServer({ noServer: true, maxPayload: Math.ceil(maxResponse * 4 / 3) + 65536 });
@@ -67,13 +92,14 @@ function createRelay({ findPreview, findPreviewAccess, viewChanged }) {
       res.set('Access-Control-Allow-Methods', 'GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS');
       res.set('Access-Control-Allow-Headers', 'Content-Type, Range');
     }
-    if (!session) return res.sendStatus(404);
+    if (!session) return res.status(404).send('This preview link is invalid or no longer available.');
     if (!bridge || bridge.socket.readyState !== WebSocket.OPEN) return res.status(503).send('Preview bridge is offline.');
-    if (req.get('Origin') === 'null' && req.method === 'OPTIONS' && req.get('Access-Control-Request-Method')) {
-      return res.sendStatus(204);
-    }
-    const path = req.url.slice(('/preview/' + req.params.id).length);
+    const path = req.url.slice(('/preview/' + req.params.id).length).replace(/^(?=\?|$)/, '/');
     if (!/^\/(?![\/\\])/.test(path)) return res.sendStatus(400);
+    if (req.get('Origin') === 'null') {
+      res.set('Access-Control-Allow-Credentials', 'true');
+      if (req.method === 'OPTIONS' && req.get('Access-Control-Request-Method')) return res.sendStatus(204);
+    }
     req.previewPath = path;
     if (bridge.active >= 32 || bridge.socket.bufferedAmount > 8 * 1024 * 1024) {
       return res.status(429).send('Preview bridge is busy.');
@@ -113,26 +139,31 @@ function createRelay({ findPreview, findPreviewAccess, viewChanged }) {
             typeof reply.body !== 'string' || reply.body.length > Math.ceil(maxResponse * 4 / 3) + 4) {
           throw new Error('Invalid relay response');
         }
+        res.removeHeader('X-Frame-Options');
         for (const name of responseHeaders) {
-          const value = reply.headers?.[name];
-          if (typeof value === 'string') res.set(name, value);
+          let value = reply.headers?.[name];
+          if (typeof value !== 'string') continue;
+          if (name === 'content-security-policy' || name === 'content-security-policy-report-only') {
+            value = stripFrameAncestors(value);
+            if (!value) continue;
+          } else if (name === 'location' && reply.status >= 300 && reply.status < 400) {
+            value = rebaseLocationHeader(value, prefix, req.get('host'));
+          }
+          res.set(name, value);
         }
         // The preview runs with an opaque origin, including when opened in its own tab.
         res.append('Content-Security-Policy', "sandbox allow-scripts allow-forms; frame-ancestors 'self'");
         let body = Buffer.from(reply.body, 'base64');
         if (body.length > maxResponse) throw new Error('Preview response is too large');
+        const cookies = scopePreviewCookies(reply, req.params.id, req.previewPath);
+        if (cookies.length) res.set('Set-Cookie', cookies);
         if (reply.status === 502 && reply.upstreamError === true &&
             ['iframe', 'document'].includes(req.get('Sec-Fetch-Dest'))) {
-          const reason = body.toString('utf8').slice(0, 500).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-          body = Buffer.from('<!doctype html><html lang="en" data-preview-error><meta charset="utf-8">' +
-            '<meta name="viewport" content="width=device-width,initial-scale=1">' +
-            '<title>Local site unavailable</title><h1>Local site unavailable</h1><p>' + reason + '</p>' +
-            '<p>Check that the local app is running, then reload the preview.</p><script src="' + prefix +
-            '/__sitenote/preview-hook.js"></script></html>');
+          body = Buffer.from(previewErrorPage(prefix, body.toString('utf8')));
           res.type('html');
         }
         res.status(reply.status);
-        if (req.method === 'HEAD' || reply.status === 204 || reply.status === 304) return res.end();
+        if (req.method === 'HEAD' || reply.status === 204 || reply.status === 205 || reply.status === 304) return res.end();
         res.set('Content-Length', String(body.length));
         res.end(body);
       } catch {
@@ -143,6 +174,8 @@ function createRelay({ findPreview, findPreviewAccess, viewChanged }) {
       }
     });
     const headers = Object.fromEntries(requestHeaders.filter(name => req.headers[name]).map(name => [name, req.headers[name]]));
+    const cookie = readPreviewCookies(req.get('Cookie'), req.params.id);
+    if (cookie) headers.cookie = cookie;
     bridge.socket.send(JSON.stringify({
       type: 'request', id, previewAccessId: req.params.id, method: req.method, path: req.previewPath, headers, body: req.body?.toString('base64') || ''
     }), error => { if (error) bridge.pending.get(id)?.(); });

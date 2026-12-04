@@ -10,7 +10,7 @@ const { WebSocket } = require('ws');
 const express = require('express');
 const { createRelay } = require('../relay');
 
-test('Node relay rejects malformed preview paths and omits opaque-origin credentials', async t => {
+test('Node relay rejects malformed paths and forwards only cookies scoped to the preview', async t => {
   const session = { previewId: 'test-preview', owner: 'test-owner' };
   const relay = createRelay({ findPreview: () => session, findPreviewAccess: () => session, viewChanged() {} });
   const app = express();
@@ -25,17 +25,19 @@ test('Node relay rejects malformed preview paths and omits opaque-origin credent
   await once(bridge, 'message');
   const forwarded = [];
   bridge.on('message', data => {
-    const { id, path } = JSON.parse(data);
-    forwarded.push(path);
+    const { id, path, headers } = JSON.parse(data);
+    forwarded.push({ path, cookie: headers.cookie });
     bridge.send(JSON.stringify({ id, status: 200, body: '' }));
   });
   const preview = 'http://' + host + '/preview/' + session.previewId;
-  const valid = await fetch(preview + '/asset?version=1', { headers: { Origin: 'null' } });
+  const valid = await fetch(preview + '/asset?version=1', { headers: {
+    Origin: 'null', Cookie: 'notebook=private; __Secure-sitenote-preview.test-preview.cart=42; __Secure-sitenote-preview.other.cart=99'
+  } });
   const invalid = await fetch(preview + '//evil.com', { headers: { Origin: 'null' } });
   assert.deepEqual([valid.status, invalid.status], [200, 400]);
-  assert.deepEqual(forwarded, ['/asset?version=1']);
+  assert.deepEqual(forwarded, [{ path: '/asset?version=1', cookie: 'cart=42' }]);
   assert.equal(valid.headers.get('Access-Control-Allow-Origin'), 'null');
-  assert.equal(valid.headers.get('Access-Control-Allow-Credentials'), null);
+  assert.equal(valid.headers.get('Access-Control-Allow-Credentials'), 'true');
   assert.equal(invalid.headers.get('Access-Control-Allow-Credentials'), null);
 });
 
@@ -79,6 +81,18 @@ test('bundled bridge relays isolated HTTP previews with binary assets and reques
         String.raw`<script>self.__next_f.push([1,"[\"/_next/static/chunks/page.js\",\"/_next/static/media/font.woff2\"]"])</script>` +
         String.raw`<script>const unrelated = "\"/_next/static/leave-alone.js\"";</script>`);
     }
+    if (req.url === '/importmap') {
+      const port = website.address().port;
+      res.writeHead(200, { 'content-type': 'text/html' });
+      return res.end('<html><head><meta http-equiv="Content-Security-Policy" content="script-src \'strict-dynamic\'">' +
+        `<script type="importmap">{"imports":{"app":"/app.js","lib":"http://127.0.0.1:${port}/lib.js"}}</script></head>` +
+        `<body><img srcset="http://localhost:${port}/a.png 1x, /b.png 2x"></body></html>`);
+    }
+    if (req.url === '/styles.css') {
+      const port = website.address().port;
+      res.writeHead(200, { 'content-type': 'text/css' });
+      return res.end(`@import "http://127.0.0.1:${port}/base.css"; body{background:url(http://localhost:${port}/bg.png)}`);
+    }
     if (req.url === '/asset') {
       res.writeHead(206, { 'content-type': 'image/png', 'content-range': 'bytes 0-6/7' });
       return res.end(bytes);
@@ -86,6 +100,18 @@ test('bundled bridge relays isolated HTTP previews with binary assets and reques
     if (req.url === '/jump') {
       res.writeHead(302, { location: '/next?q=1' });
       return res.end();
+    }
+    if (req.url === '/nested/missing?raw=a%2Bb&raw=2') {
+      res.writeHead(404, {
+        'content-type': 'application/json', 'x-frame-options': 'DENY',
+        'content-security-policy': "frame-ancestors 'none'; img-src 'self'",
+        'content-security-policy-report-only': "frame-ancestors 'none'; default-src 'self'"
+      });
+      return res.end(JSON.stringify({ source: 'upstream', url: req.url }));
+    }
+    if (req.url === '/?entry=1' && req.method === 'POST') {
+      res.writeHead(200, { 'content-type': 'text/plain' });
+      return res.end(req.url);
     }
     if (req.url === '/echo?source=relay') {
       assert.equal(req.headers['content-type'], 'application/octet-stream');
@@ -159,12 +185,28 @@ test('bundled bridge relays isolated HTTP previews with binary assets and reques
     }
     const disconnect = await connect(owner);
 
+    const rootRedirect = await fetch(preview + '?entry=1', { redirect: 'manual' });
+    assert.equal(rootRedirect.status, 307);
+    assert.equal(rootRedirect.headers.get('location'), '/preview/' + previewId + '/?entry=1');
+    const rootPost = await fetch(preview + '?entry=1', { method: 'POST' });
+    assert.equal(await rootPost.text(), '/?entry=1');
+    const missingPath = '/nested/missing?raw=a%2Bb&raw=2';
+    const missing = await fetch(preview + missingPath);
+    assert.equal(missing.status, 404);
+    assert.deepEqual(await missing.json(), { source: 'upstream', url: missingPath });
+    assert.equal(missing.headers.get('x-frame-options'), null);
+    assert.doesNotMatch(missing.headers.get('content-security-policy'), /frame-ancestors 'none'/);
+    assert.equal(missing.headers.get('content-security-policy-report-only')?.trim(), "default-src 'self'");
+
     const response = await fetch(preview + '/');
     assert.equal(response.status, 200);
     const html = await response.text();
     assert.match(html, new RegExp('/preview/' + previewId + '/asset'));
     assert.match(html, new RegExp('import "/preview/' + previewId + '/module.js"'));
-    const moduleText = await (await fetch(preview + '/module.js')).text();
+    const moduleResponse = await fetch(preview + '/module.js', { headers: { Origin: 'null' } });
+    assert.match(moduleResponse.headers.get('content-type'), /^application\/javascript\b/);
+    assert.equal(moduleResponse.headers.get('access-control-allow-origin'), 'null');
+    const moduleText = await moduleResponse.text();
     assert.match(moduleText, new RegExp('from "/preview/' + previewId + '/dep.js"'));
     assert.match(moduleText, new RegExp('import\\("/preview/' + previewId + '/lazy.js"\\)'));
     const nextHtml = await (await fetch(preview + '/next-app')).text();
@@ -179,9 +221,19 @@ test('bundled bridge relays isolated HTTP previews with binary assets and reques
     assert.match(hmr, /newWebSocket\.close\(\);\s*\}/);
     assert.doesNotMatch(hmr, /setTimeout\(init|reconnections\+\+/);
     assert.match(hmr, /reloadOnRequest\(\) \{ window\.location\.reload\(\); \}/);
-    assert.match(html, /__sitenote\/preview-hook\.js"><\/script><\/body>/);
+    const importMapHtml = await (await fetch(preview + '/importmap')).text();
+    assert.ok(importMapHtml.includes('"app":"' + prefix + '/app.js"'));
+    assert.ok(importMapHtml.includes('"lib":"' + prefix + '/lib.js"'));
+    assert.ok(importMapHtml.includes('srcset="' + prefix + '/a.png 1x, ' + prefix + '/b.png 2x"'));
+    assert.match(importMapHtml, /content="script-src 'strict-dynamic' 'nonce-[^']+'"/);
+    const cssText = await (await fetch(preview + '/styles.css')).text();
+    assert.equal(cssText, `@import "${prefix}/base.css"; body{background:url(${prefix}/bg.png)}`);
+    assert.match(html, /^<html><script src="[^"]+\/__sitenote\/preview-hook\.js"[^>]*><\/script><body>/);
     assert.equal(response.headers.get('x-frame-options'), null);
-    assert.equal(response.headers.get('set-cookie'), null);
+    assert.deepEqual(response.headers.getSetCookie(), [
+      `__Secure-sitenote-preview.${previewId}.preview=private; Path=${prefix}/; Secure; HttpOnly; SameSite=None`,
+      `__Secure-sitenote-preview.${previewId}.preview=private; Path=${prefix}/; Secure; HttpOnly; SameSite=None; Partitioned`
+    ]);
     assert.equal(response.headers.get('clear-site-data'), null);
     assert.doesNotMatch(response.headers.get('content-security-policy'), /frame-ancestors 'none'/);
     assert.match(response.headers.get('content-security-policy'), /sandbox allow-scripts allow-forms/);

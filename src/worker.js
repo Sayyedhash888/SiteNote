@@ -190,9 +190,16 @@ async function fetchWorker(request, env) {
     if (path === '/sitenote-widget.js') return reply(request.method === 'HEAD' ? null : widget, 200, javascript);
   }
 
-  const reviewPage = /^\/(owner|r)\/[^/]+\/?$/.test(path);
+  const reviewPage = /^\/(?:workspace\/?|legacy\/?|(?:owner|r)\/[^/]+\/?)$/.test(path);
   url.pathname = reviewPage ? '/' : path;
   const asset = await env.ASSETS.fetch(new Request(url, request));
+  if (asset.status === 404 && !reviewPage && ['GET', 'HEAD'].includes(request.method) &&
+      !/^\/(?:api|preview|relay|live|__sitenote_notebook|__scopeshield_notebook)(?:\/|$)/.test(path) &&
+      (request.headers.get('Accept') || '').includes('text/html')) {
+    url.pathname = '/404.html';
+    const page404 = await env.ASSETS.fetch(new Request(url, request));
+    return new Response(request.method === 'HEAD' ? null : page404.body, { status: 404, headers: page404.headers });
+  }
   const clerkPage = config.mode === 'clerk' && ['/', '/index.html'].includes(url.pathname) && !path.startsWith('/r/');
   if (!reviewPage && !clerkPage) return asset;
   const headers = new Headers(asset.headers);

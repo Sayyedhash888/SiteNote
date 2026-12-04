@@ -51,7 +51,8 @@ export function requireUser(user, config) {
 
 export function clerkCsp(frontend) {
   return ["default-src 'self'", `script-src 'self' ${frontend} https://challenges.cloudflare.com https://*.protect.clerk.com`,
-    `connect-src 'self' ${frontend} https://*.protect.clerk.com:*`, "style-src 'self' 'unsafe-inline'",
+    `connect-src 'self' ${frontend} https://*.protect.clerk.com:*`, "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+    "font-src 'self' https://fonts.gstatic.com",
     "img-src 'self' blob: data: https://img.clerk.com", "media-src 'self' blob:", "worker-src 'self' blob:",
     "frame-src 'self' https:", "frame-ancestors 'none'", "base-uri 'none'", "object-src 'none'", "form-action 'self'"].join('; ');
 }

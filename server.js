@@ -170,15 +170,20 @@ const developerApi = owner => developerReview(store, owner, relay.online, broadc
 
 app.disable('x-powered-by');
 app.use((req, res, next) => {
+  const originalUrl = req.url;
   req.url = stripNotebookPrefix(req.url);
   res.set('Referrer-Policy', 'no-referrer');
   res.set('X-Content-Type-Options', 'nosniff');
+  if (req.get('Origin') === 'null' && (req.method === 'GET' || req.method === 'HEAD') &&
+      originalUrl !== req.url && /\.(?:js|mjs|css|svg)$/i.test(req.path)) {
+    res.set('Access-Control-Allow-Origin', 'null');
+  }
   next();
 });
 app.get('/preview/:id', (req, res, next) => {
   if (req.path.endsWith('/')) return next();
   res.set('Cache-Control', 'no-store');
-  if (!store.findPreviewAccess(req.params.id)) return res.sendStatus(404);
+  if (!store.findPreviewAccess(req.params.id)) return res.status(404).send('This preview link is invalid or no longer available.');
   res.redirect(307, '/preview/' + encodeURIComponent(req.params.id) + '/' + (req.url.includes('?') ? req.url.slice(req.url.indexOf('?')) : ''));
 });
 app.get(['/preview/:id/__sitenote/preview-hook.js', '/preview/:id/__scopeshield/preview-hook.js'], (req, res) => {
@@ -206,7 +211,7 @@ app.get('/preview/:id/__sitenote/dom-snapshot.js', (req, res) => {
   if (!opaque) return res.sendStatus(404);
   res.type('js').send(domSnapshot);
 });
-app.all(['/preview/:id/*path', '/preview/:id/'], relay.admit,
+app.all('/preview/:id{/*path}', relay.admit,
   express.raw({ type: () => true, limit: '4mb', inflate: false }), relay.preview);
 
 app.options('/api/widget/:id/notes', (req, res) => {
@@ -234,7 +239,7 @@ app.post('/api/widget/:id/notes', (req, res, next) => {
 });
 
 app.use((req, res, next) => {
-  res.set('Content-Security-Policy', "default-src 'self'; style-src 'self'; img-src 'self' blob: data:; media-src 'self' blob:; frame-src 'self' https:; frame-ancestors 'none'; base-uri 'none'; object-src 'none'; form-action 'self'");
+  res.set('Content-Security-Policy', "default-src 'self'; style-src 'self' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' blob: data:; media-src 'self' blob:; frame-src 'self' https:; frame-ancestors 'none'; base-uri 'none'; object-src 'none'; form-action 'self'");
   res.set('Cache-Control', 'no-store');
   if (req.method === 'POST' || req.method === 'DELETE') {
     const origin = req.get('Origin');
@@ -277,6 +282,8 @@ app.use('/api', express.json({ limit: '1200kb' }), (req, _res, next) => {
   }
   next();
 });
+app.get('/api/auth/config', (_req, res) => res.json({ mode: 'local' }));
+app.get('/api/notebooks', (_req, res) => res.json({ notebooks: [], storage: 'browser' }));
 app.post('/api/sessions', (req, res) => {
   res.json(store.create(creationInput(req.body, req.get('Host'))));
 });
@@ -410,9 +417,16 @@ app.get('/api/session/:key/packet', review, async (req, res) => {
     if (!res.headersSent && !res.destroyed) throw error;
   } finally { packetTransfers.delete(session.owner); }
 });
-app.get(['/r/:key', '/owner/:key'], (_req, res) => res.sendFile(path.join(publicDir, 'index.html')));
+app.get(['/workspace', '/legacy', '/r/:key', '/owner/:key'], (_req, res) => res.sendFile(path.join(publicDir, 'index.html')));
 app.use(express.static(publicDir, { extensions: ['html'] }));
-app.use((_req, _res, next) => next(new ReviewError(404, 'This page could not be found.')));
+app.use((req, res, next) => {
+  if (['GET', 'HEAD'].includes(req.method) &&
+      !/^\/(?:api|preview|relay|live|__sitenote_notebook|__scopeshield_notebook)(?:\/|$)/.test(req.path) &&
+      req.accepts(['html', 'json']) === 'html') {
+    return res.status(404).sendFile(path.join(publicDir, '404.html'));
+  }
+  next(new ReviewError(404, 'This page could not be found.'));
+});
 app.use((error, req, res, next) => {
   if (res.headersSent) return next(error);
   const status = error.status || 500;

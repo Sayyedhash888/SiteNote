@@ -2,11 +2,12 @@ const root = '/__sitenote_notebook';
 const screen = document.getElementById('account-screen');
 const status = document.getElementById('account-status');
 const accountNav = document.getElementById('account-nav');
-let clerk;
+let clerk, authConfig, inlineAuthActive = false;
 export let mode;
 const returnKey = 'sitenote.account.return';
 const temporaryIntentKey = 'sitenote.account.temporary-intent';
 const ownerPath = /^\/owner\/[a-f0-9]{32}[\w-]{24}\/?$/;
+const homeRoute = () => /^\/legacy\/?$/.test(location.pathname) ? '/legacy' : '/';
 
 const appearance = {
   variables: {
@@ -63,39 +64,113 @@ function needsClerk() {
   } catch { return true; }
 }
 
+async function ensureClerk(skipAutoReload = false) {
+  if (mode !== 'clerk' || !authConfig) return null;
+  if (!clerk) {
+    const [{ Clerk }] = await Promise.all([import(root + '/clerk.bundle.js'), loadUi(authConfig.frontend)]);
+    clerk = new Clerk(authConfig.publishableKey);
+    await clerk.load({ ui: { ClerkUI: window.__internal_ClerkUICtor }, appearance, localization, telemetry: { disabled: true } });
+    const sessionId = clerk.session?.status === 'active' ? clerk.session.id : undefined;
+    if (sessionId) mountUserChip();
+    clerk.addListener(({ session }) => {
+      if (inlineAuthActive) return;
+      const activeId = session?.status === 'active' ? session.id : undefined;
+      if (activeId !== sessionId) location.replace(homeRoute());
+    }, { skipInitialEmit: true });
+  }
+  if (skipAutoReload) inlineAuthActive = true;
+  return clerk;
+}
+
+function mountUserChip() {
+  const button = document.getElementById('account-button');
+  if (!button || button.childNodes.length) return;
+  clerk.mountUserButton(button, { appearance, userProfileProps: { appearance }, customMenuItems: [{
+    label: 'Link sign-in methods',
+    onClick: () => clerk.openUserProfile({ appearance }),
+    mountIcon: element => { element.innerHTML = '<svg aria-hidden="true"><use href="#i-link"/></svg>'; },
+    unmountIcon: element => element.replaceChildren()
+  }, {
+    label: 'Open older notebooks', href: '/?library=legacy',
+    mountIcon: element => { element.innerHTML = '<svg aria-hidden="true"><use href="#i-folder"/></svg>'; },
+    unmountIcon: element => element.replaceChildren()
+  }] });
+  button.hidden = false;
+}
+
 export const ready = (async () => {
   const response = await fetch(root + '/api/auth/config', { signal: AbortSignal.timeout(10000) });
   if (response.status === 404) { mode = 'local'; return; }
   if (!response.ok) throw Error('Could not load sign-in settings.');
-  const config = await response.json();
+  const config = authConfig = await response.json();
   mode = config.mode;
   if (mode !== 'clerk' || !needsClerk()) return;
-  const [{ Clerk }] = await Promise.all([import(root + '/clerk.bundle.js'), loadUi(config.frontend)]);
-  clerk = new Clerk(config.publishableKey);
-  await clerk.load({ ui: { ClerkUI: window.__internal_ClerkUICtor }, appearance, localization, telemetry: { disabled: true } });
-  const sessionId = clerk.session?.status === 'active' ? clerk.session.id : undefined;
-  if (sessionId) {
-    const button = document.getElementById('account-button');
-    clerk.mountUserButton(button, { appearance, userProfileProps: { appearance }, customMenuItems: [{
-      label: 'Link sign-in methods',
-      onClick: () => clerk.openUserProfile({ appearance }),
-      mountIcon: element => { element.innerHTML = '<svg aria-hidden="true"><use href="#i-link"/></svg>'; },
-      unmountIcon: element => element.replaceChildren()
-    }, {
-      label: 'Open older notebooks', href: '/?library=legacy',
-      mountIcon: element => { element.innerHTML = '<svg aria-hidden="true"><use href="#i-folder"/></svg>'; },
-      unmountIcon: element => element.replaceChildren()
-    }] });
-    button.hidden = false;
-  }
-  clerk.addListener(({ session }) => {
-    const activeId = session?.status === 'active' ? session.id : undefined;
-    if (activeId !== sessionId) location.replace('/');
-  }, { skipInitialEmit: true });
+  await ensureClerk(false);
 })();
+
+export async function mountInlineSignIn(container, onAuthenticated) {
+  await ready;
+  if (mode !== 'clerk') return { available: false, mode };
+  inlineAuthActive = true;
+  const instance = await ensureClerk(true);
+  if (instance?.session?.status === 'active') {
+    mountUserChip();
+    await onAuthenticated();
+    return { available: true, signedIn: true };
+  }
+  container.replaceChildren();
+  let handled = false;
+  const unsubscribe = instance.addListener(async ({ session }) => {
+    if (handled || session?.status !== 'active') return;
+    handled = true;
+    mountUserChip();
+    try { instance.unmountSignIn(container); } catch {}
+    await onAuthenticated();
+  });
+  instance.mountSignIn(container, {
+    appearance: authAppearance,
+    routing: 'virtual'
+  });
+  return {
+    available: true,
+    signedIn: false,
+    cleanup() {
+      inlineAuthActive = false;
+      try { unsubscribe?.(); } catch {}
+      try { instance.unmountSignIn(container); } catch {}
+    }
+  };
+}
 
 export const signedIn = () => clerk?.session?.status === 'active';
 export const getToken = () => signedIn() ? clerk.session.getToken() : undefined;
+export function getUser() {
+  if (mode === 'local') {
+    return { signedIn: true, local: true, name: 'Local Workspace', email: 'Localhost mode', initial: 'L', imageUrl: '' };
+  }
+  if (!signedIn()) return { signedIn: false, local: false, name: '', email: '', initial: '', imageUrl: '' };
+  const user = clerk.user;
+  const email = user?.primaryEmailAddress?.emailAddress || user?.emailAddresses?.[0]?.emailAddress || '';
+  const name = user?.fullName || [user?.firstName, user?.lastName].filter(Boolean).join(' ') || user?.username || email || 'SiteNote User';
+  return {
+    signedIn: true,
+    local: false,
+    name,
+    email: email && email !== name ? email : 'SiteNote Account',
+    initial: (name.trim().charAt(0) || 'S').toUpperCase(),
+    imageUrl: user?.imageUrl || ''
+  };
+}
+export async function signOut() {
+  if (mode === 'clerk' && clerk?.session?.status === 'active') {
+    const prevInline = inlineAuthActive;
+    inlineAuthActive = true;
+    try { await clerk.signOut(); } finally { inlineAuthActive = prevInline; }
+    const chip = document.getElementById('account-button');
+    if (chip) { chip.replaceChildren(); chip.hidden = true; }
+  }
+  return { ok: true, mode };
+}
 
 export function resumeOwner() {
   try {
@@ -115,7 +190,7 @@ export function startSignIn(path, temporaryAction) {
       if (temporaryAction) sessionStorage.setItem(temporaryIntentKey, JSON.stringify({ path, action: temporaryAction }));
     } catch { /* Account access still works when tab storage is blocked. */ }
   }
-  location.assign('/?auth=signin');
+  location.assign(homeRoute() + '?auth=signin');
 }
 
 export function takeTemporaryIntent() {
@@ -139,7 +214,7 @@ export function showSignIn(message) {
   screen.hidden = false;
   document.getElementById('account-skip').onclick = event => {
     event.preventDefault();
-    let destination = '/';
+    let destination = homeRoute();
     try {
       const path = sessionStorage.getItem(returnKey) || '';
       const intent = JSON.parse(sessionStorage.getItem(temporaryIntentKey));
@@ -159,10 +234,13 @@ export function showSignIn(message) {
   const host = document.getElementById('account-form');
   if (host.childNodes.length) return;
   const signup = new URLSearchParams(location.search).get('auth') === 'signup';
+  const authBase = homeRoute();
+  document.getElementById('sign-in-link').href = authBase + '?auth=signin';
+  document.getElementById('sign-up-link').href = authBase + '?auth=signup';
   document.getElementById(signup ? 'sign-up-link' : 'sign-in-link').setAttribute('aria-current', 'page');
   document.title = signup ? 'Create account | SiteNote' : 'Sign in | SiteNote';
-  const props = { appearance: authAppearance, routing: 'hash', signInUrl: '/?auth=signin', signUpUrl: '/?auth=signup',
-    fallbackRedirectUrl: '/' };
+  const props = { appearance: authAppearance, routing: 'hash', signInUrl: authBase + '?auth=signin', signUpUrl: authBase + '?auth=signup',
+    fallbackRedirectUrl: authBase };
   if (signup) clerk.mountSignUp(host, props);
   else clerk.mountSignIn(host, props);
 }

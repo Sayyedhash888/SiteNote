@@ -1,5 +1,12 @@
 const screenshots = (() => {
-  const encode = (image, source, kind) => import('./snapshot-encoding.js').then(module => module.encodeSnapshot(image, source, kind));
+  const resolveCapMod = p => {
+    if (typeof URL !== 'function') return p;
+    const base = document.currentScript?.src
+      ? new URL('./', document.currentScript.src)
+      : new URL('/__sitenote_notebook/', document.baseURI !== 'about:blank' ? document.baseURI : location.href);
+    return new URL(p, base).href;
+  };
+  const encode = (image, source, kind) => import(resolveCapMod('./snapshot-encoding.js')).then(module => module.encodeSnapshot(image, source, kind));
 
   function matches(width, height, viewport) {
     return width > 0 && height > 0 && viewport.width > 0 && viewport.height > 0 &&
@@ -166,7 +173,7 @@ const screenshots = (() => {
       const image = await encode(bitmap, { x: 0, y: 0, width: bitmap.width, height: bitmap.height },
         kind === 'legacy' ? 'live-legacy' : 'live');
       if (kind === 'context' && point) {
-        const { cssFrame, extractPatch } = await import('./visual-patch.mjs');
+        const { cssFrame, extractPatch } = await import(resolveCapMod('./visual-patch.mjs'));
         const live = cssFrame(bitmap, viewport.width, viewport.height);
         image.visual_patch = extractPatch(live, point[0] * live.width / 100, point[1] * live.height / 100);
       }

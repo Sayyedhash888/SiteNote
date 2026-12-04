@@ -28,7 +28,7 @@ To use Google and GitHub with the same notebook library, sign in to the account 
 3. In Zephyr, use **Invite client** to copy the client link. Keep the developer URL and bridge command private. An invitation grants access to its notebook until it expires or you revoke it.
 4. After applying a fix, reload the preview, choose **Mark fixed**, and attach an after image. Send the **Review fixes** link so the client can compare the images and choose **Looks good** or **Needs more work**.
 
-Browsers enforce each site's framing and cookie rules. Use **Open site** to view a URL separately when it blocks embedding. The local bridge relays ordinary HTTP requests and serves files on demand. Apps that depend on upstream WebSockets or persistent browser storage can have limited preview support. [Preview setup and troubleshooting](docs/SETUP.md#connect-a-preview)
+Browsers enforce each site's framing and cookie rules. Use **Open site** to view a URL separately when it blocks embedding. The local bridge relays HTTP requests and scopes server-set cookies to the current preview. Apps that depend on upstream WebSockets, JavaScript cookie access, or persistent browser storage can have limited preview support. [Preview setup and troubleshooting](docs/SETUP.md#connect-a-preview)
 
 ## Connect a coding agent
 

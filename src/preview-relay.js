@@ -1,12 +1,37 @@
 import { ReviewError } from '../review-model.js';
+import { previewErrorPage } from '../preview-error.js';
+import { readPreviewCookies, scopePreviewCookies } from '../preview-cookies.js';
 import domSnapshot from './bundles/dom-snapshot.bundle.txt';
 import previewHook from './bundles/preview-hook.bundle.txt';
-import { previewRequestLimit, previewSizeError, readBytes, reply } from './worker-http.js';
+import { previewRequestLimit, previewSizeError, privateHeaders, readBytes } from './worker-http.js';
 
 const maxResponse = 16 * 1024 * 1024;
 const requestHeaders = ['accept', 'accept-language', 'content-type', 'range', 'if-range', 'user-agent'];
 const responseHeaders = ['content-type', 'content-language', 'content-range', 'accept-ranges',
   'content-disposition', 'content-security-policy', 'content-security-policy-report-only', 'location'];
+
+function stripFrameAncestors(value) {
+  return value.split(',').map(policy =>
+    policy.split(';').filter(part => !/^\s*frame-ancestors(?:\s|$)/i.test(part)).join(';')
+  ).filter(Boolean).join(',');
+}
+
+function rebaseLocationHeader(value, prefix, origin) {
+  if (typeof value !== 'string' || !value) return value;
+  if (value === prefix || value.startsWith(prefix + '/') || value.startsWith(prefix + '?') || value.startsWith(prefix + '#')) {
+    return value;
+  }
+  if (/^\/(?![\/\\])/.test(value)) return prefix + value;
+  if (origin && /^https?:\/\//i.test(value)) {
+    try {
+      const target = new URL(value);
+      if (target.origin === origin && target.pathname !== prefix && !target.pathname.startsWith(prefix + '/')) {
+        return prefix + target.pathname + target.search + target.hash;
+      }
+    } catch {}
+  }
+  return value;
+}
 
 export class PreviewRelay {
   pending = new Map();
@@ -40,21 +65,28 @@ export class PreviewRelay {
   async fetch(request, access) {
     const url = new URL(request.url);
     const prefix = '/preview/' + access;
-    const path = url.pathname.slice(prefix.length);
+    const subpath = url.pathname.slice(prefix.length);
+    const path = subpath || '/';
     const opaque = request.headers.get('Origin') === 'null';
     const cors = opaque ? {
       'Access-Control-Allow-Origin': 'null',
       'Access-Control-Allow-Methods': 'GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS',
       'Access-Control-Allow-Headers': 'Content-Type, Range'
     } : {};
-    const send = (body, status, headers) => reply(request.method === 'HEAD' ? null : body, status, { ...cors, ...headers });
+    const send = (body, status, headers = {}) => {
+      const responseHeaders = new Headers(headers);
+      for (const [name, value] of Object.entries({ ...privateHeaders, ...cors })) responseHeaders.set(name, value);
+      return new Response(request.method === 'HEAD' ? null : body, { status, headers: responseHeaders });
+    };
     const valid = () => this.room.store.findPreviewAccess(access);
     const session = valid();
-    if (!session) return send(null, 404);
+    if (!session) return send('This preview link is invalid or no longer available.', 404);
 
-    if (!path && ['GET', 'HEAD'].includes(request.method)) return send(null, 307, { Location: prefix + '/' + url.search });
+    if (!subpath && ['GET', 'HEAD'].includes(request.method)) return send(null, 307, { Location: prefix + '/' + url.search });
     const bridge = this.bridge;
     if (!bridge) return send('Preview bridge is offline.', 503);
+    if (!/^\/(?![\/\\])/.test(path)) return send(null, 400);
+    if (opaque) cors['Access-Control-Allow-Credentials'] = 'true';
     if (opaque && request.method === 'OPTIONS' && request.headers.has('Access-Control-Request-Method')) return send(null, 204);
 
     if (['GET', 'HEAD'].includes(request.method)) {
@@ -65,7 +97,6 @@ export class PreviewRelay {
       }
     }
 
-    if (!/^\/(?![\/\\])/.test(path)) return send(null, 400);
     if (this.active >= 32) return send('Preview bridge is busy.', 429);
     this.active++;
     try {
@@ -75,6 +106,8 @@ export class PreviewRelay {
       if (request.signal.aborted) return send(null, 499);
       const headers = Object.fromEntries(requestHeaders.filter(name => request.headers.has(name))
         .map(name => [name, request.headers.get(name)]));
+      const cookie = readPreviewCookies(request.headers.get('Cookie'), access);
+      if (cookie) headers.cookie = cookie;
       const id = crypto.randomUUID();
       const result = await new Promise(resolve => {
         const finish = response => {
@@ -109,20 +142,24 @@ export class PreviewRelay {
         if (data.length > maxResponse) throw Error();
         const headers = new Headers();
         for (const name of responseHeaders) {
-          const value = result.headers?.[name];
-          if (typeof value === 'string') headers.set(name, value);
+          let value = result.headers?.[name];
+          if (typeof value !== 'string') continue;
+          if (name === 'content-security-policy' || name === 'content-security-policy-report-only') {
+            value = stripFrameAncestors(value);
+            if (!value) continue;
+          } else if (name === 'location' && status >= 300 && status < 400) {
+            value = rebaseLocationHeader(value, prefix, url.origin);
+          }
+          headers.set(name, value);
         }
+        headers.delete('x-frame-options');
         headers.append('Content-Security-Policy', "sandbox allow-scripts allow-forms; frame-ancestors 'self'");
+        for (const cookie of scopePreviewCookies(result, access, path)) headers.append('Set-Cookie', cookie);
         if (status === 502 && result.upstreamError === true && ['iframe', 'document'].includes(request.headers.get('Sec-Fetch-Dest'))) {
-          const reason = data.toString('utf8').slice(0, 500).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-          data = '<!doctype html><html lang="en" data-preview-error><meta charset="utf-8">' +
-            '<meta name="viewport" content="width=device-width,initial-scale=1">' +
-            '<title>Local site unavailable</title><h1>Local site unavailable</h1><p>' + reason + '</p>' +
-            '<p>Check that the local app is running, then reload the preview.</p><script src="' + prefix +
-            '/__sitenote/preview-hook.js"></script></html>';
+          data = previewErrorPage(prefix, data.toString('utf8'));
           headers.set('Content-Type', 'text/html; charset=utf-8');
         }
-        return send([204, 205, 304].includes(status) ? null : data, status, Object.fromEntries(headers));
+        return send([204, 205, 304].includes(status) ? null : data, status, headers);
       } catch { return send('Invalid response from preview bridge.', 502); }
     } catch (error) {
       if (error instanceof ReviewError) return send(error.message, error.status);

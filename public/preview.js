@@ -364,6 +364,11 @@ function createPreview({ changed, moved, resized, notify, health, editingText, l
     }
     if (event.origin !== 'null') return;
     if (event.data.type === 'scopeshield:preview-ready') {
+      if (upstreamError) {
+        upstreamError = false;
+        health();
+        update();
+      }
       watchPage();
       return;
     }
@@ -417,6 +422,7 @@ function createPreview({ changed, moved, resized, notify, health, editingText, l
     }
     if (event.data.type === 'scopeshield:upstream-error') {
       upstreamError = true;
+      if (mode !== 'browse') setMode('browse', true);
       settleHookWaiters();
       health();
       update();
