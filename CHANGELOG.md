@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.6 - 2026-12-04
+
+- Live URL marks follow the matching content in Browse during a supported tab share. If SiteNote cannot match the first marked view after sharing starts, it keeps that view visible until you choose **Browse** again.
+- Home Settings brings together the Streamable HTTP endpoint, one-click MCP config copying, personal API tokens, and browser-local notebook defaults.
+- The account MCP server can create and list notebooks, add and read notes, mark notes fixed, and retrieve current client links. Every tool declares its read-only and destructive hints.
+
 ## 0.4.5 - 2026-12-03
 
 - Share keeps annotations on their original preview until you return to Browse. Open the note or select **Locate pin** to see its own saved evidence.

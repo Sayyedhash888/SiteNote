@@ -15,6 +15,7 @@ const signedOut = () => account && account.mode !== 'local' && !account.signedIn
 const localSnapshots = import('./local-snapshots.js');
 const reviewApi = '/api/session/' + encodeURIComponent(key || '');
 const notebookModules = import('./notebook-library.js');
+const homeSettingsModule = !key && import('./home-settings.js');
 const notebookEvidenceModule = key ? import('./notebook-evidence.js') : undefined;
 const notebookNormalization = import('./notebook-normalize.mjs');
 let notebooks, evidenceSync, evidenceReady, notebookInitialization;
@@ -33,7 +34,7 @@ if (key) {
   } catch { reviewSessionId = crypto.randomUUID(); }
 }
 let draftKey, clientReview;
-let canvasEditor, canvasModules;
+let canvasEditor, canvasModules, visualMarkup;
 let state, filter = 'all', toastTimer, createRequest;
 let temporaryNoticeDismissed = false;
 let guestName = '';
@@ -834,9 +835,13 @@ function guardViewChange(action) {
 }
 async function setupDrawing() {
   const { compositeEvidence } = await import('./canvas-render.mjs');
+  const { trackLiveMarkup } = await import('./live-view-match.mjs');
   const { pinPosition } = await notebookEvidenceModule;
+  visualMarkup = trackLiveMarkup(preview, screenshots, renderLiveDrafts);
   clientReview = createClientReview({ preview, getCanvas: () => canvasEditor, getRoute: currentNotebookRoute,
     getText: () => $('note').value, clearText: setDraftText, storage: localSnapshots,
+    pendingChanged: () => { if (preview.isDirect()) renderLiveDrafts(); },
+    trackView: visualMarkup.add,
     persistent: !state.temporary,
     saved: note => {
       if (note && state && !state.notes.some(item => item.id === note.id)) render({ ...state, notes: [...state.notes, note] });
@@ -861,7 +866,7 @@ async function setupDrawing() {
   const { createCanvasEditor } = await canvasModules;
   const guest = state.role === 'guest';
   canvasEditor = createCanvasEditor({ wrap: $('preview-wrap'), dock: $(guest ? 'client-drawing-tools' : 'owner-drawing-tools'),
-    preview, getRoute: currentNotebookRoute,
+    preview, getRoute: currentNotebookRoute, visualOffsets: visualMarkup.offsets,
     primary: { browse: $(guest ? 'client-browse' : 'browse'), draw: $(guest ? 'client-mark' : 'marker'),
       text: $(guest ? 'client-text' : 'text-mode') },
     simpleOnPhone: state.role === 'guest',
@@ -890,7 +895,8 @@ async function captureReviewViewport(viewport, point, tabOnly = false) {
     } catch {}
   }
   if (!preview.isReady()) return null;
-  return screenshots.grabPreview(preview.frame, viewport);
+  const readViewport = preview.isDirect() && !preview.clientView().scroll ? preview.viewport : undefined;
+  return screenshots.grabPreview(preview.frame, viewport, { readViewport });
 }
 window.addEventListener('keydown', event => {
   if (!clientReview || event.defaultPrevented || event.isComposing || event.altKey ||
@@ -1436,7 +1442,7 @@ function renderPreviewStatus() {
   $('direct-preview-hint').hidden = !available || state.local;
   $('live-capture-hint').hidden = !available || state.local;
   changeText($('live-capture-hint'),
-    'Choose This Tab if prompted for browser tab capture, or use the SiteNote widget when enabled. You can also add a screenshot from Draft options.');
+    'Share this tab to keep marks visible when SiteNote recognizes the same content. You can always open the marked view from Notes.');
   if ($('owner-settings-dialog').open) updateSettingsContext();
 }
 
@@ -1719,6 +1725,7 @@ $('reconnect-folder').onclick = async () => {
 
 function currentNotebookRoute() {
   if (state?.local) return preview.localPage() || '/';
+  if (preview.directRoute()) return preview.directRoute();
   try {
     const url = new URL(state?.url);
     return url.pathname + url.search + url.hash;
@@ -1820,22 +1827,27 @@ function renderLiveDrafts() {
   const own = preview.viewport();
   const planes = [], cards = [];
   const drafts = [...liveDrafts].map(([id, item]) => ({ id: 'draft:' + id, item, live: true }));
-  const shown = preview.shownNote();
   const localPage = preview.localPage();
   const route = currentNotebookRoute();
+  const direct = preview.isDirect();
+  const view = preview.clientView();
   if (historyRoute !== route) {
     historyRoute = route;
     void canvasEditor?.refresh();
     if (state && historyMode === 'page') renderNotes();
   }
+  const matchesViewport = item => direct && view.scroll && item.pin?.scroll?.page === route && !layoutMismatch(item.viewport, own);
   const saved = (state?.notes || []).flatMap(item => {
     if (!(item.strokes?.length || item.textAnnotations?.length || item.textPosition)) return [];
-    if (!preview.hookConnected()) return [];
+    if (!preview.hookConnected() && !matchesViewport(item)) return [];
     const fix = [...(item.history || [])].reverse().find(event => event.to === 'fixed' && !event.evidence);
     if (item.status === 'approved' || (item.status === 'fixed' && (fix?.agent || fix?.summary))) return [];
     return [{ id: 'note:' + item.id, item }];
   });
-  const groups = [...drafts, ...saved];
+  const pending = direct ? (clientReview?.pendingNotes() || []).filter(matchesViewport).map(item => ({
+    id: 'pending:' + item.operationId, item
+  })) : [];
+  const groups = [...drafts, ...saved, ...pending];
   groups.sort((first, second) => Number(second.id === preferredMarkup) - Number(first.id === preferredMarkup));
   const targets = [];
   for (const { id, live, item: group } of groups) {
@@ -1856,7 +1868,6 @@ function renderLiveDrafts() {
     if (pin.dom?.key) targets.unshift({ ...pin.dom, id: 'pin:' + item.id, notebookPin: true });
   }
   const matched = preview.checkLiveTargets(targets);
-  const view = preview.clientView();
   const currentKey = [route, view.key, ...routePins.map(({ item }) => item.id + ':' + JSON.stringify(item.livePin || item.pin))].join('|');
   if (pixelMatchKey !== currentKey) {
     pixelMatchKey = currentKey;
@@ -1945,17 +1956,28 @@ function renderLiveDrafts() {
     }
   }
   let offscreen = false;
+  for (const { strokes: originalStrokes, textAnnotations, offset } of visualMarkup?.visible() || []) {
+    const shift = ([x, y]) => [x, y + offset];
+    const strokes = originalStrokes.map(mark => ({ ...mark, points: mark.points.map(shift) }));
+    const labels = (textAnnotations || []).map(mark => ({ ...mark, position: shift(mark.position), alignment: mark.position }));
+    if (!strokes.length && !labels.length) continue;
+    const plane = node('div', 'live-draft-view saved-markup viewport-markup');
+    plane.style.width = own.width + 'px';
+    plane.style.height = own.height + 'px';
+    renderMarks(plane, strokes, labels, own.width, own.height);
+    planes.push(plane);
+  }
   for (const { id, live, item } of groups) {
     const { strokes: originalStrokes } = item;
     const originalLabels = item.textAnnotations?.length ? item.textAnnotations : item.textPosition ? [{ text: item.text, position: item.textPosition }] : [];
     function fallback(mark) {
-      if (!preview.hookConnected()) return;
-      const current = preview.currentScroll();
-      if (!mark.scroll || mark.scroll.page !== localPage) return;
-      const tile = mark.scroll.tile || [0, 0, item.viewport.width, item.viewport.height];
-      const source = mark.scroll.viewport || item.viewport;
-      const point = ([x, y]) => [((x * item.viewport.width / 100 - tile[0]) * source.width / tile[2] + mark.scroll.x - current.x) / own.width * 100,
-        ((y * item.viewport.height / 100 - tile[1]) * source.height / tile[3] + mark.scroll.y - current.y) / own.height * 100];
+      const savedScroll = direct && !live ? item.pin?.scroll : mark.scroll;
+      const current = direct ? view.scroll : preview.hookConnected() ? preview.currentScroll() : undefined;
+      if (!current || !savedScroll || savedScroll.page !== (direct ? route : localPage)) return;
+      const tile = savedScroll.tile || [0, 0, item.viewport.width, item.viewport.height];
+      const source = savedScroll.viewport || item.viewport;
+      const point = ([x, y]) => [((x * item.viewport.width / 100 - tile[0]) * source.width / tile[2] + savedScroll.x - current.x) / own.width * 100,
+        ((y * item.viewport.height / 100 - tile[1]) * source.height / tile[3] + savedScroll.y - current.y) / own.height * 100];
       return mark.points ? { ...mark, points: mark.points.map(point) } : { ...mark, position: point(mark.position), alignment: mark.position };
     }
     const projectedStrokes = originalStrokes.map((mark, index) => project(mark, matched.get(id + ':s:' + index)) || fallback(mark));
@@ -1970,7 +1992,8 @@ function renderLiveDrafts() {
       plane.style.width = own.width + 'px';
       plane.style.height = own.height + 'px';
       renderMarks(plane, strokes, labels, own.width, own.height);
-      if (!live) {
+      if (!live && direct) plane.classList.add('saved-markup', 'viewport-markup');
+      else if (!live) {
         plane.classList.add('saved-markup');
         plane.classList.toggle('selected-markup', id === preferredMarkup);
         const open = () => {
@@ -2239,6 +2262,20 @@ notebookInitialization = Promise.all([notebookModules, accountReady]).then(([{ n
   return notebooks;
 });
 $('retry-session').onclick = () => { refreshState(); void connect(); };
+async function showHome() {
+  const { setupHomeSettings } = await homeSettingsModule;
+  setupHomeSettings({ copy, update: () => {
+    updateSource();
+    $('create').dispatchEvent(new Event('input', { bubbles: true }));
+    updateCreateButton();
+  }, async getToken() {
+    if (signedOut()) { account.startSignIn(); return; }
+    const library = await notebookInitialization;
+    if (!await library.ready) throw Error('Personal API tokens are available on the SiteNote Worker.');
+    return (await library.request('/api/dev/agent-key', {})).agentKey;
+  } }).show(signedOut() ? 'solo' : 'client');
+  $('home').hidden = false;
+}
 async function startReview() {
   if (!key) {
     $('home-loading').hidden = false;
@@ -2252,17 +2289,16 @@ async function startReview() {
         $('create-title').textContent = 'Open older notebooks';
         $('create-title').parentElement.classList.add('legacy-start');
       }
-      $('home').hidden = false;
+      await showHome();
       if (!legacyLibrary && restorePendingNotebook()) void submitNotebook({}, true);
     } else if (signedOut() && (['signin', 'signup'].includes(search.get('auth')) || legacyLibrary)) {
       account.showSignIn(accountError?.message || (account.mode === 'unconfigured' ? 'SiteNote sign-in is not configured.' : undefined));
     } else if (!account && accountError) {
       sessionMessage('Could not load SiteNote', 'Reload the page to try again.', false);
     } else {
-      $('home').hidden = false;
+      await showHome();
       if (signedOut()) {
         $('home-sign-in').hidden = false;
-        $('create').elements.mode.value = 'solo';
         if (!restorePendingNotebook()) updateCreateButton();
       }
     }

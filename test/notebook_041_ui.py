@@ -1,5 +1,6 @@
 """Run against a local Worker with SITENOTE_TEST_ORIGIN set."""
 import base64
+import json
 import os
 import queue
 import re
@@ -45,6 +46,45 @@ def make_pdf(color):
 
 
 class PersistentNotebookBrowserTest(unittest.TestCase):
+    def test_home_settings_copies_remote_mcp_config_and_saves_defaults(self):
+        origin = os.getenv('SITENOTE_TEST_ORIGIN', 'http://127.0.0.1:8787')
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch()
+            page = browser.new_page(viewport={'width': 1280, 'height': 900},
+                                    permissions=['clipboard-read', 'clipboard-write'])
+            page.goto(origin, wait_until='networkidle')
+            page.get_by_role('button', name='Settings', exact=True).click()
+            dialog = page.get_by_role('dialog', name='Settings')
+            expect(dialog.get_by_role('tab', name='MCP setup')).to_be_focused()
+            expect(dialog.get_by_label('Streamable HTTP endpoint')).to_have_value(origin + '/mcp')
+            dialog.get_by_role('button', name='Copy config').click()
+            expect(dialog.get_by_role('status')).to_have_text('Config copied. Keep it private.')
+            config = json.loads(page.evaluate('navigator.clipboard.readText()'))['mcpServers']['sitenote']
+            self.assertEqual(config['url'], origin + '/mcp')
+            self.assertEqual(config['type'], 'http')
+            self.assertTrue(config['headers']['Authorization'].startswith('Bearer sn_agent_'))
+
+            dialog.get_by_role('tab', name='MCP setup').focus()
+            page.keyboard.press('ArrowRight')
+            expect(dialog.get_by_role('tab', name='Notebook defaults')).to_have_attribute('aria-selected', 'true')
+            expect(dialog.locator('#home-default-port')).to_be_hidden()
+            dialog.get_by_label('Notebook mode').select_option('solo')
+            dialog.get_by_label('Preview source').select_option('local')
+            expect(dialog.locator('#home-default-port')).to_be_visible()
+            dialog.get_by_label('Local port').fill('3210')
+            dialog.get_by_role('button', name='Save defaults').click()
+            expect(dialog.get_by_role('status')).to_have_text('Saved for new notebooks in this browser.')
+            page.keyboard.press('Escape')
+            expect(dialog).to_be_hidden()
+            page.set_viewport_size({'width': 390, 'height': 760})
+            page.reload(wait_until='networkidle')
+            expect(page.locator('#create input[name=mode][value=solo]')).to_be_checked()
+            expect(page.locator('#create input[name=source][value=local]')).to_be_checked()
+            expect(page.locator('#port')).to_have_value('3210')
+            page.get_by_role('button', name='Settings', exact=True).click()
+            expect(dialog).to_be_visible()
+            self.assertTrue(dialog.evaluate('el => el.scrollWidth <= el.clientWidth'))
+
     def test_single_file_formats_save_marker_and_both_snapshots(self):
         origin = os.getenv("SITENOTE_TEST_ORIGIN", "http://127.0.0.1:8787")
         with sync_playwright() as playwright, tempfile.TemporaryDirectory() as temp:
@@ -94,7 +134,7 @@ class PersistentNotebookBrowserTest(unittest.TestCase):
                     file.write_bytes(content(extension))
                     owner.goto(origin, wait_until="networkidle")
                     owner.get_by_label("Project name").fill("Format " + extension + " " + uuid4().hex[:8])
-                    owner.get_by_text("File / folder", exact=True).click()
+                    owner.locator('#create').get_by_text("File / folder", exact=True).click()
                     owner.get_by_label("File or folder name").fill(file.name)
                     owner.locator("#create-button").click()
                     owner.wait_for_url("**/owner/*")
@@ -165,7 +205,7 @@ class PersistentNotebookBrowserTest(unittest.TestCase):
             expect(owner.locator("#developer-sync")).to_be_visible()
             name = "Studio " + uuid4().hex[:8]
             owner.get_by_label("Project name").fill(name)
-            owner.get_by_text("File / folder", exact=True).click()
+            owner.locator('#create').get_by_text("File / folder", exact=True).click()
             owner.get_by_label("File or folder name").fill(name)
             owner.locator("#create-button").click()
             owner.wait_for_url("**/owner/*")
@@ -262,7 +302,7 @@ class PersistentNotebookBrowserTest(unittest.TestCase):
             heading = "Herman Melville - Moby-Dick" if real_site else "Live URL fixture"
             owner.get_by_label("Website URL").fill(target)
             direct = []
-            fixture = "<!doctype html><h1>Live URL fixture</h1><p>Same markup in both browsers.</p>"
+            fixture = "<!doctype html><style>body{min-height:300vh}</style><h1>Live URL fixture</h1><p>Same markup in both browsers.</p>"
 
             def serve(route):
                 route.fulfill(content_type="text/html", body=fixture)
@@ -299,7 +339,7 @@ class PersistentNotebookBrowserTest(unittest.TestCase):
             expect(owner.locator(".note-description")).to_have_text("Feedback from the live URL", timeout=10000)
             self.assertEqual(direct, [target, target])
             client.reload(wait_until="networkidle")
-            expect(client.locator(".saved-markup")).to_have_count(0)
+            expect(client.locator(".saved-markup").first).to_be_hidden()
             client.locator("#client-notes").click()
             client.get_by_role("button", name="View snapshot").click()
             expect(client.locator("#compare-body img")).to_have_count(1)
@@ -312,6 +352,10 @@ class PersistentNotebookBrowserTest(unittest.TestCase):
             expect(client.locator(".captured-preview")).to_be_visible()
             client.locator("#client-browse").click()
             expect(client.locator(".captured-preview")).to_be_hidden()
+            if not real_site:
+                client.frame_locator("#preview").locator("body").evaluate("() => window.scrollTo(0, 650)")
+            expect(client.locator(".saved-markup")).to_have_count(0)
+            expect(client.locator("#preview")).not_to_have_attribute("inert", "")
             after = owner.locator("#preview").screenshot()
             owner.get_by_role("button", name="Mark fixed", exact=True).click()
             expect(owner.locator("#confirm-action")).to_be_disabled()

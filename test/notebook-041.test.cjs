@@ -167,6 +167,10 @@ test('Worker notebooks retain shares, enforce isolation and hydrate deduplicated
     env: { SITENOTE_API_URL: base, SITENOTE_DEV_KEY: dev }, stderr: 'pipe' });
   t.after(() => client.close());
   await client.connect(transport);
+  const advertised = (await client.listTools()).tools;
+  assert.ok(advertised.every(tool => typeof tool.annotations?.readOnlyHint === 'boolean' &&
+    typeof tool.annotations?.destructiveHint === 'boolean'));
+  assert.ok(advertised.some(tool => tool.name === 'create_notebook'));
   const tool = async (name, args = {}) => {
     const response = await client.callTool({ name: 'sitenote_' + name, arguments: args });
     assert.equal(response.isError, undefined, JSON.stringify(response));

@@ -27,11 +27,29 @@ if (review && key && /^(?:[\w-]{24}|[\w-]{56})$/.test(key) && /^[a-f0-9]{32}$/.t
 
 function enablePreviewCapture(notebookOrigin) {
   let capturing = false;
+  let generation, nestedScroll = false;
+  function reportView() {
+    if (generation === undefined) return;
+    const hash = /^#!?\//.test(location.hash) ? location.hash.split('?')[0] : '';
+    window.parent.postMessage({ type: 'sitenote:preview-view', generation,
+      page: location.pathname + hash, x: window.scrollX, y: window.scrollY, nestedScroll }, notebookOrigin);
+  }
+  window.addEventListener('scroll', event => {
+    if (event.target !== document) nestedScroll = true;
+    reportView();
+  }, { capture: true, passive: true });
+  window.addEventListener('hashchange', reportView);
+  window.addEventListener('popstate', reportView);
+  window.navigation?.addEventListener('currententrychange', reportView);
   window.addEventListener('message', async event => {
     if (event.source !== window.parent || event.origin !== notebookOrigin) return;
     const { type, id, kind, point } = event.data || {};
     if (type === 'sitenote:preview-capture-probe') {
       event.source.postMessage({ type: 'sitenote:preview-capture-ready' }, notebookOrigin);
+      if (Number.isSafeInteger(event.data.generation)) {
+        generation = event.data.generation;
+        reportView();
+      }
       return;
     }
     if (type !== 'sitenote:preview-snapshot' || !/^[\da-f-]{36}$/.test(id || '') ||

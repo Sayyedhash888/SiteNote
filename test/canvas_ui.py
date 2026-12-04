@@ -60,6 +60,180 @@ class CanvasReviewTest(unittest.TestCase):
             page.get_by_role("button", name="More drawing tools").click()
         button.click()
 
+    def serve_scrollable_live_site(self, page):
+        original = "https://example.com/example"
+        other = "https://example.com/other"
+        widget = self.origin + '/sitenote-widget.js'
+        bundle = page.request.get(widget).body()
+        page.route(widget, lambda route: route.fulfill(content_type="text/javascript", body=bundle))
+        page.route(original, lambda route: route.fulfill(content_type="text/html", body=
+            '<style>body{height:300vh}</style><h1>Canvas preview fixture</h1><a href="/other">Next page</a>'
+            f'<script src="{widget}" data-preview-capture></script>'))
+        page.route(other, lambda route: route.fulfill(content_type="text/html", body='<h1>Other page</h1>'))
+        page.add_init_script("""navigator.mediaDevices.getDisplayMedia = () => { throw Error('Capture unavailable'); };
+            window.addEventListener('message', event => {
+                if (event.data?.type === 'sitenote:preview-view') window.reportedScroll = event.data.y;
+            });""")
+
+    def test_live_url_marker_and_text_follow_document_scroll_with_widget(self):
+        self.notebook("live_url")
+        self.serve_scrollable_live_site(self.client)
+        self.open_party("guest", self.client)
+        frame = self.client.frame_locator("#preview")
+        frame.locator('body').evaluate("() => window.scrollTo(0, 100)")
+        self.client.wait_for_function("window.reportedScroll === 100")
+        self.tool(self.client, "draw")
+        self.drag(self.client, 100, 140, 190, 155)
+        self.tool(self.client, "text")
+        self.client.locator(".shape-canvas").click(position={"x": 230, "y": 200})
+        self.client.get_by_role("textbox", name="Drawing text").fill("Keep this on the preview")
+        self.tool(self.client, "browse")
+        expect(self.client.locator("#client-notes-count")).to_have_text("1")
+        expect(self.client.locator(".captured-preview")).to_be_hidden()
+        canvas = self.client.locator(".shape-canvas")
+
+        def painted(x, y, width, height):
+            return canvas.evaluate("""(canvas, [x, y, w, h]) => {
+                const scale = canvas.width / canvas.clientWidth;
+                return canvas.getContext('2d').getImageData(x * scale, y * scale, w * scale, h * scale)
+                    .data.some((value, index) => index % 4 === 3 && value > 0);
+            }""", [x, y, width, height])
+
+        self.assertTrue(painted(95, 130, 100, 40), "marker is missing in Browse")
+        self.assertTrue(painted(220, 190, 160, 45), "text is missing in Browse")
+        shapes = self.load_shapes('/example')
+        self.assertEqual(len(shapes), 2)
+        self.assertTrue(all(shape['anchor']['scrollY'] > 0 for shape in shapes))
+        frame.locator('body').evaluate("() => window.scrollTo(0, 200)")
+        self.client.wait_for_function("""() => {
+            const canvas = document.querySelector('.shape-canvas');
+            const scale = canvas.width / canvas.clientWidth;
+            return canvas.getContext('2d').getImageData(95 * scale, 30 * scale, 100 * scale, 40 * scale)
+                .data.some((value, index) => index % 4 === 3 && value > 0);
+        }""")
+        self.assertFalse(painted(95, 130, 100, 40), "marker stayed fixed to the viewport")
+        self.assertTrue(painted(220, 90, 160, 45), "text did not move with the document")
+        frame.locator('body').evaluate("() => window.scrollTo(0, 800)")
+        self.client.wait_for_function("""() => {
+            const canvas = document.querySelector('.shape-canvas');
+            return !canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height)
+                .data.some((value, index) => index % 4 === 3 && value > 0);
+        }""")
+        frame.locator('body').evaluate("() => window.scrollTo(0, 100)")
+        self.client.wait_for_function("""() => {
+            const canvas = document.querySelector('.shape-canvas');
+            const scale = canvas.width / canvas.clientWidth;
+            return canvas.getContext('2d').getImageData(95 * scale, 130 * scale, 100 * scale, 40 * scale)
+                .data.some((value, index) => index % 4 === 3 && value > 0);
+        }""")
+        self.client.reload(wait_until="networkidle")
+        expect(self.client.frame_locator("#preview").get_by_role("link", name="Next page")).to_be_visible()
+        self.client.wait_for_function("document.querySelector('.shape-canvas').getContext('2d').getImageData(0, 0, document.querySelector('.shape-canvas').width, document.querySelector('.shape-canvas').height).data.some((value, i) => i % 4 === 3 && value > 0)")
+        frame = self.client.frame_locator("#preview")
+        frame.get_by_role("link", name="Next page").click()
+        expect(frame.get_by_role("heading", name="Other page")).to_be_visible()
+        self.assertFalse(painted(95, 130, 100, 40), "marker appeared on an unrelated page")
+        self.assertFalse(painted(220, 190, 160, 45), "text appeared on an unrelated page")
+
+    def test_live_url_phone_marks_follow_document_scroll_with_widget(self):
+        self.notebook("live_url")
+        page = self.browser.new_page(viewport={"width": 390, "height": 750}, has_touch=True)
+        self.serve_scrollable_live_site(page)
+        page.goto(self.origin + '/r/' + self.room['guest'], wait_until='networkidle')
+        page.wait_for_function("window.reportedScroll === 0")
+        box = page.locator('#preview').bounding_box()
+        page.locator('#client-mark').click()
+        page.mouse.move(box['x'] + 50, box['y'] + 160)
+        page.mouse.down()
+        page.mouse.move(box['x'] + 150, box['y'] + 170, steps=8)
+        page.mouse.up()
+        page.locator('#client-text').click()
+        page.locator('#place-text').click()
+        page.get_by_role('textbox', name='Canvas text').fill('Hero feedback')
+        page.locator('#client-browse').click()
+        expect(page.locator('#client-notes-count')).to_have_text('1')
+        stroke = page.locator('.saved-markup polyline').first
+        label = page.locator('.saved-markup .snapshot-text')
+        expect(stroke).to_be_visible()
+        expect(label).to_have_text('Hero feedback')
+        expect(label).to_be_visible()
+        selectors = ['.saved-markup polyline', '.saved-markup .snapshot-text']
+        previous_top = page.evaluate('selectors => selectors.map(selector => document.querySelector(selector).getBoundingClientRect().top)', selectors)
+        frame = page.frame_locator('#preview')
+        frame.locator('body').evaluate("() => window.scrollTo(0, 100)")
+        page.wait_for_function("""([selectors, tops]) => selectors
+            .every((selector, i) => document.querySelector(selector)?.getBoundingClientRect().top < tops[i] - 85)""",
+            arg=[selectors, previous_top])
+
+    def test_live_url_browse_keeps_the_first_marks_after_tab_sharing_resizes_the_preview(self):
+        self.notebook("live_url")
+        page = self.client
+        page.route('https://example.com/example', lambda route: route.fulfill(content_type='text/html', body="""
+            <style>body{height:300vh}</style><h1>Canvas preview fixture</h1>
+            <script>window.addEventListener('scroll', () => parent.postMessage({ fixtureScroll: scrollY }, '*'));</script>
+        """))
+        page.add_init_script("""if (window === top) {
+            let handle, scroll = 0, previousHeight;
+            window.capturePrompts = 0;
+            window.addEventListener('message', event => { if (event.data?.fixtureScroll >= 0) scroll = event.data.fixtureScroll; });
+            navigator.mediaDevices.setCaptureHandleConfig = config => { handle = config.handle; };
+            navigator.mediaDevices.getDisplayMedia = () => {
+                window.capturePrompts++;
+                const wrap = document.getElementById('preview-wrap');
+                previousHeight = wrap.clientHeight;
+                wrap.style.height = (previousHeight - 36) + 'px';
+                const track = { getSettings: () => ({displaySurface: 'browser'}), getCaptureHandle: () => ({handle}),
+                    cropTo() {}, addEventListener() {}, stop() {} };
+                return { getVideoTracks: () => [track], getTracks: () => [track] };
+            };
+            window.CropTarget = { fromElement: element => element };
+            window.ImageCapture = class {
+                async grabFrame() {
+                    const canvas = document.createElement('canvas');
+                    const {width, height} = document.querySelector('#preview').getBoundingClientRect();
+                    canvas.width = Math.round(width); canvas.height = previousHeight || Math.round(height);
+                    previousHeight = undefined;
+                    const ctx = canvas.getContext('2d');
+                    ctx.fillStyle = '#f8f8f8'; ctx.fillRect(0, 0, width, height);
+                    for (let row = 0; row < 78; row++) {
+                        for (let col = 0; col < 17; col++) {
+                            const seed = Math.imul(row * 97 + col + 911, 1597334677);
+                            const pattern = Math.imul(seed ^ (seed >>> 16), 0x85ebca6b) >>> 0;
+                            ctx.fillStyle = pattern & 0x10000 ? '#111' : '#bbb';
+                            ctx.fillRect(col * width / 17, row * 22 - scroll, width / 60 + pattern % 18, 9 + pattern % 6);
+                        }
+                    }
+                    return createImageBitmap(canvas);
+                }
+            };
+        }""")
+        self.open_party('guest', page)
+        self.tool(page, 'draw')
+        self.drag(page, 100, 140, 190, 155)
+        self.tool(page, 'text')
+        page.locator('.shape-canvas').click(position={'x': 230, 'y': 200})
+        page.get_by_role('textbox', name='Drawing text').fill('Keep this on the hero')
+        self.tool(page, 'browse')
+        expect(page.locator('#client-notes-count')).to_have_text('1')
+        expect(page.locator('.captured-preview')).to_be_hidden()
+        self.assertTrue(self.notes()[0].get('before'), 'first note lost its screenshot after tab sharing')
+
+        page.evaluate("""() => { window.markVisible = ([x, y, w, h]) => {
+            const canvas = document.querySelector('.shape-canvas');
+            const scale = canvas.width / canvas.clientWidth;
+            return canvas.getContext('2d').getImageData(x * scale, y * scale, w * scale, h * scale)
+                .data.some((value, i) => i % 4 === 3 && value > 0);
+        }; }""")
+        page.wait_for_function('() => markVisible([95, 130, 100, 40]) && markVisible([220, 190, 160, 45])')
+        body = page.frame_locator('#preview').locator('body')
+        body.evaluate('() => scrollTo(0, 100)')
+        page.wait_for_function('() => !markVisible([95, 130, 100, 40]) && markVisible([95, 30, 100, 40]) && markVisible([220, 90, 160, 45])')
+        body.evaluate('() => scrollTo(0, 850)')
+        page.wait_for_function('() => !markVisible([0, 0, 390, 500])')
+        body.evaluate('() => scrollTo(0, 0)')
+        page.wait_for_function('() => markVisible([95, 130, 100, 40]) && markVisible([220, 190, 160, 45])')
+        self.assertEqual(page.evaluate('capturePrompts'), 1)
+
     def test_private_drafts_composite_capture_all_shapes_and_per_actor_undo(self):
         self.client.add_init_script("""window.tabCaptureCalls = 0;
             navigator.mediaDevices.getDisplayMedia = () => { window.tabCaptureCalls++; throw Error('Unexpected tab capture'); };""")

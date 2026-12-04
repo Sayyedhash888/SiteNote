@@ -2,7 +2,7 @@
 
 SiteNote is an open-source notebook for reviewing websites and files. Draw on a working preview, leave feedback with a screenshot, and compare the before and after views when a fix is ready. The notebook keeps each note, its markup, and its review history together.
 
-[Open SiteNote](https://sitenote.dpdns.org/) · [What’s new in 0.4.5](CHANGELOG.md#045---2026-12-03)
+[Open SiteNote](https://sitenote.dpdns.org/) · [What’s new in 0.4.6](CHANGELOG.md#046---2026-12-04)
 
 ## Choose a notebook
 

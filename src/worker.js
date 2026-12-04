@@ -4,6 +4,10 @@ import widget from './bundles/widget.bundle.txt';
 import { mcpCredential } from '../review-developer.js';
 import { ReviewError } from '../review-model.js';
 import { creationInput } from '../review-input.js';
+import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { registerNotebookTools } from '../notebook-mcp-tools.js';
+import { mcpHttp } from './mcp-http.js';
+import { version } from '../package.json';
 import { accountHash, agentKeyPattern, devHash, developerRegistry, notebookFields } from './developer-registry.js';
 import { agentHeader, authConfig, clerkCsp, clerkUser, legacyCreateHeader, requireUser, userHeader } from './auth.js';
 import { devKeyPattern } from '../public/notebook-normalize.mjs';
@@ -50,8 +54,9 @@ async function fetchWorker(request, env) {
     const user = await clerkUser(request, env, config);
     const preflight = notebook[2] === 'assets' && request.method === 'OPTIONS' && widgetHeaders(request);
     let agent;
-    if (agentHash && ['feedback', 'assets'].includes(notebook[2]) &&
-        (notebook[2] === 'feedback' || ['GET', 'HEAD'].includes(request.method))) {
+    if (agentHash && (notebook[2] === 'feedback' ||
+        (notebook[2] === 'assets' && ['GET', 'HEAD'].includes(request.method)) ||
+        (notebook[2] === 'share-link' && request.method === 'GET'))) {
       const result = await registry(agentHash).fetch('https://notebook.internal/_agent', {
         headers: { Authorization: 'Bearer ' + key }
       });
@@ -64,30 +69,51 @@ async function fetchWorker(request, env) {
       ['/api/dev/active-notebook', '/api/dev/mcp-heartbeat', '/api/dev/agent-key'].includes(path)) {
     const user = await clerkUser(request, env, config);
     const legacy = devKeyPattern.test(key);
-    const heartbeatHash = path === '/api/dev/mcp-heartbeat' && agentHash;
-    if (!user && !legacy && !heartbeatHash) {
+    const agentRegistry = agentHash && ['/api/dev/mcp-heartbeat', '/api/notebooks', '/api/notebooks/open-or-create'].includes(path);
+    if (!user && !legacy && !agentRegistry) {
       if (config.mode === 'local') return json({ error: 'Use your SiteNote developer key.' }, 401);
       requireUser(user, config);
     }
     const headers = internal(user);
     if (config.mode === 'local') headers.set(legacyCreateHeader, 'true');
     url.pathname = path;
-    const hash = user ? accountHash(user) : heartbeatHash || devHash(key);
+    const hash = user ? accountHash(user) : agentRegistry ? agentHash : devHash(key);
     return registry(hash).fetch(new Request(new Request(url, request), { headers }));
   }
 
   if (path === '/mcp') {
     const origin = request.headers.get('Origin');
     if (origin !== null && origin !== url.origin) return json({ error: 'Origin is not allowed.' }, 403);
-    const key = mcpCredential(request.headers.get('Authorization'), url.searchParams.get('token'));
-    if (!roomToken.test(key || '')) {
+    if (agentHash || (config.mode === 'local' && devKeyPattern.test(key))) {
+      if (agentHash && !(await registry(agentHash).fetch('https://notebook.internal/_agent', {
+        headers: { Authorization: 'Bearer ' + key }
+      })).ok) return json({ error: 'Use a valid SiteNote personal API token.' }, 401, { 'WWW-Authenticate': 'Bearer' });
+      const api = async (path, body) => {
+        const headers = { Authorization: 'Bearer ' + key };
+        if (body) headers['Content-Type'] = 'application/json';
+        const response = await fetchWorker(new Request(new URL('/api' + path, url.origin), {
+          method: body ? 'POST' : 'GET', headers, body: body && JSON.stringify(body)
+        }), env);
+        const data = await response.json();
+        if (!response.ok) throw Error((data.error || 'SiteNote could not complete the request.') +
+          (data.note ? ' (latest version ' + data.note.version + ')' : ''));
+        return data;
+      };
+      return mcpHttp(request, () => {
+        const server = new McpServer({ name: 'sitenote-mcp', version });
+        registerNotebookTools(server, api);
+        return server;
+      });
+    }
+    const reviewKey = mcpCredential(request.headers.get('Authorization'), url.searchParams.get('token'));
+    if (!roomToken.test(reviewKey || '')) {
       return json({ error: 'Use the developer review credential.' }, 401, { 'WWW-Authenticate': 'Bearer' });
     }
     const headers = new Headers(request.headers);
-    headers.set('Authorization', 'Bearer ' + key);
+    headers.set('Authorization', 'Bearer ' + reviewKey);
     url.pathname = '/mcp';
     url.search = '';
-    return room(key.slice(0, 32)).fetch(new Request(new Request(url, request), { headers }));
+    return room(reviewKey.slice(0, 32)).fetch(new Request(new Request(url, request), { headers }));
   }
 
   if (path === '/api/sessions' && request.method === 'POST') {

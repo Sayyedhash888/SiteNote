@@ -9,7 +9,7 @@ function textResult(data) {
 
 function createReviewMcp({ review, note, snapshot, fix, claim, release }) {
   const server = new McpServer({ name: 'sitenote-dev', version: '1.0.0' });
-  const read = (description, inputSchema) => ({ description, inputSchema, annotations: { readOnlyHint: true } });
+  const read = (description, inputSchema) => ({ description, inputSchema, annotations: { readOnlyHint: true, destructiveHint: false } });
   const noteId = z.string().min(1).max(80);
   const agentId = z.string().regex(agentIdPattern);
   const status = z.enum(['all', 'open', 'fixed', 'approved']);
@@ -58,11 +58,13 @@ function createReviewMcp({ review, note, snapshot, fix, claim, release }) {
   });
   server.registerTool('claim_note', {
     description: 'Acquire an exclusive lease on an open note queued for AI. Retrying as the same agent returns the current lease.',
-    inputSchema: { noteId, agentId, ttlSeconds: z.number().int().min(1).max(maxLeaseSeconds).default(defaultLeaseSeconds) }
+    inputSchema: { noteId, agentId, ttlSeconds: z.number().int().min(1).max(maxLeaseSeconds).default(defaultLeaseSeconds) },
+    annotations: { readOnlyHint: false, destructiveHint: false }
   }, async ({ noteId, ...body }) => textResult(await claim(noteId, body)));
   server.registerTool('release_note', {
     description: 'Release your active lease. The developer can override lease ownership with force.',
-    inputSchema: { noteId, agentId, force: z.boolean().optional() }
+    inputSchema: { noteId, agentId, force: z.boolean().optional() },
+    annotations: { readOnlyHint: false, destructiveHint: false }
   }, async ({ noteId, ...body }) => textResult(await release(noteId, body)));
   server.registerPrompt('review_ai_inbox', { description: 'Review the notes and evidence sent from SiteNote.' }, () => ({
     messages: [{ role: 'user', content: { type: 'text', text: 'Call get_ai_inbox on the SiteNote MCP server. Review each note in the notes array in order, along with its evidence, and report what you see.' } }]
@@ -84,7 +86,7 @@ function createReviewMcp({ review, note, snapshot, fix, claim, release }) {
   const fixTool = {
     description: 'Mark a note fixed with a summary. Attach an after snapshot from the notebook browser before approval.',
     inputSchema: { noteId, version: z.number().int().nonnegative(), fixSummary: z.string().trim().min(1).max(500), agentId: agentId.optional() },
-    annotations: { destructiveHint: false, idempotentHint: true }
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true }
   };
   server.registerTool('mark_fix_ready', fixTool, completeFix);
   server.registerTool('respond_to_note', fixTool, completeFix);

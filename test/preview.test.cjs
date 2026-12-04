@@ -52,7 +52,8 @@ test('still capture rejects other tabs and entire displays before reading any pi
 });
 
 test('preview capture crops before reading pixels, reuses permission, and clears ended tracks', async () => {
-  for (const regionCapture of [true, false]) {
+  for (const mode of ['element', 'region', 'full']) {
+    const cropped = mode !== 'full';
     const surface = { getBoundingClientRect: () => ({ left: 10, top: 20, right: 410, bottom: 220 }) };
     const frame = { parentElement: surface };
     const actions = [];
@@ -61,11 +62,12 @@ test('preview capture crops before reading pixels, reuses permission, and clears
       window: { innerWidth: 800, innerHeight: 400, devicePixelRatio: 2, addEventListener() {} },
       location: { origin: 'https://notebook.example.com' }, crypto: { randomUUID: () => String(prompts) },
       setTimeout, clearTimeout, requestAnimationFrame: callback => callback(),
-      CropTarget: regionCapture ? { fromElement: element => { assert.equal(element, surface); return 'surface'; } } : undefined,
+      RestrictionTarget: mode === 'element' ? { fromElement: element => { assert.equal(element, surface); return 'restricted'; } } : undefined,
+      CropTarget: cropped ? { fromElement: element => { assert.equal(element, surface); return 'surface'; } } : undefined,
       ImageCapture: class {
         grabFrame() {
           actions.push('frame');
-          return { width: regionCapture ? 800 : 1600, height: regionCapture ? 400 : 800, close() {} };
+          return { width: cropped ? 800 : 1600, height: cropped ? 400 : 800, close() {} };
         }
       },
       createImageBitmap(_, x, y, width, height) {
@@ -82,6 +84,7 @@ test('preview capture crops before reading pixels, reuses permission, and clears
           prompts++;
           const handle = config.handle;
           track = { getSettings: () => ({ displaySurface: 'browser' }), getCaptureHandle: () => ({ handle }),
+            restrictTo: target => actions.push(target),
             cropTo: target => actions.push(target), addEventListener: (_, ended) => { track.ended = ended; },
             stop() {} };
           return { getTracks: () => [track], getVideoTracks: () => [track] };
@@ -89,11 +92,18 @@ test('preview capture crops before reading pixels, reuses permission, and clears
       } }
     });
     const viewport = { width: 400, height: 200 };
+    assert.equal(await capture.grabPreview(frame, viewport, { check: true }), null);
+    assert.equal(prompts, 0);
     for (let i = 0; i < 2; i++) (await capture.grabPreview(frame, viewport)).close();
     assert.equal(prompts, 1);
-    assert.deepEqual(actions, regionCapture ? ['surface', 'frame', 'frame'] :
+    assert.deepEqual(actions, cropped ? [mode === 'element' ? 'restricted' : 'surface', 'frame', 'frame'] :
       ['frame', [20, 40, 800, 400], 'frame', [20, 40, 800, 400]]);
+    const checked = await capture.grabPreview(frame, viewport, { check: true });
+    assert.equal(!!checked, cropped);
+    checked?.close();
+    assert.equal(prompts, 1);
     track.ended();
+    assert.equal(await capture.grabPreview(frame, viewport, { check: true }), null);
     (await capture.grabPreview(frame, viewport)).close();
     assert.equal(prompts, 2);
     capture.stopCapture();

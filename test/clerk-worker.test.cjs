@@ -4,6 +4,8 @@ const { once } = require('node:events');
 const { test } = require('node:test');
 const { unstable_dev } = require('wrangler');
 const { WebSocket } = require('ws');
+const { Client } = require('@modelcontextprotocol/sdk/client/index.js');
+const { StreamableHTTPClientTransport } = require('@modelcontextprotocol/sdk/client/streamableHttp.js');
 
 test('Clerk sessions own Worker notebooks while guest, bridge and agent credentials keep their roles', { timeout: 90000 }, async t => {
   const { privateKey, publicKey } = generateKeyPairSync('rsa', {
@@ -91,8 +93,47 @@ test('Clerk sessions own Worker notebooks while guest, bridge and agent credenti
   const agent = (await read(call('/api/dev/agent-key', { auth: alice, body: {} }))).agentKey;
   assert.equal((await read(call('/api/dev/mcp-heartbeat', { auth: agent, body: {} }))).notebooks[0].notebook_id, board.notebook_id);
   assert.equal((await read(call(notebook + '/feedback', { auth: agent }))).notes[0].id, note.note.id);
-  await read(call(notebook + '/share-link', { auth: agent }), 404);
+  assert.equal((await read(call(notebook + '/share-link', { auth: agent }))).share_slug, board.guest);
+  await read(call(notebook + '/share-link', { auth: agent, body: { action: 'regenerate', confirm: true } }), 404);
   await read(call(notebook, { auth: agent, method: 'DELETE' }), 401);
+
+  const remote = new Client({ name: 'sitenote-test', version: '1.0.0' });
+  t.after(() => remote.close());
+  const endpoint = new URL('/mcp', origin);
+  await remote.connect(new StreamableHTTPClientTransport(endpoint, { requestInit: { headers: { Authorization: 'Bearer ' + agent } } }));
+  const listed = await remote.listTools();
+  assert.deepEqual(Object.fromEntries(listed.tools.map(({ name, annotations }) =>
+    [name, [annotations.readOnlyHint, annotations.destructiveHint]])), {
+    create_notebook: [false, false], list_notebooks: [true, false], add_note: [false, false],
+    get_notes: [true, false], resolve_note: [false, false], get_client_link: [true, false]
+  });
+  const tool = async (name, args = {}) => {
+    const result = await remote.callTool({ name, arguments: args });
+    assert.equal(!!result.isError, false, JSON.stringify(result.content));
+    return result.structuredContent;
+  };
+  assert.equal((await tool('list_notebooks')).notebooks[0].notebook_id, board.notebook_id);
+  assert.equal((await tool('get_client_link', { notebook_id: board.notebook_id })).url, origin + '/r/' + board.guest);
+  const create = { project_name: 'Agent notebook', mode: 'flight_deck', raw_source: 'https://example.com/agent', request_id: randomUUID() };
+  const created = await tool('create_notebook', create);
+  assert.equal((await tool('create_notebook', create)).notebook_id, created.notebook_id);
+  assert.equal(created.owner, undefined);
+  const args = { notebook_id: created.notebook_id, text: 'Agent feedback', request_id: randomUUID() };
+  const added = (await tool('add_note', args)).note;
+  assert.equal((await tool('add_note', args)).note.id, added.id);
+  const fix = { notebook_id: created.notebook_id, note_id: added.id, version: added.version, summary: 'Adjusted the heading.' };
+  const fixed = await tool('resolve_note', fix);
+  assert.equal(fixed.note.status, 'fixed');
+  assert.equal(fixed.note.after, undefined);
+  assert.equal((await tool('resolve_note', fix)).replayed, true);
+  assert.equal((await remote.callTool({ name: 'resolve_note', arguments: { ...fix, summary: 'Different change.' } })).isError, true);
+  assert.equal((await tool('get_notes', { notebook_id: created.notebook_id, status: 'fixed' })).notes[0].id, added.id);
+  const bobAgent = (await read(call('/api/dev/agent-key', { auth: bob, body: {} }))).agentKey;
+  const other = new Client({ name: 'sitenote-other', version: '1.0.0' });
+  t.after(() => other.close());
+  await other.connect(new StreamableHTTPClientTransport(endpoint, { requestInit: { headers: { Authorization: 'Bearer ' + bobAgent } } }));
+  assert.equal((await other.callTool({ name: 'get_notes', arguments: { notebook_id: created.notebook_id } })).isError, true);
+  assert.equal((await call('/mcp', { method: 'POST', auth: agent.slice(0, -1) + (agent.endsWith('x') ? 'y' : 'x'), body: {} })).status, 401);
 
   const local = await read(call('/api/sessions', { auth: alice, body: { name: 'Local site', port: 3210 } }));
   await read(call('/api/dev/bridge', { auth: local.guest }), 403);

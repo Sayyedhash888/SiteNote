@@ -1,10 +1,21 @@
 # SiteNote MCP integration
 
-Connect a coding agent so it can read feedback and request snapshots from the notebook. In a developer review, open **Settings → Workflow → Connect a coding agent** and copy the **Generic JSON** or **Codex TOML** configuration.
+On the home page, open **Settings → MCP setup** and copy the JSON configuration. It uses the SiteNote Worker's `/mcp` Streamable HTTP endpoint with your personal API token in the `Authorization` header. Keep the token and copied configuration private. **Notebook defaults** remembers the mode, preview source, and local port for new notebooks in this browser.
+
+## Remote notebook tools
+
+| Tool | Use |
+| --- | --- |
+| `create_notebook` | Create a Zephyr or Slate notebook. Supply the same `request_id` to retry a creation. |
+| `list_notebooks` | List your saved notebooks and the active selection. |
+| `add_note` | Add a text note. Supply the same `request_id` to retry a submission. |
+| `get_notes` | Read saved notes, optionally filtered by status. |
+| `resolve_note` | Mark an open note fixed with a summary and the expected version. After evidence is still required for approval. |
+| `get_client_link` | Read the current Zephyr invitation and expiration. Treat the returned link as a credential. |
 
 ## Managed notebooks
 
-Download `sitenote-mcp.cjs` and replace the example launcher path in the copied configuration. The launcher uses `SITENOTE_API_URL` and `SITENOTE_DEV_KEY` to follow the notebook focused in your browser. **Pin to this notebook only** adds `SITENOTE_NOTEBOOK_ID`.
+For a stdio client, open **Settings → Workflow → Connect a coding agent** in a developer review. Download `sitenote-mcp.cjs` and replace the example launcher path in the copied configuration. The launcher uses `SITENOTE_API_URL` and `SITENOTE_DEV_KEY` to follow the notebook focused in your browser. **Pin to this notebook only** adds `SITENOTE_NOTEBOOK_ID`. The launcher also supports the six remote notebook tools above.
 
 | Tool | Use |
 | --- | --- |

@@ -18,10 +18,10 @@ function createPreview({ changed, moved, resized, notify, health, editingText, l
   let active, mode = 'browse', relayed = false, url = '', generation = 0;
   let scale = 1;
   let ready = false;
-  let stagingOrigin, stagingCapture = false;
+  let stagingOrigin, stagingView, stagingCapture = false;
   let upstreamError = false;
   let checkSignature, checkSequence = 0, checkKeys = new Map(), matched = new Map();
-  let page = '', focus, watchGeneration = 0;
+  let page = '', directRoute, focus, watchGeneration = 0;
   let shownNote, cleared, undoTimer;
   let canvasNotes = [], hiddenNotes = new Set(), offscreenNotes = false;
   let client = false, hookConnected = false, scrollRevision = 0, scroll = { x: 0, y: 0 };
@@ -29,7 +29,7 @@ function createPreview({ changed, moved, resized, notify, health, editingText, l
   const pct = value => Math.round(Math.max(0, Math.min(100, value)) * 100) / 100;
   const text = createTextAnnotations({ annotations, locate, viewport, pct, notify, moved, tell,
     marked: id => { const mark = annotations.find(item => item.id === id); if (mark) { mark.scroll = { ...scroll }; mark.viewport = viewport(); } if (client) clientMark(id); },
-    currentScroll: () => hookConnected ? scroll : undefined, changed: () => { update(); changed(); }, typed: () => changed(true) });
+    currentScroll: () => stagingView || (hookConnected ? scroll : undefined), changed: () => { update(); changed(); }, typed: () => changed(true) });
 
   function viewport() {
     const { width, height } = canvas.getBoundingClientRect();
@@ -339,7 +339,27 @@ function createPreview({ changed, moved, resized, notify, health, editingText, l
   window.addEventListener('message', event => {
     if (!url || event.source !== frame.contentWindow || !event.data) return;
     if (!relayed) {
-      if (event.origin === stagingOrigin && event.data.type === 'sitenote:preview-capture-ready') stagingCapture = true;
+      if (event.origin !== stagingOrigin) return;
+      if (event.data.type === 'sitenote:preview-capture-ready') stagingCapture = true;
+      if (event.data.type === 'sitenote:preview-view' && event.data.generation === watchGeneration) {
+        const { page: route, x, y, nestedScroll } = event.data;
+        if (typeof route !== 'string' || route.length > 1024 || !/^\/(?![\/\\])[^\s?\\]*$/.test(route) ||
+            ![x, y].every(value => Number.isFinite(value) && Math.abs(value) <= 1e7)) return;
+        const previous = stagingView;
+        if (previous?.page === route && previous.x === x && previous.y === y && !nestedScroll) return;
+        if (previous && previous.page !== route) {
+          generation++;
+          parkStrokes();
+          text.hideAnchors();
+        }
+        stagingView = nestedScroll ? undefined : { page: route, x, y };
+        directRoute = route;
+        scroll = { x, y };
+        scrollRevision++;
+        update();
+        moved();
+        liveChanged();
+      }
       return;
     }
     if (event.origin !== 'null') return;
@@ -477,6 +497,7 @@ function createPreview({ changed, moved, resized, notify, health, editingText, l
     page = '';
     hookConnected = false;
     stagingCapture = false;
+    stagingView = undefined;
     settleHookWaiters();
     scroll = { x: 0, y: 0 };
     watchGeneration++;
@@ -498,6 +519,7 @@ function createPreview({ changed, moved, resized, notify, health, editingText, l
     if (!captured.hidden) showCapturedView();
     if (focus) finishFocus(true);
     ready = false;
+    directRoute = undefined;
     upstreamError = false;
     invalidate();
     health();
@@ -512,8 +534,12 @@ function createPreview({ changed, moved, resized, notify, health, editingText, l
     if (!url || frame.hidden) return;
     const navigation = ready;
     ready = true;
-    if (navigation) invalidate();
-    if (stagingOrigin) frame.contentWindow.postMessage({ type: 'sitenote:preview-capture-probe' }, stagingOrigin);
+    if (navigation) {
+      // A cross-origin document's URL is unreadable. Keep its marks scoped to this load.
+      if (!relayed) directRoute = '/__sitenote_view/' + crypto.randomUUID();
+      invalidate();
+    }
+    if (stagingOrigin) frame.contentWindow.postMessage({ type: 'sitenote:preview-capture-probe', generation: watchGeneration }, stagingOrigin);
     watchPage();
     restoreAnchors();
     health();
@@ -605,7 +631,7 @@ function createPreview({ changed, moved, resized, notify, health, editingText, l
     const { witness, projection } = stroke;
     if (witness && projection) return original.map((value, index) =>
       projection.point[index] + (value - witness.point[index]) * projection.scale[index]);
-    if (hookConnected && stroke.scroll && stroke.viewport) {
+    if ((hookConnected || stagingView) && stroke.scroll && stroke.viewport) {
       const view = viewport();
       return original.map((value, index) => {
         const axis = index ? 'y' : 'x', edge = index ? 'height' : 'width';
@@ -665,7 +691,8 @@ function createPreview({ changed, moved, resized, notify, health, editingText, l
     enableClient() { client = true; setMode('browse', true); },
     clientView() {
       const view = viewport();
-      return { key: `${generation}:${scrollRevision}:${view.width}:${view.height}`, viewport: view, scroll: relayed ? { ...scroll, page } : undefined };
+      return { key: `${generation}:${scrollRevision}:${view.width}:${view.height}`, generation,
+        viewport: view, scroll: relayed ? { ...scroll, page } : stagingView };
     },
     currentScroll: () => ({ ...scroll, page }),
     hookConnected: () => hookConnected,
@@ -677,7 +704,7 @@ function createPreview({ changed, moved, resized, notify, health, editingText, l
       text.freeze(ids);
       update();
     },
-    isReady: available, error: () => upstreamError,
+    isReady: available, isDirect: () => !relayed && available(), error: () => upstreamError,
     shownNote: () => shownNote,
     showNote(id) { shownNote = id; if (id) hiddenNotes.delete(id); changed(); },
     hiddenNotes: () => [...hiddenNotes],
@@ -693,7 +720,7 @@ function createPreview({ changed, moved, resized, notify, health, editingText, l
     captureIds: () => ({ strokes: visibleStrokes().map(stroke => stroke.id), labels: text.visibleIds() }),
     clearCaptured({ strokes, labels }) { clear(strokes); text.clear(labels); },
     liveStrokes,
-    checkLiveTargets, focusTarget, localPage: () => page,
+    checkLiveTargets, focusTarget, localPage: () => page, directRoute: () => directRoute,
     hasDraft: () => annotations.some(mark => mark.type === 'stroke' || mark.text.trim()),
     draftAnnotations: () => annotations.flatMap(({ type, id, color, width, points, viewport, text, x, y, witness, stale, scroll }) => {
       const common = { type, id, color, witness, stale, scroll, viewport };

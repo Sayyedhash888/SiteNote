@@ -1,6 +1,6 @@
 function createClientReview({ preview, send, storage, saved, onUnavailable, author, capturePreview, composite,
   getRoute, getCanvas, getText, clearText, label, managed, pinFor, notify, attachBefore, stopCapture,
-  persistent = true }) {
+  pendingChanged = () => {}, trackView, persistent = true }) {
   const $ = id => document.getElementById(id);
   const queue = new Map();
   let namespace, draftRoute, stopped, committing, drainPromise, recovered, statusTimer, status, warning = false;
@@ -45,7 +45,7 @@ function createClientReview({ preview, send, storage, saved, onUnavailable, auth
     if (!active) options.open = false;
     for (const button of document.querySelectorAll('#browse, #client-browse, [data-tool="browse"]')) {
       button.classList.toggle('has-unsaved-draft', active);
-      if (active) button.title = preview.clientView().scroll ? 'Browse and share (I)' : 'Share note (I)';
+      if (active) button.title = 'Browse and share (I)';
       else if (button.dataset.tool) button.title = 'Browse (I)';
       else button.removeAttribute('title');
     }
@@ -149,6 +149,7 @@ function createClientReview({ preview, send, storage, saved, onUnavailable, auth
             if (entry.canvas) getCanvas()?.accepted(entry.canvas, false);
             if (captureRetry?.id === entry.id) captureRetry.note = result.note;
             saved(result.note);
+            pendingChanged();
             savedStatus();
             break;
           } catch (error) {
@@ -182,11 +183,12 @@ function createClientReview({ preview, send, storage, saved, onUnavailable, auth
     phase = phaseNames.committing;
     const marks = tracks();
     const current = preview.clientView();
+    const route = getRoute();
     const viewport = current.viewport;
     const data = { viewport, strokes: preview.drawing(undefined, true), textAnnotations: preview.textAnnotations(false, true) };
-    const canvas = getCanvas()?.freeze() || { route_path: draftRoute || getRoute(), ops: [], shapes: [],
+    const canvas = getCanvas()?.freeze() || { route_path: route, ops: [], shapes: [],
       view: { ...viewport, scrollX: current.scroll?.x || 0, scrollY: current.scroll?.y || 0 } };
-    if (canvas.matchesView === false || (draftRoute && draftRoute !== getRoute())) {
+    if (canvas.matchesView === false || (draftRoute && draftRoute !== route)) {
       notify('Return to the original preview page to save this draft.');
       update();
       return false;
@@ -203,14 +205,23 @@ function createClientReview({ preview, send, storage, saved, onUnavailable, auth
     const position = data.textAnnotations[0]?.position || data.strokes[0]?.points[0] ||
       (firstShape ? [firstShape.x, firstShape.y].map(n => Math.max(0, Math.min(100, n))) : [50, 50]);
     committing = (async () => {
+      let tracked = false;
       async function prepareEvidence(tabOnly = false) {
         const source = (!tabOnly && chosen) || (viewport.width && viewport.height && await capturePreview(viewport, position, tabOnly));
         try {
-          if (!source || ((!chosen || tabOnly) && preview.clientView().key !== current.key)) return;
+          const live = preview.clientView();
+          const tabCapture = typeof source?.close === 'function' && preview.isDirect?.() && !current.scroll && !live.scroll;
+          const sameView = live.key === current.key || (tabCapture && live.generation === current.generation && getRoute() === route &&
+            Math.abs(live.viewport.width - viewport.width) <= viewport.width * .03 &&
+            Math.abs(live.viewport.height - viewport.height) <= viewport.height * .1);
+          if (!source || ((!chosen || tabOnly) && !sameView)) return;
+          if (!chosen && !tabOnly && hasMarks) {
+            try { tracked = await trackView?.(source, body, canvas.ops, live, position); } catch { /* Evidence can still be saved. */ }
+          }
           const cropped = !tabOnly && chosen && !hasMarks && imageViewport;
           const image = cropped ? source : await composite(source, canvas, data, managed());
           return { image, snapshot: await (await storage).prepareSnapshot(image, managed(), persistent),
-            viewport: cropped ? imageViewport : viewport, patch: image.visual_patch };
+            viewport: cropped ? imageViewport : tabCapture ? live.viewport : viewport, patch: image.visual_patch };
         } finally {
           source?.close?.();
         }
@@ -219,8 +230,10 @@ function createClientReview({ preview, send, storage, saved, onUnavailable, auth
       try {
         evidence = await prepareEvidence();
       } catch { /* The note can keep its own markup when both capture paths fail. */ }
-      const holdView = (!current.scroll || (keepView && !evidence)) && !afterCapture &&
-        (evidence || preview.isReady?.() !== false) && !!viewport.width && !!viewport.height;
+      const stillOnPage = preview.clientView().generation === current.generation && getRoute() === route;
+      const needsHeldView = preview.isDirect?.() && !current.scroll && hasMarks && !tracked && stillOnPage;
+      const holdView = ((keepView && (!current.scroll || !evidence)) || needsHeldView) && !afterCapture &&
+        (evidence || (stillOnPage && preview.isReady?.() !== false)) && !!viewport.width && !!viewport.height;
       let display = evidence?.image;
       if (holdView && !display) {
         try { display = await composite(null, canvas, data, managed(), true); } catch {}
@@ -231,8 +244,8 @@ function createClientReview({ preview, send, storage, saved, onUnavailable, auth
         body.canvas_composited = true;
       }
       if (stopped) return false;
-      if (managed() || hasCanvas) {
-        body.pin = pinFor(body, { ...current, page: draftRoute || getRoute() }, position);
+      if (managed() || hasCanvas || preview.isDirect?.()) {
+        body.pin = pinFor(body, { ...current, page: route }, position);
         if (evidence?.patch) body.pin.visual_patch = evidence.patch;
       }
       const entry = { id, order: ++nextOrder, body, canvas: { ops: canvas.ops, route_path: canvas.route_path } };
@@ -245,9 +258,10 @@ function createClientReview({ preview, send, storage, saved, onUnavailable, auth
       clearText('');
       recovered = false;
       useBrowse();
+      pendingChanged();
       if (holdView && display) {
         preview.showCapturedView?.(display, evidence?.snapshot.id);
-        if (!evidence && attachBefore) captureRetry = { id, key: current.key, prepareEvidence };
+        if (!evidence && attachBefore) captureRetry = { id, key: preview.clientView().key, prepareEvidence };
       }
       return true;
     })();
@@ -299,7 +313,10 @@ function createClientReview({ preview, send, storage, saved, onUnavailable, auth
       preview.setMode('text', true);
     }
     update();
-    if (queue.size) void drain();
+    if (queue.size) {
+      pendingChanged();
+      void drain();
+    }
   }
 
   async function resolveBlocked(reopen) {
@@ -324,6 +341,7 @@ function createClientReview({ preview, send, storage, saved, onUnavailable, auth
       }
       editor?.dropPending(entry.canvas);
       queue.delete(entry.id);
+      pendingChanged();
       await remember(entry, true);
       if (!reopen) void editor?.refresh();
     } catch (error) {
@@ -392,7 +410,7 @@ function createClientReview({ preview, send, storage, saved, onUnavailable, auth
   window.addEventListener('online', drain);
   window.addEventListener('pagehide', persistDraft);
   return { start, mark: update, update, begin: update, dirty, discard: discardDraft, browse: transitionToBrowse, draftText,
-    legacyUndo, phase: () => phase, exportEvidence,
+    legacyUndo, phase: () => phase, exportEvidence, pendingNotes: () => [...queue.values()].map(entry => entry.body),
     evidencePending(value) { evidencePending = value; paint(); },
     stop() { persistDraft(); stopped = true; stopCapture?.(); paint(); window.removeEventListener('online', drain); } };
 }

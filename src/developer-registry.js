@@ -171,24 +171,34 @@ export class DeveloperRegistryDO extends DurableObject {
       const agent = agentKeyPattern.test(key) && key === kv.get('agentKey');
       const ownerId = request.headers.get(userHeader) || (agent ? kv.get('ownerId') : null);
       if (path === '/_agent' && method === 'GET') return new Response(null, { status: agent ? 204 : 401 });
-      if ((agent && path !== '/api/dev/mcp-heartbeat') || (!ownerId && !devKeyPattern.test(key))) {
+      if ((agent && !['/api/dev/mcp-heartbeat', '/api/notebooks', '/api/notebooks/open-or-create'].includes(path)) ||
+          (!agent && !ownerId && !devKeyPattern.test(key))) {
         throw new ReviewError(401, 'Use your SiteNote developer key or sign in.');
       }
-      const hash = ownerId ? accountHash(ownerId) : devHash(key);
+      const hash = ownerId ? accountHash(ownerId) : agent ? Buffer.from(agentKeyPattern.exec(key)[1], 'base64url').toString('hex') : devHash(key);
       if (method !== 'GET') requireSameHost(request);
-      if (path === '/api/dev/agent-key' && method === 'POST' && ownerId && !agent) {
+      if (path === '/api/dev/agent-key' && method === 'POST' && (ownerId || request.headers.get(legacyCreateHeader) === 'true') && !agent) {
         let agentKey = kv.get('agentKey');
         if (!agentKey) {
           agentKey = 'sn_agent_' + Buffer.from(hash, 'hex').toString('base64url') + '_' + randomBytes(18).toString('base64url');
           this.ctx.storage.transactionSync(() => {
-            kv.put('ownerId', ownerId);
+            if (ownerId) kv.put('ownerId', ownerId);
             kv.put('agentKey', agentKey);
           });
         }
         return json({ agentKey });
       }
-      if (path === '/api/notebooks' && method === 'GET') return json(this.list(ownerId));
-      if (path === '/api/notebooks/open-or-create' && method === 'POST') return await this.open(request, hash, ownerId);
+      if (path === '/api/notebooks' && method === 'GET') {
+        const library = this.list(ownerId);
+        if (agent) library.notebooks = library.notebooks.map(({ active_share_slug, ...row }) => row);
+        return json(library);
+      }
+      if (path === '/api/notebooks/open-or-create' && method === 'POST') {
+        const response = await this.open(request, hash, ownerId);
+        if (!agent || !response.ok) return response;
+        const { notebook_id, resumed } = await response.json();
+        return json({ notebook_id, resumed });
+      }
       if (path === '/api/notebooks/import' && method === 'POST') {
         const { owner, clientReview } = await readJson(request);
         if (!roomToken.test(owner || '')) throw notFound();

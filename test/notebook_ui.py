@@ -148,7 +148,7 @@ class NotebookInteractionTests(unittest.TestCase):
                 expect(create).to_be_in_viewport(ratio=1)
 
         page.set_viewport_size({"width": 320, "height": 568})
-        page.get_by_text("Localhost", exact=True).click()
+        page.locator('#create').get_by_text("Localhost", exact=True).click()
         port = page.locator("#create").get_by_label("Local port")
         expect(port).to_be_visible()
         self.assertTrue(page.evaluate("document.documentElement.scrollWidth === innerWidth"))
@@ -600,7 +600,7 @@ class NotebookInteractionTests(unittest.TestCase):
         expect(page.locator("#bridge-source")).to_be_hidden()
 
         page.goto(self.origin)
-        page.get_by_text("File / folder", exact=True).click()
+        page.locator('#create').get_by_text("File / folder", exact=True).click()
         expect(page.locator("#local-fields")).to_be_hidden()
         expect(page.locator("#url-fields")).to_be_hidden()
         page.get_by_label("Project name").fill("Static site review")

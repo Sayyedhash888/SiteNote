@@ -1,6 +1,7 @@
 import { box, caps, colors, defaultStyle, fractionalIndex, geometry, hitShape, normalizeStyle, rotatePoint,
   routePath, shapeKinds, simplify } from './canvas-engine.mjs';
 import { hatchDefinitions, hatchId, paintShapes, paintSketch } from './canvas-render.mjs';
+import { viewportMismatch } from './visual-patch.mjs';
 
 const tools = [
   ['browse', 'Browse', 'I'], ['select', 'Select', 'V', 'M4 8V4h4m8 0h4v4m0 8v4h-4M8 20H4v-4'],
@@ -34,7 +35,7 @@ const presets = [
   ['align', 'Align', ['left', 'center', 'right']], ['startCap', 'Start cap', caps], ['endCap', 'End cap', caps]
 ];
 
-export function createCanvasEditor({ wrap, dock, primary, preview, getRoute, getPins, onChange, browse, begin, sendLaser, canEdit, load,
+export function createCanvasEditor({ wrap, dock, primary, preview, getRoute, getPins, onChange, browse, begin, sendLaser, canEdit, load, visualOffsets,
   simpleOnPhone = false }) {
   const layer = add('div', wrap, { className: 'shape-layer' });
   const savedDrawings = document.getElementById('view-saved-drawings');
@@ -73,13 +74,27 @@ export function createCanvasEditor({ wrap, dock, primary, preview, getRoute, get
   function view() {
     const viewport = preview.viewport();
     const scroll = preview.clientView().scroll;
-    return { ...viewport, scrollX: scroll?.x || 0, scrollY: scroll?.y || 0, dpr: Math.min(10, window.devicePixelRatio || 1) };
+    return { ...viewport, scrollX: scroll?.x || 0, scrollY: scroll?.y || 0, pageScroll: !!scroll && preview.isDirect(),
+      dpr: Math.min(10, window.devicePixelRatio || 1) };
   }
-  const anchor = v => ({ width: v.width, height: v.height, dpr: v.dpr, scrollX: v.scrollX * 100 / v.width, scrollY: v.scrollY * 100 / v.height });
+  const anchor = v => ({ width: v.width, height: v.height, dpr: v.dpr, scrollX: v.scrollX * 100 / v.width, scrollY: v.scrollY * 100 / v.height,
+    ...(v.pageScroll ? { pageScroll: true } : {}) });
   const point = event => { const bounds = canvas.getBoundingClientRect(); return [event.clientX - bounds.left, event.clientY - bounds.top]; };
   const percent = (p, v) => [p[0] * 100 / v.width, p[1] * 100 / v.height].map(clean);
   const canvasShapes = () => {
     const map = preview.hookConnected() ? new Map(base) : new Map();
+    if (tool === 'browse' && preview.isDirect() && !preview.capturedView()) {
+      const viewport = preview.viewport();
+      const scroll = preview.clientView().scroll;
+      const offsets = !scroll && visualOffsets();
+      for (const [id, shape] of base) {
+        if (scroll && shape.anchor.pageScroll && !viewportMismatch(shape.anchor, viewport)) map.set(id, shape);
+        if (!scroll) {
+          const offset = offsets.get(id);
+          if (offset !== undefined) map.set(id, { ...shape, y: shape.y + offset });
+        }
+      }
+    }
     for (const [id, shape] of changes) {
       if (shape) map.set(id, shape);
       else map.delete(id);

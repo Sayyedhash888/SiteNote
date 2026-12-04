@@ -12,11 +12,12 @@ const screenshots = (() => {
       !!navigator.mediaDevices?.getDisplayMedia && !!navigator.mediaDevices?.setCaptureHandleConfig;
   }
 
-  let capturing = false, stream, captureHandle, cropSurface, captureEpoch = 0;
+  let capturing = false, activeCheck, stream, captureHandle, cropSurface, restricted, captureEpoch = 0;
   function stopCapture() {
     captureEpoch++;
     const previous = stream;
     stream = captureHandle = cropSurface = undefined;
+    restricted = false;
     previous?.getTracks().forEach(track => track.stop());
     if (previous) navigator.mediaDevices.setCaptureHandleConfig({ permittedOrigins: [] });
   }
@@ -34,15 +35,23 @@ const screenshots = (() => {
     return true;
   }
 
-  async function grabPreview(frame, viewport) {
+  function canCheckPreview(frame) {
+    return !!stream && cropSurface === frame.parentElement;
+  }
+
+  async function grabPreview(frame, viewport, { check = false, readViewport } = {}) {
+    if (check && !canCheckPreview(frame)) return null;
+    if (!check && activeCheck) await activeCheck;
     if (!canCapturePreview()) throw Error('Use a desktop browser with tab capture, or add a screenshot to share this note.');
     if (frame.hidden) throw Error('Open the preview before capturing it.');
     if (capturing) throw Error('A preview capture is already in progress.');
     capturing = true;
     const device = navigator.mediaDevices;
-    let bitmap, timer;
+    let bitmap, timer, finishCheck, expired = false;
+    if (check) activeCheck = new Promise(resolve => { finishCheck = resolve; });
     try {
-      if (!stream) {
+      const first = !stream;
+      if (first) {
         const epoch = captureEpoch;
         const handle = crypto.randomUUID();
         device.setCaptureHandleConfig({ handle, permittedOrigins: [location.origin] });
@@ -63,23 +72,53 @@ const screenshots = (() => {
       }
       const track = stream.getVideoTracks()[0];
       const handle = captureHandle;
+      const epoch = captureEpoch;
       if (track.getCaptureHandle?.()?.handle !== handle) {
         stopCapture();
         throw Error('Choose This Tab to capture the SiteNote preview.');
       }
       const timeout = new Promise((_, reject) => {
-        timer = setTimeout(() => reject(Error('The browser could not capture the preview. Try again.')), 5000);
+        timer = setTimeout(() => {
+          expired = true;
+          reject(Error('The browser could not capture the preview. Try again.'));
+        }, check ? 750 : 5000);
       });
       const surface = frame.parentElement;
-      document.body.classList.add('capturing-preview');
       await Promise.race([timeout, (async () => {
+        if (typeof RestrictionTarget !== 'undefined' && track.restrictTo && cropSurface !== surface) {
+          try {
+            await track.restrictTo(await RestrictionTarget.fromElement(surface));
+            if (expired || captureEpoch !== epoch) return;
+            cropSurface = surface;
+            restricted = true;
+          } catch { /* Region capture is still available on this browser. */ }
+        }
         if (typeof CropTarget !== 'undefined' && track.cropTo && cropSurface !== surface) {
           await track.cropTo(await CropTarget.fromElement(surface));
+          if (expired || captureEpoch !== epoch) return;
           cropSurface = surface;
+          restricted = false;
         }
-        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        if (!check && !restricted) document.body.classList.add('capturing-preview');
+        if (!check && (first || !restricted)) {
+          await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        }
       })()]);
-      bitmap = await Promise.race([timeout, new ImageCapture(track).grabFrame()]);
+      if (captureEpoch !== epoch) throw Error('Tab sharing ended before the preview could be captured.');
+      const grab = () => Promise.race([timeout, Promise.resolve(new ImageCapture(track).grabFrame()).then(frame => {
+        if (expired) frame.close();
+        return frame;
+      })]);
+      const fits = frame => {
+        const current = readViewport?.() || viewport;
+        return matches(frame.width, frame.height, current);
+      };
+      bitmap = await grab();
+      if (first && cropSurface === surface && (!fits(bitmap) || emptyFrame(bitmap))) {
+        bitmap.close();
+        bitmap = undefined;
+        bitmap = await grab();
+      }
       if (track.getCaptureHandle?.()?.handle !== handle) {
         stopCapture();
         throw Error('The selected tab changed. Capture the SiteNote tab again.');
@@ -96,7 +135,7 @@ const screenshots = (() => {
         bitmap = await createImageBitmap(full, x, y, width, height);
         full.close();
       }
-      if (!matches(bitmap.width, bitmap.height, viewport)) {
+      if (!fits(bitmap)) {
         throw Error('The preview changed size. Capture it again.');
       }
       if (emptyFrame(bitmap)) {
@@ -114,6 +153,10 @@ const screenshots = (() => {
       clearTimeout(timer);
       document.body.classList.remove('capturing-preview');
       capturing = false;
+      if (finishCheck) {
+        activeCheck = undefined;
+        finishCheck();
+      }
     }
   }
 
@@ -131,5 +174,5 @@ const screenshots = (() => {
     } finally { bitmap.close(); }
   }
 
-  return { encode, matches, canCapturePreview, capturePreview, grabPreview, stopCapture };
+  return { encode, matches, canCapturePreview, canCheckPreview, capturePreview, grabPreview, stopCapture };
 })();

@@ -82,6 +82,7 @@
       </div>
       <div class="header-actions">
         <a class="button" id="home-sign-in" href="/?auth=signin" hidden>Sign in</a>
+        <button id="home-settings-open" class="button" type="button" aria-haspopup="dialog" hidden><svg aria-hidden="true"><use href="#i-settings"/></svg>Settings</button>
         <a class="button" id="back-to-notebooks" href="/" hidden>My notebooks</a>
         <div id="account-button" hidden></div>
         <button id="developer-sync" class="button" type="button" aria-label="Developer Key / Sync" title="Developer Key / Sync" hidden><svg aria-hidden="true"><use href="#i-terminal"/></svg><span>Developer Key / Sync</span></button>
@@ -356,6 +357,56 @@
       <a href="/terms">Terms</a>
     </nav>
   </footer>
+
+  <dialog id="home-settings-dialog" aria-labelledby="home-settings-title">
+    <div class="settings-header">
+      <h2 id="home-settings-title">Settings</h2>
+      <form method="dialog"><button class="button icon-button close-dialog" aria-label="Close settings"><svg aria-hidden="true"><use href="#i-close"/></svg></button></form>
+    </div>
+    <div class="settings-layout">
+      <div class="settings-nav" role="tablist" aria-label="Home settings">
+        <button type="button" id="home-mcp-tab" role="tab" aria-controls="home-mcp-panel" aria-selected="true">MCP setup</button>
+        <button type="button" id="home-defaults-tab" role="tab" aria-controls="home-defaults-panel" aria-selected="false" tabindex="-1">Notebook defaults</button>
+      </div>
+      <div class="settings-content">
+        <section id="home-mcp-panel" role="tabpanel" aria-labelledby="home-mcp-tab" class="home-settings-fields">
+          <div class="home-settings-config">
+            <div class="home-settings-action">
+              <div><label for="home-mcp-config">MCP JSON config</label><p class="hint" id="home-mcp-config-help">Copy the complete config into your MCP client.</p></div>
+              <button type="button" class="button dark" id="home-copy-mcp-config">Copy config</button>
+            </div>
+            <textarea id="home-mcp-config" aria-describedby="home-mcp-config-help" rows="10" wrap="off" readonly spellcheck="false" autocomplete="off"></textarea>
+            <p id="home-mcp-status" class="hint home-settings-status" role="status"></p>
+          </div>
+          <div class="home-settings-credentials">
+            <div><label for="home-mcp-endpoint">Streamable HTTP endpoint</label><div class="home-settings-row">
+              <input id="home-mcp-endpoint" type="url" readonly spellcheck="false">
+              <button type="button" class="button" id="home-copy-mcp-endpoint">Copy URL</button>
+            </div></div>
+            <div><label for="home-mcp-token">Personal API token</label><div class="home-settings-row">
+              <input id="home-mcp-token" type="password" placeholder="Generate or copy config" aria-describedby="home-mcp-token-help" readonly autocomplete="off" spellcheck="false">
+              <button type="button" class="button" id="home-generate-mcp-token">Generate token</button>
+              <button type="button" class="button" id="home-copy-mcp-token" hidden>Copy token</button>
+            </div><p class="hint" id="home-mcp-token-help">Keep your token and copied config private.</p></div>
+          </div>
+        </section>
+        <form id="home-defaults-panel" role="tabpanel" aria-labelledby="home-defaults-tab" class="home-settings-fields" hidden>
+          <p class="hint">These settings prefill new notebooks in this browser.</p>
+          <div class="home-settings-defaults">
+            <div><label for="home-default-mode">Notebook mode</label><select id="home-default-mode">
+              <option value="client">Zephyr · Client review</option><option value="solo">Slate · Private review</option>
+            </select></div>
+            <div><label for="home-default-source">Preview source</label><select id="home-default-source">
+              <option value="url">Live URL</option><option value="local">Localhost</option><option value="file">File / folder</option>
+            </select></div>
+          </div>
+          <div id="home-default-port-field" hidden><label for="home-default-port">Local port <span class="hint">(optional)</span></label><input id="home-default-port" type="number" min="1" max="65535" placeholder="e.g. 3210" inputmode="numeric"></div>
+          <div class="home-settings-action"><button type="submit" class="button dark">Save defaults</button>
+            <p id="home-defaults-status" class="hint home-settings-status" role="status"></p></div>
+        </form>
+      </div>
+    </div>
+  </dialog>
 
   <dialog id="owner-settings-dialog" aria-labelledby="owner-settings-title">
     <div class="settings-header"><div><h2 id="owner-settings-title">Settings</h2><p class="hint" id="settings-version" hidden></p></div><button class="button icon-button close-dialog" id="owner-settings-close" type="button" aria-label="Close settings"><svg aria-hidden="true"><use href="#i-close"/></svg></button></div>

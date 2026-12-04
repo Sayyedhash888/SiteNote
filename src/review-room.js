@@ -4,13 +4,13 @@ import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { Readable } from 'node:stream';
 import launcher from './bundles/mcp-launcher.bundle.txt';
 import { createStore, packetVersion, publicNote, readLiveDraft, ReviewError, schema, snapshotSchema } from '../review-model.js';
-import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js';
+import { mcpHttp } from './mcp-http.js';
 import { developerReview } from '../review-developer.js';
 import { createReviewMcp } from '../review-mcp.js';
 import { packetZip } from '../review-export.js';
 import { creationInput } from '../review-input.js';
 import { PreviewRelay } from './preview-relay.js';
-import { bearer, failure, json, livePath, privateHeaders, readBytes, readJson, reply, requireSameHost, widgetHeaders } from './worker-http.js';
+import { bearer, failure, json, livePath, privateHeaders, readJson, reply, requireSameHost, widgetHeaders } from './worker-http.js';
 import { devHash, developerRegistry, notebookFields } from './developer-registry.js';
 import { agentHeader, authConfig, requireUser, userHeader } from './auth.js';
 import { DEFAULT_LINK_TTL_MS, devKeyPattern } from '../public/notebook-normalize.mjs';
@@ -417,9 +417,9 @@ export class ReviewRoomDO extends DurableObject {
     if (!current?.notebook) throw invalidLink();
     const key = bearer(request);
     const ownerId = this.ownerId();
-    const owner = ownerId ? request.headers.get(userHeader) === ownerId ||
-      safeHash(request.headers.get(agentHeader), current.notebook.dev_key_hash) :
-      key === current.owner || (devKeyPattern.test(key || '') && safeHash(devHash(key), current.notebook.dev_key_hash));
+    const agent = safeHash(request.headers.get(agentHeader), current.notebook.dev_key_hash);
+    const owner = agent || (ownerId ? request.headers.get(userHeader) === ownerId :
+      key === current.owner || (devKeyPattern.test(key || '') && safeHash(devHash(key), current.notebook.dev_key_hash)));
     if (owner) return { session: current, role: 'owner' };
     if (!developerOnly && this.store.find(key) === current) return { session: current, role: 'guest' };
     if (!developerOnly) {
@@ -577,6 +577,10 @@ export class ReviewRoomDO extends DurableObject {
         label_text: shape.props.text, connected_to: [shape.props.startBinding, shape.props.endBinding].filter(Boolean),
         author_role: shape.author_role
       })) });
+    if (resource === 'feedback' && !noteId && method === 'POST') {
+      return this.respond(this.store.add(session, 'owner', { text: body.text, operationId: body.operationId,
+        author: 'Agent', viewport: { width: 1, height: 1 }, strokes: [] }));
+    }
     if (resource === 'feedback' && noteId && method === 'POST') {
       if (request.headers.has(agentHeader) && !['reply', 'resolve'].includes(action)) throw invalidLink();
       const note = session.notes.find(item => item.id === noteId);
@@ -792,18 +796,7 @@ export class ReviewRoomDO extends DurableObject {
     if (!session || session.owner !== key) {
       return json({ error: 'Use the developer review credential.' }, 401, { 'WWW-Authenticate': 'Bearer' });
     }
-    if (request.method !== 'POST') return reply(null, 405, { Allow: 'POST' });
-
-    const body = await readBytes(request, 16 * 1024, 'The MCP request is too large.');
-    const server = createReviewMcp(this.developerApi(key));
-    const transport = new WebStandardStreamableHTTPServerTransport({ enableJsonResponse: true });
-    try {
-      await server.connect(transport);
-      const response = await transport.handleRequest(new Request(request, { body }));
-      const headers = new Headers(response.headers);
-      for (const [name, value] of Object.entries(privateHeaders)) headers.set(name, value);
-      return new Response(response.body, { status: response.status, headers });
-    } finally { await server.close(); }
+    return mcpHttp(request, () => createReviewMcp(this.developerApi(key)));
   }
 
   packet(session, request, url) {

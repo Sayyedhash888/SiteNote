@@ -49,7 +49,8 @@ function normalize(shape, route) {
   if (type === 'text' && !shapeProps.text) fail(400, 'Enter text before saving a label.');
   return { id, route_path: route, type, geo_kind: type === 'geo' ? geo_kind : null, x, y, w, h, rotation, seed, z_index,
     group_id: group_id ?? null, props: shapeProps, anchor: { width: anchor.width, height: anchor.height,
-      scrollX: anchor.scrollX, scrollY: anchor.scrollY, dpr: finite(anchor.dpr, .1, 10) ? anchor.dpr : 1 } };
+      scrollX: anchor.scrollX, scrollY: anchor.scrollY, dpr: finite(anchor.dpr, .1, 10) ? anchor.dpr : 1,
+      ...(anchor.pageScroll === true ? { pageScroll: true } : {}) } };
 }
 
 export function createCanvasStore(storage) {

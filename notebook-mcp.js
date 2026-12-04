@@ -4,6 +4,7 @@ const { createHash, randomUUID } = require('node:crypto');
 const { mkdtemp, writeFile, readFile } = require('node:fs/promises');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
+const { registerNotebookTools } = require('./notebook-mcp-tools');
 
 const prefix = '/__sitenote_notebook/api';
 const result = data => ({ structuredContent: data, content: [{ type: 'text', text: JSON.stringify(data, null, 2) }] });
@@ -63,7 +64,7 @@ function createNotebookMcp({ origin, token, pinned }) {
       ...(save ? [{ type: 'text', text: file }] : [])];
   }
   function register(name, description, inputSchema, fn, readOnlyHint = true) {
-    server.registerTool('sitenote_' + name, { description, inputSchema, annotations: { readOnlyHint } }, fn);
+    server.registerTool('sitenote_' + name, { description, inputSchema, annotations: { readOnlyHint, destructiveHint: false } }, fn);
   }
   register('list_notebooks', 'List the developer’s active and saved notebooks.', {}, async () => {
     const { notebooks } = await active();
@@ -135,6 +136,7 @@ function createNotebookMcp({ origin, token, pinned }) {
     return result(create_if_expired && link.status === 'expired' ?
       await api(path, { action: 'renew', share_slug: link.share_slug }) : link);
   }, false);
+  registerNotebookTools(server, api);
   return server;
 }
 
