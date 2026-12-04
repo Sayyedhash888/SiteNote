@@ -14,7 +14,7 @@ export const linkTime = expires => {
 };
 
 export function notebookLibrary({ route, ownerKey, account, update, refresh, notify, mcpChanged }) {
-  let key, enabled, localRuntime, rows = [], selected, fresh = false, index = -1, archive, listed = [];
+  let key, enabled, localRuntime, rows = [], selected, fresh = false, index = -1, pendingAction, listed = [];
   let focusTimer, activeId, focusId, lastSeen, configured, refreshVersion = 0;
   let folder, folderManifest, manifestPending;
   const name = $('name');
@@ -46,29 +46,38 @@ export function notebookLibrary({ route, ownerKey, account, update, refresh, not
     try { localStorage.setItem(keyName, value); } catch {}
     void notebookMeta(keyName, value);
   }
+  function loadLocalStorageRows() {
+    try {
+      localRows.clear();
+      for (let i = 0; i < localStorage.length; i++) {
+        const id = localStorage.key(i);
+        if (!id?.startsWith(localPrefix)) continue;
+        try {
+          const row = JSON.parse(localStorage.getItem(id));
+          if (row?.notebook_id && typeof row.project_name === 'string' && /^[\w-]{24,56}$/.test(row.owner_key || '')) {
+            if (row.share_expires_at && row.share_expires_at <= Date.now()) row.share_link_status = 'expired';
+            localRows.set(row.notebook_id, row);
+          }
+        } catch { /* An incomplete entry can be restored from its owner page. */ }
+      }
+    } catch { /* Keep the entries remembered in this page when storage is blocked. */ }
+    rows = [...localRows.values()].sort((a, b) => b.last_opened_at - a.last_opened_at);
+    if (localRuntime || rows.length) renderLibrary();
+    else update();
+  }
   async function load() {
     if (localRuntime) {
-      try {
-        localRows.clear();
-        for (let i = 0; i < localStorage.length; i++) {
-          const id = localStorage.key(i);
-          if (!id?.startsWith(localPrefix)) continue;
-          try {
-            const row = JSON.parse(localStorage.getItem(id));
-            if (row?.notebook_id && typeof row.project_name === 'string' && /^[\w-]{24,56}$/.test(row.owner_key || '')) {
-              if (row.share_expires_at && row.share_expires_at <= Date.now()) row.share_link_status = 'expired';
-              localRows.set(row.notebook_id, row);
-            }
-          } catch { /* An incomplete entry can be restored from its owner page. */ }
-        }
-      } catch { /* Keep the entries remembered in this page when storage is blocked. */ }
-      rows = [...localRows.values()].sort((a, b) => b.last_opened_at - a.last_opened_at);
-      renderLibrary();
+      loadLocalStorageRows();
       return;
     }
     const version = ++refreshVersion;
     const data = await request('/api/notebooks');
     if (version !== refreshVersion) return;
+    if (data.storage === 'browser') {
+      localRuntime = enabled = true;
+      loadLocalStorageRows();
+      return;
+    }
     rows = data.notebooks;
     lastSeen = data.mcp_last_seen_at;
     configured = !!activeId && rows.some(row => row.notebook_id === activeId);
@@ -108,8 +117,13 @@ export function notebookLibrary({ route, ownerKey, account, update, refresh, not
     await load();
     changed(state.roomId);
   }
+  async function importLegacyOwner(owner) {
+    if (rows.some(row => row.notebook_id === owner.slice(0, 32))) return false;
+    try { await request('/api/notebooks/import', { owner }); return true; }
+    catch { return false; }
+  }
   async function importLegacy() {
-    const candidates = new Set(ownerKey && !activeId ? [ownerKey] : []);
+    const candidates = new Set();
     try {
       for (let i = 0; i < localStorage.length; i++) {
         const name = localStorage.key(i);
@@ -119,19 +133,21 @@ export function notebookLibrary({ route, ownerKey, account, update, refresh, not
         }
       }
     } catch {}
-    for (const owner of candidates) {
-      if (rows.some(row => row.notebook_id === owner.slice(0, 32))) continue;
-      try {
-        await request('/api/notebooks/import', { owner });
-        if (owner === ownerKey) refresh();
-      } catch {}
-    }
+    candidates.delete(ownerKey);
+    for (const owner of candidates) await importLegacyOwner(owner);
     if (candidates.size) await load();
   }
   const ready = route === 'r' ? Promise.resolve(false) : (async () => {
+    if (window.origin === 'null' || /^\/preview\//.test(location.pathname)) {
+      localRuntime = true;
+      return false;
+    }
     if (account) {
       $('mcp-key-sync').hidden = true;
-      if (!account.signedIn()) return false;
+      if (!account.signedIn()) {
+        loadLocalStorageRows();
+        return false;
+      }
       enabled = true;
       $('pick-folder-label').hidden = typeof window.showDirectoryPicker !== 'function';
       try { await load(); } catch (error) { notify(error.message); }
@@ -154,7 +170,10 @@ export function notebookLibrary({ route, ownerKey, account, update, refresh, not
       return true;
     }
     enabled = true;
+    if (localRuntime) return false;
     $('pick-folder-label').hidden = typeof window.showDirectoryPicker !== 'function';
+    // Importing can replace the owner's legacy preview URL. Finish it before the review opens the iframe.
+    if (ownerKey && !activeId && await importLegacyOwner(ownerKey)) await load().catch(() => {});
     void importLegacy().catch(() => {});
     return true;
   })();
@@ -191,7 +210,7 @@ export function notebookLibrary({ route, ownerKey, account, update, refresh, not
     name.setAttribute('aria-expanded', String(open));
     $('notebook-toggle').setAttribute('aria-expanded', String(open));
     index = -1;
-    archive = undefined;
+    pendingAction = undefined;
     if (open) renderOptions();
     else name.removeAttribute('aria-activedescendant');
   }
@@ -272,8 +291,18 @@ export function notebookLibrary({ route, ownerKey, account, update, refresh, not
         : row.share_link_status === 'expired' ? 'Link expired' : 'No client link';
       option.append(headline, state, details);
       wrapper.append(option);
-      if (archive === row.notebook_id) {
-        wrapper.append(button('Confirm archive', () => archiveNotebook(row, true)), button('Cancel', () => { archive = undefined; renderOptions(); }));
+      if (pendingAction?.id === row.notebook_id) {
+        if (pendingAction.type === 'delete') {
+          wrapper.append(
+            button('Confirm delete', () => removeNotebook(row), 'notebook-text-button is-danger'),
+            button('Cancel', () => { pendingAction = undefined; renderOptions(); })
+          );
+        } else {
+          wrapper.append(
+            button('Confirm archive', () => archiveNotebook(row, true)),
+            button('Cancel', () => { pendingAction = undefined; renderOptions(); })
+          );
+        }
       } else {
         if (row.share_link_status === 'active') wrapper.append(iconButton('Copy client link for ' + row.project_name,
           'M9 9h11v11H9zM15 5H5v10', async event => {
@@ -286,7 +315,11 @@ export function notebookLibrary({ route, ownerKey, account, update, refresh, not
             } catch { notify('Could not copy the client link.'); }
           }));
         wrapper.append(iconButton('Archive ' + row.project_name, 'M4 4h16v4H4zM6 8v12h12V8m-8 4h4',
-          () => { archive = row.notebook_id; renderOptions(); $('notebook-option-' + i).nextElementSibling?.focus(); }));
+          () => { pendingAction = { id: row.notebook_id, type: 'archive' }; renderOptions(); $('notebook-option-' + i).nextElementSibling?.focus(); }));
+        const delBtn = iconButton('Delete ' + row.project_name, 'M4 7h16M9 7V4h6v3m3 0-1 13H7L6 7m4 4v5m4-5v5',
+          () => { pendingAction = { id: row.notebook_id, type: 'delete' }; renderOptions(); $('notebook-option-' + i).nextElementSibling?.focus(); });
+        delBtn.classList.add('is-danger');
+        wrapper.append(delBtn);
       }
       options.append(wrapper);
     }
@@ -294,11 +327,43 @@ export function notebookLibrary({ route, ownerKey, account, update, refresh, not
     footer.hidden = !query || !listed.length;
     footer.textContent = '+ Start brand-new notebook “' + name.value.trim() + '”';
   }
+  async function deleteNotebookEntry(row) {
+    const id = String(row?.notebook_id || row?.id || '');
+    if (id) {
+      localRows.delete(id);
+      try { localStorage.removeItem(localPrefix + id); } catch {}
+    }
+    if (enabled && id && !localRuntime) {
+      try {
+        if (!row?.is_archived && !row?.archived) {
+          await request('/api/notebooks/' + encodeURIComponent(id) + '/archive', { archived: true });
+        }
+        await request('/api/notebooks/' + encodeURIComponent(id), undefined, { method: 'DELETE' });
+      } catch (error) {
+        if (error?.status !== 404) throw error;
+      }
+      changed(id);
+      await load();
+    } else {
+      loadLocalStorageRows();
+    }
+  }
+  async function removeNotebook(row) {
+    try {
+      await deleteNotebookEntry(row);
+      pendingAction = undefined;
+      if (selected?.notebook_id === row.notebook_id) {
+        selected = undefined;
+        name.value = '';
+      }
+      notify('Notebook deleted.');
+    } catch (error) { notify(error.message); }
+  }
   async function archiveNotebook(row, archived) {
     try {
       if (localRuntime) storeLocal({ ...row, is_archived: archived });
       else await request('/api/notebooks/' + row.notebook_id + '/archive', { archived });
-      archive = undefined;
+      pendingAction = undefined;
       if (selected?.notebook_id === row.notebook_id) selected = undefined;
       changed();
       await load();
@@ -312,14 +377,10 @@ export function notebookLibrary({ route, ownerKey, account, update, refresh, not
     for (const row of archived) {
       const entry = document.createElement('p');
       entry.append(row.project_name + ' ', button('Restore', () => archiveNotebook(row, false)));
-      if (!localRuntime) entry.append(button('Delete permanently', async () => {
-          if (!confirm('Permanently delete “' + row.project_name + '”, including all notes and screenshots?')) return;
-          try {
-            await request('/api/notebooks/' + row.notebook_id, undefined, { method: 'DELETE' });
-            changed();
-            await load();
-          } catch (error) { notify(error.message); }
-        }));
+      entry.append(button('Delete permanently', async () => {
+        if (!confirm('Permanently delete “' + row.project_name + '”, including all notes and screenshots?')) return;
+        await removeNotebook(row);
+      }, 'notebook-text-button is-danger'));
       container.append(entry);
     }
   }
@@ -382,6 +443,7 @@ export function notebookLibrary({ route, ownerKey, account, update, refresh, not
     const value = $('restore-developer-key').value.trim();
     const message = $('developer-sync-status');
     if (!devKeyPattern.test(value)) { message.textContent = 'Enter a valid SiteNote developer key.'; return; }
+    if (localRuntime) { message.textContent = 'Developer key sync is available on the SiteNote Worker.'; return; }
     try {
       await request('/api/notebooks', undefined, { credential: value });
       await saveKey(value);
@@ -448,6 +510,14 @@ export function notebookLibrary({ route, ownerKey, account, update, refresh, not
   });
   document.addEventListener('visibilitychange', heartbeat);
   return { ready, input, matching, syncLabel, request, changed, conflict, setActive, rememberLocal,
+    list: () => rows.slice(),
+    reload: () => load(),
+    saveLocal: async row => {
+      storeLocal(row);
+      if (localRuntime || (account && !account.signedIn())) loadLocalStorageRows();
+      else await load();
+    },
+    deleteNotebook: deleteNotebookEntry,
     localOwner: row => localRuntime ? row?.owner_key : undefined, key: () => configured ? key : undefined,
     readyFolder: () => manifestPending, rememberFolder(id) {
       if (folder?.name === input().raw_source && input().preview_source === 'file_folder') {

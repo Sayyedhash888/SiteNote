@@ -209,6 +209,12 @@ test('Node routes notebook-prefixed widget and preview traffic', { timeout: 1000
   const prefix = '/__sitenote_notebook';
   const preview = `/preview/${previewId}`;
   const snapshot = url => fetch(base + url + '/__sitenote/dom-snapshot.js', { headers: { Origin: 'null' } });
+  await t.test('serves standalone auth and notebook discovery with either route prefix', async () => {
+    for (const mount of ['', prefix, '/__scopeshield_notebook']) {
+      assert.deepEqual(await json(await get(mount + '/api/auth/config')), { mode: 'local' });
+      assert.deepEqual(await json(await get(mount + '/api/notebooks')), { notebooks: [], storage: 'browser' });
+    }
+  });
   await t.test('serves the widget bundle and its cross-origin preflight', async () => {
     const widget = await get(prefix + '/sitenote-widget.js');
     assert.equal(widget.status, 200);

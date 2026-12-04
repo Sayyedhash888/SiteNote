@@ -23,7 +23,9 @@ export async function viewportSnapshot(excluded, { preserveScroll = false, kind 
     const context = await createContext(root, {
       width, height, scale: Math.min(window.devicePixelRatio || 1, 4096 / Math.max(width, height)),
       timeout: 2200,
-      ...(fallback ? { font: false, fetchFn: () => Promise.resolve(blankImage) } :
+      // The renderer's web-font loader injects a style element that strict page CSP can block.
+      font: false,
+      ...(fallback ? { fetchFn: () => Promise.resolve(blankImage) } :
         { fetch: { requestInit: { credentials: 'omit' }, placeholderImage: blankImage } }),
       filter: node => node !== excluded && !node.matches?.('script, iframe, object, embed, input, textarea, select, [contenteditable], [data-sitenote-private]'),
       onCloneEachNode(clone) {

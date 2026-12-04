@@ -1,23 +1,33 @@
 const $ = id => document.getElementById(id);
 const root = '/__sitenote_notebook';
+const modBase = document.currentScript?.src
+  ? new URL('./', document.currentScript.src)
+  : new URL(root + '/', document.baseURI !== 'about:blank' ? document.baseURI : location.href);
+const resolveMod = p => new URL(p, modBase).href;
 const reviewRoute = /^\/(owner|r)\/([^/]+)\/?$/.exec(location.pathname);
 const key = reviewRoute?.[2];
 const search = new URLSearchParams(location.search);
 const legacyLibrary = !reviewRoute && search.get('library') === 'legacy';
+const homePath = location.pathname.replace(/^\/preview\/[\w-]+(?=\/)/, '');
+const isLegacyRoute = !reviewRoute && /^\/legacy\/?$/.test(homePath);
 const pendingCreateKey = 'sitenote.account.pending-notebook';
 let account, accountError;
-const accountReady = reviewRoute?.[1] === 'r' ? Promise.resolve() : import('./account.js').then(async module => {
+const accountReady = reviewRoute?.[1] === 'r' ? Promise.resolve() : import(resolveMod('./account.js')).then(async module => {
   account = module;
   await account.ready;
 }).catch(error => { accountError = error; });
 const reviewFetch = (url, options) => account?.signedIn() && !legacyLibrary ? account.signedFetch(url, options) : fetch(url, options);
-const signedOut = () => account && account.mode !== 'local' && !account.signedIn();
-const localSnapshots = import('./local-snapshots.js');
+let localSignedOut = false;
+const signedOut = () => localSignedOut || (account && account.mode !== 'local' && !account.signedIn());
+const localSnapshots = import(resolveMod('./local-snapshots.js'));
 const reviewApi = '/api/session/' + encodeURIComponent(key || '');
-const notebookModules = import('./notebook-library.js');
-const homeSettingsModule = !key && import('./home-settings.js');
-const notebookEvidenceModule = key ? import('./notebook-evidence.js') : undefined;
-const notebookNormalization = import('./notebook-normalize.mjs');
+const notebookModules = import(resolveMod('./notebook-library.js'));
+const homeSettingsModule = !key && import(resolveMod('./home-settings.js'));
+const orbitHeroModule = !key && !isLegacyRoute && import(resolveMod('./orbit-hero.js'));
+const shelfHeroModule = !key && !isLegacyRoute && import(resolveMod('./shelf-hero.js'));
+const notebookEvidenceModule = key ? import(resolveMod('./notebook-evidence.js')) : undefined;
+const notebookNormalization = import(resolveMod('./notebook-normalize.mjs'));
+const notebookGroupsModule = import(resolveMod('./notebook-groups.mjs'));
 let notebooks, evidenceSync, evidenceReady, notebookInitialization;
 let historyMode = 'all';
 let folderHandle, folderNotebook, folderPermissionNeeded;
@@ -325,7 +335,7 @@ function snapshotFigure(label, snapshot, { id, strokes = [], text, textPosition,
         canvas.setAttribute('role', 'img');
         canvas.setAttribute('aria-label', 'Drawing saved with this note');
         content.prepend(canvas);
-        Promise.all([api(reviewApi + '/notes/' + encodeURIComponent(id) + '/sketch', undefined, 'GET'), import('./canvas-render.mjs')])
+        Promise.all([api(reviewApi + '/notes/' + encodeURIComponent(id) + '/sketch', undefined, 'GET'), import(resolveMod('./canvas-render.mjs'))])
           .then(([{ shapes }, { paintSketch }]) => paintSketch(canvas, shapes, viewport, pin?.scroll))
           .catch(() => {
             canvas.remove();
@@ -834,8 +844,8 @@ function guardViewChange(action) {
   dialog.showModal();
 }
 async function setupDrawing() {
-  const { compositeEvidence } = await import('./canvas-render.mjs');
-  const { trackLiveMarkup } = await import('./live-view-match.mjs');
+  const { compositeEvidence } = await import(resolveMod('./canvas-render.mjs'));
+  const { trackLiveMarkup } = await import(resolveMod('./live-view-match.mjs'));
   const { pinPosition } = await notebookEvidenceModule;
   visualMarkup = trackLiveMarkup(preview, screenshots, renderLiveDrafts);
   clientReview = createClientReview({ preview, getCanvas: () => canvasEditor, getRoute: currentNotebookRoute,
@@ -862,7 +872,7 @@ async function setupDrawing() {
       (image || transparent) && new Set(canvas.ops?.map(op => op.id)), transparent),
     pinFor: pinPosition, send: sendReviewNote });
   if (!state.canvasEnabled) return;
-  canvasModules ??= import('./canvas-editor.js');
+  canvasModules ??= import(resolveMod('./canvas-editor.js'));
   const { createCanvasEditor } = await canvasModules;
   const guest = state.role === 'guest';
   canvasEditor = createCanvasEditor({ wrap: $('preview-wrap'), dock: $(guest ? 'client-drawing-tools' : 'owner-drawing-tools'),
@@ -1908,7 +1918,8 @@ function renderLiveDrafts() {
       control.dataset.livePin = item.id;
       control.dataset.matchState = match.match_state;
       control.setAttribute('aria-label', 'Open pin for ' + item.text);
-      control.style.left = match.point[0] + '%';
+      control.dataset.pinEdge = match.point[0] < 50 ? 'start' : 'end';
+      control.style.setProperty('--pin-x', match.point[0] + '%');
       control.style.top = match.point[1] + '%';
       control.onclick = () => {
         filter = historyMode = 'all';
@@ -2013,7 +2024,9 @@ function renderLiveDrafts() {
           const badge = node('button', 'markup-badge', '#' + (state.notes.findIndex(note => note.id === item.id) + 1));
           badge.type = 'button';
           badge.setAttribute('aria-label', 'Open review note ' + (state.notes.findIndex(note => note.id === item.id) + 1));
-          badge.style.left = point[0] + '%'; badge.style.top = point[1] + '%';
+          badge.dataset.pinEdge = point[0] < 50 ? 'start' : 'end';
+          badge.style.setProperty('--pin-x', point[0] + '%');
+          badge.style.top = point[1] + '%';
           plane.append(badge);
         }
       }
@@ -2253,7 +2266,13 @@ async function connect() {
 notebookInitialization = Promise.all([notebookModules, accountReady]).then(([{ notebookLibrary }]) => {
   notebooks = notebookLibrary({ route: reviewRoute?.[1], ownerKey: reviewRoute?.[1] === 'owner' ? key : undefined,
     account: legacyLibrary || account?.mode === 'local' ? undefined : account,
-    update: source => { if (source) updateSource(); updateCreateButton(); },
+    update: source => {
+      if (source) updateSource();
+      updateCreateButton();
+      const list = notebooks?.list() || [];
+      shelfController?.setNotebooks(list);
+      orbitController?.setUserNotebooks(list);
+    },
     refresh: refreshState, notify: statusMessage, mcpChanged: () => { if (state?.role === 'owner') updateMcpConfig(); } });
   if (state?.role === 'owner') {
     if (state.notebookId) notebooks.setActive(state.notebookId);
@@ -2262,6 +2281,137 @@ notebookInitialization = Promise.all([notebookModules, accountReady]).then(([{ n
   return notebooks;
 });
 $('retry-session').onclick = () => { refreshState(); void connect(); };
+let shelfController, orbitController;
+async function createNotebookFromShelf({ title, source = 'url', url, port, fileName, mode, groupId = null }) {
+  const cleanTitle = (title || '').trim();
+  if (!cleanTitle) throw Error('Enter a site title.');
+
+  const library = await notebookInitialization;
+  const enabled = await library.ready;
+  const { normalizeSource } = await notebookNormalization;
+  const { assignNotebookGroup } = await notebookGroupsModule;
+  const rawMode = mode === 'SLATE' ? 'solo' : 'client';
+  const libraryMode = mode === 'SLATE' ? 'flight_deck' : 'client_review';
+
+  let preview_source = 'live_url';
+  let raw_source = '';
+  let sessionPayload;
+
+  if (source === 'local') {
+    const localNorm = normalizeSource('localhost', port);
+    const portNum = Number(localNorm.source_origin?.split(':').at(-1));
+    if (!Number.isInteger(portNum) || portNum < 1 || portNum > 65535) {
+      throw Error('Enter a local port between 1 and 65535.');
+    }
+    preview_source = 'localhost';
+    raw_source = String(portNum);
+    sessionPayload = { name: cleanTitle, source: 'local', port: portNum, mode: rawMode };
+  } else if (source === 'file') {
+    const cleanFile = (fileName || '').trim();
+    if (!cleanFile) throw Error('Select a local HTML, asset, or screenshot file.');
+    preview_source = 'file_folder';
+    raw_source = cleanFile;
+    sessionPayload = { name: cleanTitle, source: 'file', mode: rawMode };
+  } else {
+    let cleanUrl = (url || '').trim();
+    if (cleanUrl && !cleanUrl.includes('://')) cleanUrl = 'https://' + cleanUrl;
+    let parsed;
+    try { parsed = new URL(cleanUrl); } catch {}
+    if (parsed?.protocol !== 'https:' || parsed.origin === location.origin) {
+      throw Error('Enter a public HTTPS target URL (e.g. https://example.com).');
+    }
+    preview_source = 'live_url';
+    raw_source = cleanUrl;
+    sessionPayload = { name: cleanTitle, source: 'url', url: cleanUrl, mode: rawMode };
+  }
+
+  const normalized = normalizeSource(preview_source, raw_source);
+
+  if (enabled) {
+    const result = await library.request('/api/notebooks/open-or-create', {
+      project_name: cleanTitle,
+      mode: libraryMode,
+      preview_source,
+      raw_source,
+      ...normalized,
+      start_fresh: true
+    }, { idempotencyKey: newId() });
+    await library.reload();
+    if (groupId) assignNotebookGroup(result.notebook_id, groupId);
+    return library.list().find(r => r.notebook_id === result.notebook_id) || {
+      notebook_id: result.notebook_id,
+      project_name: cleanTitle,
+      mode: libraryMode,
+      preview_source,
+      raw_source,
+      groupId: groupId || null,
+      ...normalized,
+      last_opened_at: Date.now(),
+      total_count: 0,
+      open_count: 0,
+      is_archived: false
+    };
+  }
+
+  const result = await api('/api/sessions', {
+    ...sessionPayload,
+    ...(signedOut() ? { temporary: true } : {}),
+    operationId: newId()
+  });
+  const nbId = result.owner.slice(0, 32);
+  const cleanGroup = groupId ? assignNotebookGroup(nbId, groupId) : null;
+  const row = {
+    notebook_id: nbId,
+    owner_key: result.owner,
+    project_name: cleanTitle,
+    project_slug: cleanTitle.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, ''),
+    mode: libraryMode,
+    preview_source,
+    raw_source,
+    groupId: cleanGroup,
+    ...normalized,
+    last_opened_at: Date.now(),
+    total_count: 0,
+    open_count: 0,
+    share_link_status: result.guest ? 'active' : 'none',
+    active_share_slug: result.guest,
+    is_archived: false
+  };
+  await library.saveLocal(row);
+  return row;
+}
+async function openNotebookFromShelf(item) {
+  if (item.owner_key) {
+    location.assign('/owner/' + encodeURIComponent(item.owner_key));
+    return;
+  }
+  const library = await notebookInitialization;
+  const enabled = await library.ready;
+  if (enabled && item.notebook_id) {
+    const result = await library.request('/api/notebooks/open-or-create', {
+      selected_notebook_id: item.notebook_id,
+      project_name: item.title,
+      mode: item.mode === 'SLATE' ? 'flight_deck' : 'client_review',
+      preview_source: item.preview_source || 'live_url',
+      raw_source: item.raw_source || ('https://' + item.domain)
+    }, { idempotencyKey: newId() });
+    location.assign('/owner/' + encodeURIComponent(result.owner));
+    return;
+  }
+  const createForm = $('create');
+  const srcType = item.preview_source === 'localhost' ? 'local' : item.preview_source === 'file_folder' ? 'file' : 'url';
+  createForm.elements.mode.value = item.mode === 'SLATE' ? 'solo' : 'client';
+  createForm.elements.source.value = srcType;
+  $('name').value = item.title;
+  if (srcType === 'local') $('port').value = String(item.raw_source || '3000').split(':').pop();
+  else if (srcType === 'file') $('folder-label').value = item.raw_source || '';
+  else $('url').value = item.raw_source || ('https://' + item.domain);
+  updateSource();
+  updateCreateButton();
+  await submitNotebook({}, false);
+  const errorText = $('create-error').textContent.trim();
+  if (errorText) throw Error(errorText);
+}
 async function showHome() {
   const { setupHomeSettings } = await homeSettingsModule;
   setupHomeSettings({ copy, update: () => {
@@ -2275,6 +2425,113 @@ async function showHome() {
     return (await library.request('/api/dev/agent-key', {})).agentKey;
   } }).show(signedOut() ? 'solo' : 'client');
   $('home').hidden = false;
+
+  const isWorkspaceRoute = !isLegacyRoute && (/^\/workspace\/?$/.test(homePath) || legacyLibrary || search.has('workspace'));
+  if (isLegacyRoute) {
+    orbitController?.unmount();
+    shelfController?.unmount();
+    document.body.classList.remove('orbit-active', 'shelf-active', 'workspace-open');
+    $('orbit-root').hidden = true;
+    $('shelf-root').hidden = true;
+  } else if (isWorkspaceRoute) {
+    const { initShelfHero } = await shelfHeroModule;
+    orbitController?.unmount();
+    document.body.classList.remove('orbit-active');
+    document.body.classList.add('shelf-active');
+    const openCreateForm = legacyLibrary || search.has('create');
+    document.body.classList.toggle('workspace-open', openCreateForm);
+    if (!shelfController) {
+      shelfController = initShelfHero({
+        openWorkspace: () => {
+          document.body.classList.add('workspace-open');
+          shelfController?.unmount();
+          $('name').focus({ preventScroll: true });
+        },
+        openMcpSettings: () => $('home-settings-open').click(),
+        openNotebook: openNotebookFromShelf,
+        createNotebook: createNotebookFromShelf,
+        deleteNotebook: async item => {
+          const library = await notebookInitialization;
+          await library.deleteNotebook(item);
+        }
+      });
+      const backBtn = $('workspace-back-shelf');
+      if (backBtn) {
+        backBtn.onclick = () => {
+          document.body.classList.remove('workspace-open');
+          shelfController?.mount();
+        };
+      }
+      void notebookInitialization.then(library => {
+        shelfController?.setNotebooks(library?.list() || []);
+      });
+    }
+    if (!openCreateForm) shelfController?.mount();
+  } else {
+    const { initOrbitHero } = await orbitHeroModule;
+    shelfController?.unmount();
+    document.body.classList.remove('shelf-active', 'workspace-open');
+    document.body.classList.add('orbit-active');
+    if (!orbitController) {
+      orbitController = initOrbitHero({
+        isLoggedIn: () => !signedOut(),
+        getAccount: () => (!localSignedOut && account?.getUser
+          ? account.getUser()
+          : { signedIn: false, local: false, name: '', email: '', initial: '', imageUrl: '' }),
+        signOut: async () => {
+          localSignedOut = true;
+          if (account?.signOut) await account.signOut();
+          orbitController?.setUserNotebooks([]);
+          orbitController?.syncAccount?.();
+        },
+        openSettings: () => $('home-settings-open').click(),
+        mountAuth: (container, onAuthenticated) =>
+          account
+            ? account.mountInlineSignIn(container, () => {
+                localSignedOut = false;
+                return onAuthenticated();
+              })
+            : Promise.resolve({ available: false }),
+        reloadNotebooks: async () => {
+          const library = await notebookInitialization;
+          await library.reload().catch(() => {});
+          return library.list();
+        },
+        getMcpConfig: async () => {
+          const existingCfg = $('home-mcp-config')?.value?.trim();
+          if (existingCfg && !existingCfg.includes('YOUR_PERSONAL_API_TOKEN')) return existingCfg;
+          let token = 'YOUR_PERSONAL_API_TOKEN';
+          if (!signedOut()) {
+            try {
+              const library = await notebookInitialization;
+              if (await library.ready) {
+                token = (await library.request('/api/dev/agent-key', {})).agentKey || token;
+              }
+            } catch {}
+          }
+          return JSON.stringify({
+            mcpServers: {
+              sitenote: {
+                type: 'http',
+                url: new URL('/mcp', location.origin).href,
+                headers: { Authorization: 'Bearer ' + token }
+              }
+            }
+          }, null, 2);
+        },
+        verifyMcp: async () => {
+          const ping = await fetch('/__sitenote_notebook/favicon.svg', { method: 'HEAD', signal: AbortSignal.timeout(4000) }).catch(() => null);
+          return !!ping?.ok;
+        },
+        createNotebook: createNotebookFromShelf,
+        openUserNotebook: openNotebookFromShelf
+      });
+      void notebookInitialization.then(library => {
+        orbitController?.setUserNotebooks(library?.list() || []);
+      });
+    }
+    orbitController?.mount();
+  }
 }
 async function startReview() {
   if (!key) {
@@ -2292,22 +2549,29 @@ async function startReview() {
       await showHome();
       if (!legacyLibrary && restorePendingNotebook()) void submitNotebook({}, true);
     } else if (signedOut() && (['signin', 'signup'].includes(search.get('auth')) || legacyLibrary)) {
+      document.body.classList.remove('orbit-active', 'shelf-active', 'workspace-open');
       account.showSignIn(accountError?.message || (account.mode === 'unconfigured' ? 'SiteNote sign-in is not configured.' : undefined));
     } else if (!account && accountError) {
+      document.body.classList.remove('orbit-active', 'shelf-active', 'workspace-open');
       sessionMessage('Could not load SiteNote', 'Reload the page to try again.', false);
     } else {
       await showHome();
       if (signedOut()) {
+        $('home-sign-in').href = (isLegacyRoute ? '/legacy' : '/') + '?auth=signin';
         $('home-sign-in').hidden = false;
         if (!restorePendingNotebook()) updateCreateButton();
       }
     }
     return;
   }
+  document.body.classList.remove('orbit-active', 'shelf-active', 'workspace-open');
   $('home').hidden = true;
   sessionMessage('Opening your review…', 'Loading the preview and saved notes.', true);
   $('retry-session').hidden = true;
   await accountReady;
+  if (reviewRoute?.[1] === 'owner' && (legacyLibrary || account?.mode === 'local')) {
+    await notebookInitialization.then(library => library.ready).catch(() => {});
+  }
   refreshState();
   window.addEventListener('online', () => { refreshState(); void connect(); });
   window.addEventListener('offline', () => connection('Offline'));

@@ -1,4 +1,5 @@
 const { WebSocket } = require('ws');
+const { randomBytes } = require('node:crypto');
 const { init, parse } = require('es-module-lexer');
 const { selectSource, hostSource, decodePreviewPath } = require('./bridge-host');
 
@@ -49,59 +50,140 @@ async function main() {
   const requests = new Map();
 
   function rebase(value, prefix) {
+    if (typeof value !== 'string') return value;
+    if (value === prefix || value.startsWith(prefix + '/') || value.startsWith(prefix + '?') || value.startsWith(prefix + '#')) {
+      return value;
+    }
     if (/^\/(?![\/\\])/.test(value)) return prefix + value;
-    if (/^http:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?\//i.test(value)) {
+    if (/^http:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?(?:[/?#]|$)/i.test(value)) {
       const target = new URL(value);
-      if (target.port === local.port) return prefix + target.pathname + target.search + target.hash;
+      if ((target.port || '80') === (local.port || '80')) return prefix + target.pathname + target.search + target.hash;
     }
     return value;
   }
+  function rebaseLocation(value, baseUrl, prefix) {
+    let target;
+    try { target = new URL(value, baseUrl); } catch { return rebase(value, prefix); }
+    if (target.origin === origin.origin) {
+      return rebase(target.pathname + target.search + target.hash, prefix);
+    }
+    return rebase(target.href, prefix);
+  }
   function rewriteCss(css, prefix) {
-    return css.replace(/(url\(\s*['"]?|@import\s+['"])(\/(?!\/)[^\s'")]+)/gi,
+    return css.replace(/(url\(\s*['"]?|@import\s+['"])((?:\/(?!\/)|https?:\/\/)[^\s'")]+)/gi,
       (_, start, value) => start + rebase(value, prefix));
+  }
+  function rewriteImportMap(source, prefix) {
+    try {
+      const map = JSON.parse(source);
+      if (!map || typeof map !== 'object') return source;
+      if (map.imports && typeof map.imports === 'object') {
+        for (const [key, value] of Object.entries(map.imports)) map.imports[key] = rebase(value, prefix);
+      }
+      if (map.scopes && typeof map.scopes === 'object') {
+        const nextScopes = {};
+        for (const [scope, entries] of Object.entries(map.scopes)) {
+          const nextEntries = entries && typeof entries === 'object' ? { ...entries } : entries;
+          if (nextEntries && typeof nextEntries === 'object') {
+            for (const [key, value] of Object.entries(nextEntries)) nextEntries[key] = rebase(value, prefix);
+          }
+          nextScopes[rebase(scope, prefix)] = nextEntries;
+        }
+        map.scopes = nextScopes;
+      }
+      return JSON.stringify(map);
+    } catch { return source; }
   }
   function rewriteModules(source, prefix) {
     let imports;
     try { imports = parse(source)[0]; } catch { return source; }
     for (const item of imports.reverse()) {
-      if (!item.specifier || !/^\/(?![\/\\])/.test(item.specifier)) continue;
-      const start = item.start + (item.type === 'dynamic' ? 1 : 0);
-      const end = item.end - (item.type === 'dynamic' ? 1 : 0);
-      source = source.slice(0, start) + rebase(item.specifier, prefix) + source.slice(end);
+      const value = rebase(item.specifier, prefix);
+      if (value === item.specifier) continue;
+      const quoted = item.type === 'dynamic';
+      const replacement = JSON.stringify(value).replace(/</g, '\\u003c');
+      source = source.slice(0, item.start) + (quoted ? replacement : replacement.slice(1, -1).replace(/'/g, '\\u0027')) +
+        source.slice(item.end);
     }
     return source;
   }
-  function rewriteHtml(html, prefix) {
+  function authorizeCspPolicy(policy, helperUrl, nonce) {
+    return policy.split(',').map(entry => {
+      const directives = entry.split(';').map(part => part.trim());
+      for (const directive of ['script-src-elem', 'script-src', 'default-src']) {
+        const index = directives.findIndex(part => part.split(/\s/, 1)[0].toLowerCase() === directive);
+        if (index < 0) continue;
+        const sources = directives[index].split(/\s+/).slice(1);
+        const strict = sources.includes("'strict-dynamic'");
+        if (!strict && sources.includes("'self'")) break;
+        const updated = [directive === 'default-src' ? 'script-src' : directive,
+          ...sources.filter(source => source !== "'none'"), strict ? "'nonce-" + nonce + "'" : helperUrl].join(' ');
+        if (directive === 'default-src') directives.push(updated);
+        else directives[index] = updated;
+        break;
+      }
+      return directives.join('; ');
+    }).join(', ');
+  }
+  function authorizePreviewHook(headers, helperUrl) {
+    const nonce = randomBytes(16).toString('base64');
+    for (const name of ['content-security-policy', 'content-security-policy-report-only']) {
+      if (headers[name]) headers[name] = authorizeCspPolicy(headers[name], helperUrl, nonce);
+    }
+    return nonce;
+  }
+  function rewriteHtml(html, prefix, headers) {
+    const anchorNamespace = prefix.endsWith('/' + previewId) ? '' : '?anchor=' + previewId;
+    const helperPath = prefix + '/__sitenote/preview-hook.js';
+    const helperUrl = new URL(helperPath, origin).href;
+    const nonce = authorizePreviewHook(headers, helperUrl);
+    const helper = '<script src="' + helperPath + anchorNamespace + '" nonce="' + nonce + '"></script>';
+    let hasHead = false;
     const tags = /<!--[\s\S]*?-->|<(script|style)\b((?:"[^"]*"|'[^']*'|[^'">])*)>([\s\S]*?)<\/\1\s*>|<([a-z][\w:-]*)((?:"[^"]*"|'[^']*'|[^'">])*)>/gi;
-    function rewriteAttrs(attributes) {
-      return attributes.replace(/(\s(?:src|href|action|formaction|poster|data|srcset|style)\s*=\s*)("[^"]*"|'[^']*'|[^\s>]+)/gi,
+    function rewriteAttrs(attributes, tagName = '') {
+      let updated = attributes.replace(/(\s(?:src|href|xlink:href|action|formaction|poster|data|srcset|style)\s*=\s*)("[^"]*"|'[^']*'|[^\s>]+)/gi,
         (all, name, quoted) => {
           const quote = /^[\x22\x27]/.test(quoted) ? quoted[0] : '';
           const value = quote ? quoted.slice(1, -1) : quoted;
           if (/^\s*style\b/i.test(name)) return name + quote + rewriteCss(value, prefix) + quote;
           const next = /^\s*srcset\b/i.test(name)
-            ? value.replace(/(^|,\s*)(\/(?!\/)[^\s,]+)/g, (_, start, url) => start + rebase(url, prefix))
+            ? value.replace(/(^|,\s*)((?:\/(?!\/)|https?:\/\/)[^\s,]+)/gi, (_, start, url) => start + rebase(url, prefix))
             : rebase(value, prefix);
           return name + quote + next + quote;
         });
+      if (tagName === 'meta' && /\bhttp-equiv\s*=\s*(?:"refresh"|'refresh'|refresh)/i.test(updated)) {
+        updated = updated.replace(/(\bcontent\s*=\s*)(["']?)(\d+\s*;\s*url\s*=\s*)([^"'\s>]+)(\2)/i,
+          (_, attr, q, lead, url, qEnd) => attr + q + lead + rebase(url, prefix) + qEnd);
+      } else if (tagName === 'meta' && /\bhttp-equiv\s*=\s*(?:"content-security-policy"|'content-security-policy'|content-security-policy)/i.test(updated)) {
+        updated = updated.replace(/(\bcontent\s*=\s*)(?:"([^"]*)"|'([^']*)')/i,
+          (_, attr, dbl, sgl) => {
+            const q = dbl !== undefined ? '"' : "'";
+            return attr + q + authorizeCspPolicy(dbl ?? sgl, helperUrl, nonce) + q;
+          });
+      }
+      return updated;
     }
     html = html.replace(tags, (tag, raw, rawAttrs, content, name, attrs) => {
       if (raw) {
         if (raw.toLowerCase() === 'style') content = rewriteCss(content, prefix);
-        else if (/\btype\s*=\s*["']module["']/i.test(rawAttrs)) content = rewriteModules(content, prefix);
-        else if (/^\s*\(?self\.__next_f\b/.test(content)) {
+        else if (raw.toLowerCase() === 'script' && /\btype\s*=\s*(?:"importmap"|'importmap'|importmap)/i.test(rawAttrs)) {
+          content = rewriteImportMap(content, prefix);
+        } else if (/^\s*\(?self\.__next_f\b/.test(content)) {
           // Next.js encodes startup chunks and preloads as escaped strings in its hydration data.
           content = content.replace(/(\\")\/_next\/static\//g, '$1' + prefix + '/_next/static/');
-        }
-        return '<' + raw + rewriteAttrs(rawAttrs) + '>' + content + '</' + raw + '>';
+        } else content = rewriteModules(content, prefix);
+        return '<' + raw + rewriteAttrs(rawAttrs, raw.toLowerCase()) + '>' + content + '</' + raw + '>';
       }
-      return name ? '<' + name + rewriteAttrs(attrs) + '>' : tag;
+      const tagName = name?.toLowerCase();
+      if (!hasHead && tagName === 'head') {
+        hasHead = true;
+        return tag + helper;
+      }
+      return name ? '<' + name + rewriteAttrs(attrs, tagName) + '>' : tag;
     });
-    const anchorNamespace = prefix.endsWith('/' + previewId) ? '' : '?anchor=' + previewId;
-    const helper = '<script src="' + prefix + '/__sitenote/preview-hook.js' + anchorNamespace + '"></script>';
-    if (/<head(?:\s[^>]*)?>/i.test(html)) return html.replace(/<head(?:\s[^>]*)?>/i, '$&' + helper);
-    const bodyEnd = html.toLowerCase().lastIndexOf('</body');
-    return bodyEnd < 0 ? html + helper : html.slice(0, bodyEnd) + helper + html.slice(bodyEnd);
+    if (hasHead) return html;
+    // A page with an implicit head can still execute scripts during parsing.
+    return html.replace(/^(?:\s|<!--[\s\S]*?-->|<!doctype\b[^>]*>|<html\b[^>]*>)*/i, '$&' + helper);
   }
 
   async function forward(message, signal) {
@@ -126,6 +208,8 @@ async function main() {
       response = await fetch(ipv6, options);
     }
     const headers = Object.fromEntries(response.headers);
+    const cookies = response.headers.getSetCookie();
+    delete headers['set-cookie'];
     delete headers['x-frame-options'];
     for (const name of ['content-security-policy', 'content-security-policy-report-only']) {
       if (headers[name]) {
@@ -133,7 +217,9 @@ async function main() {
           policy.split(';').filter(part => !/^\s*frame-ancestors(?:\s|$)/i.test(part)).join(';')).join(',');
       }
     }
-    if (headers.location) headers.location = rebase(new URL(headers.location, url).href, prefix);
+    if (response.status >= 300 && response.status < 400 && headers.location) {
+      headers.location = rebaseLocation(headers.location, url, prefix);
+    }
     const chunks = [];
     let size = 0;
     if (response.body) {
@@ -145,11 +231,16 @@ async function main() {
     }
     let body = Buffer.concat(chunks);
     if (response.status !== 206 && /^text\/html\b/i.test(headers['content-type'] || '') && message.method !== 'HEAD') {
-      body = Buffer.from(rewriteHtml(body.toString('utf8'), prefix));
+      body = Buffer.from(rewriteHtml(body.toString('utf8'), prefix, headers));
       headers['content-type'] = 'text/html; charset=utf-8';
     } else if (response.status !== 206 && /^text\/css\b/i.test(headers['content-type'] || '')) {
       body = Buffer.from(rewriteCss(body.toString('utf8'), prefix));
-    } else if (response.status !== 206 && /^(?:text|application)\/(?:x-)?javascript\b/i.test(headers['content-type'] || '')) {
+    } else if (response.status !== 206 && (
+      /^(?:text|application)\/(?:x-)?(?:java|ecma)script\b/i.test(headers['content-type'] || '') ||
+      (response.ok && /\.(?:m?js|cjs)$/i.test(url.pathname) &&
+        /^(?:application\/octet-stream|text\/plain|$)/i.test(headers['content-type'] || ''))
+    )) {
+      headers['content-type'] = 'application/javascript; charset=utf-8';
       let source = rewriteModules(body.toString('utf8'), prefix);
       if (url.pathname.startsWith('/_next/static/chunks/')) {
         // Turbopack uses this path to match loaded scripts with the chunks it is waiting for.
@@ -166,7 +257,7 @@ async function main() {
       body = Buffer.from(source);
     }
     if (body.length > maxResponse) throw new Error('Preview response exceeds 16 MiB.');
-    return { status: response.status, headers, body: body.toString('base64') };
+    return { status: response.status, headers, cookies, body: body.toString('base64') };
   }
 
   function connect() {

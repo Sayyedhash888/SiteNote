@@ -57,6 +57,10 @@ test('Worker keeps review writes, snapshot WebPs and hibernating sockets in thei
   assert.equal((await get('/preview/' + formerProxyId + '/')).status, 404);
   assert.equal((await read(get(owner))).siteNoteVersion, require('../package.json').version);
   assert.equal((await get('/owner/' + session.owner)).status, 200);
+  const legacy = await get('/legacy');
+  assert.equal(legacy.status, 200);
+  assert.match(await legacy.text(), /Start a notebook/);
+  assert.equal((await get('/legacy/')).status, 200);
 
   async function connect(key) {
     const socket = new WebSocket(base.replace(/^http/, 'ws') + '/__sitenote_notebook/live?key=' + key);

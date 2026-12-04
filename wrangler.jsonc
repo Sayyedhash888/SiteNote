@@ -12,7 +12,7 @@
   "assets": {
     "directory": "./public",
     "binding": "ASSETS",
-    "run_worker_first": ["/", "/index.html", "/mcp", "/api/*", "/preview/*", "/relay/*", "/live", "/__sitenote_notebook/*", "/__scopeshield_notebook/*", "/r/*", "/owner/*", "/bridge.js", "/sitenote-widget.js"]
+    "run_worker_first": ["/", "/index.html", "/workspace", "/workspace/", "/legacy", "/legacy/", "/mcp", "/api/*", "/preview/*", "/relay/*", "/live", "/__sitenote_notebook/*", "/__scopeshield_notebook/*", "/r/*", "/owner/*", "/bridge.js", "/sitenote-widget.js"]
   },
   "durable_objects": {
     "bindings": [
