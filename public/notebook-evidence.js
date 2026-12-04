@@ -79,7 +79,7 @@ export function notebookEvidence({ notebookId, credential, update, message, orig
     });
     const result = await response.json();
     if (!response.ok || !result.stored) throw Object.assign(Error(result.reason === 'storage_full' ?
-      'Notebook screenshot storage is full.' : result.error || 'Screenshot upload failed.'), { status: response.status });
+      'Notebook screenshot storage is full.' : result.message || result.error || 'Screenshot upload failed.'), { status: response.status });
     void cacheNotebookAsset(notebookId, id, blob, hash);
     return { id, width: result.width, height: result.height };
   }

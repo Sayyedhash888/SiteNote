@@ -56,7 +56,20 @@ test('Worker keeps review writes, snapshot WebPs and hibernating sockets in thei
   const formerProxyId = session.guest.slice(0, 32) + createHash('sha256').update('live-preview:' + session.guest).digest('hex').slice(0, 24);
   assert.equal((await get('/preview/' + formerProxyId + '/')).status, 404);
   assert.equal((await read(get(owner))).siteNoteVersion, require('../package.json').version);
-  assert.equal((await get('/owner/' + session.owner)).status, 200);
+  for (const route of ['/', '/workspace', '/owner/' + session.owner, '/r/' + session.guest]) {
+    const shell = await fetch(base + route, { headers: { 'If-None-Match': '*' } });
+    assert.equal(shell.status, 200);
+    assert.equal(shell.headers.get('Cache-Control'), 'no-store');
+    const html = (await shell.text()).replace(/\r\n?/g, '\n');
+    assert.match(html, /<div id="sn-boot" hidden>/);
+    for (const [tag, id] of [['style', 'sn-boot-css'], ['script', 'sn-boot-js']]) {
+      const block = new RegExp('<' + tag + ' id="' + id + '">([\\s\\S]*?)</' + tag + '>').exec(html);
+      assert.ok(block, id);
+      const hash = "'sha256-" + createHash('sha256').update(block[1]).digest('base64') + "'";
+      const directive = shell.headers.get('Content-Security-Policy').split(';').find(part => part.trim().startsWith(tag + '-src '));
+      assert.ok(directive?.includes(hash), route + ' ' + tag + ' must authorize the bytes served in this response');
+    }
+  }
   const legacy = await get('/legacy');
   assert.equal(legacy.status, 200);
   assert.match(await legacy.text(), /Start a notebook/);

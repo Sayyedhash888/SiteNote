@@ -358,4 +358,12 @@ async function submitAction() {
 }
 $('confirm-action').onclick = submitAction;
 
-startReview();
+void startReview().then(ready => {
+  if (ready === false) return;
+  if (window.__sitenoteReady) window.__sitenoteReady();
+  else {
+    document.getElementById('sn-boot')?.remove();
+    const app = document.getElementById('app');
+    if (app) app.inert = false;
+  }
+}, () => window.dispatchEvent(new Event('sitenote:boot-error')));

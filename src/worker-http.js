@@ -1,3 +1,4 @@
+import { errorPayload } from '../api-error.js';
 import { ReviewError } from '../review-model.js';
 
 export const privateHeaders = {
@@ -16,11 +17,12 @@ export const json = (body, status = 200, headers) =>
 export const reply = (body, status = 200, headers) =>
   new Response(body, { status, headers: { ...privateHeaders, ...headers } });
 
+export const apiError = (status, message, details, headers) => json(errorPayload(status, message, details), status, headers);
+
 export function failure(error, headers) {
-  if (error instanceof ReviewError) return json({ error: error.message, note: error.note, code: error.code,
-    project_name: error.project_name }, error.status, headers);
+  if (error instanceof ReviewError) return apiError(error.status, error.message, error, headers);
   console.error('SiteNote request failed', error.code || error.name);
-  return json({ error: 'SiteNote could not complete this request. Try again.' }, 500, headers);
+  return apiError(500, 'SiteNote could not complete this request. Try again.', undefined, headers);
 }
 
 export function requireSameHost(request) {

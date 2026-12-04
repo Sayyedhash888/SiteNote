@@ -1,4 +1,4 @@
-import { devKeyPattern, matchNotebook, normalizeProjectSlug, normalizeSource } from './notebook-normalize.mjs';
+import { devKeyPattern, matchNotebook, modeLabel, normalizeMode, normalizeProjectSlug, normalizeSource, reviewMode } from './notebook-normalize.mjs';
 import { assetDigest, notebookMeta } from './local-snapshots.js';
 
 const $ = id => document.getElementById(id);
@@ -6,7 +6,7 @@ const root = '/__sitenote_notebook';
 const keyName = 'sitenote.dev_key';
 const localPrefix = 'sitenote.local-notebook:';
 const readKey = () => { try { return localStorage.getItem(keyName); } catch { return null; } };
-const modeName = mode => mode === 'flight_deck' ? 'Slate' : 'Zephyr';
+const modeName = modeLabel;
 const day = 86400000;
 export const linkTime = expires => {
   const hours = Math.max(0, Math.ceil((expires - Date.now()) / 3600000));
@@ -38,7 +38,7 @@ export function notebookLibrary({ route, ownerKey, account, update, refresh, not
     const response = await fetch(root + path, { headers, method: method || (body ? 'POST' : 'GET'),
       body: body && JSON.stringify(body), signal: AbortSignal.timeout(15000) });
     const data = await response.json().catch(() => ({}));
-    if (!response.ok) throw Object.assign(Error(data.error || 'Saved notebooks could not be reached.'), { status: response.status, ...data });
+    if (!response.ok) throw Object.assign(Error(data.message || data.error || 'Saved notebooks could not be reached.'), { status: response.status, ...data });
     return data;
   }
   async function saveKey(value) {
@@ -105,7 +105,7 @@ export function notebookLibrary({ route, ownerKey, account, update, refresh, not
     const raw_source = preview_source === 'localhost' ? String(state.port || '') : preview_source === 'live_url' ? state.url : '';
     const row = {
       notebook_id: state.roomId, owner_key: ownerKey, project_name: state.name, project_slug: normalizeProjectSlug(state.name),
-      mode: state.mode === 'solo' ? 'flight_deck' : 'client_review', preview_source, raw_source,
+      mode: normalizeMode(state.mode), preview_source, raw_source,
       ...normalizeSource(preview_source, raw_source), last_opened_at: Math.max(openedAt, previous?.last_opened_at || 0),
       total_count: state.notes.length, open_count: state.notes.filter(note => note.status === 'open').length,
       share_link_status: !state.guest ? 'none' : state.guestExpiresAt && state.guestExpiresAt <= Date.now() ? 'expired' : 'active',
@@ -218,7 +218,7 @@ export function notebookLibrary({ route, ownerKey, account, update, refresh, not
     selected = row;
     fresh = false;
     name.value = row.project_name;
-    $('create').elements.mode.value = row.mode === 'flight_deck' ? 'solo' : 'client';
+    $('create').elements.mode.value = reviewMode(row.mode);
     const source = { live_url: 'url', localhost: 'local', file_folder: 'file' }[row.preview_source];
     $('create').elements.source.value = source;
     (source === 'url' ? $('url') : source === 'local' ? $('port') : $('folder-label')).value = row.raw_source;

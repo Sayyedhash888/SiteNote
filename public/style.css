@@ -18,7 +18,6 @@
 * { box-sizing: border-box; }
 body { margin: 0; min-width: 0; }
 [hidden] { display: none !important; }
-.home-loading { padding: 24px clamp(16px, 4vw, 56px); color: var(--muted); }
 .account-screen {
   display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 460px);
   grid-template-areas: "intro form"; align-items: center; gap: clamp(28px, 6vw, 96px);

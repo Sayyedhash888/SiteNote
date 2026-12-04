@@ -1,8 +1,15 @@
+import { createHash } from 'node:crypto';
+import { devKeyPattern, notebookIdPattern } from '../public/notebook-normalize.mjs';
+import { bearer, readJson, roomToken } from './worker-http.js';
 import { verifyToken } from '@clerk/backend';
 import { ReviewError } from '../review-model.js';
 
 export const userHeader = 'X-SiteNote-User';
 export const agentHeader = 'X-SiteNote-Agent';
+export const scopeHeader = 'X-SiteNote-Scope';
+const devHash = key => createHash('sha256').update(key).digest('hex');
+const accountHash = userId => devHash('clerk:' + userId);
+const agentKeyPattern = /^sn_agent_([A-Za-z0-9_-]{43})_[A-Za-z0-9_-]{24}$/;
 export const legacyCreateHeader = 'X-SiteNote-Legacy-Create';
 const jwtPattern = /^[\w-]+\.[\w-]+\.[\w-]+$/;
 
@@ -26,7 +33,7 @@ export function authConfig(env, url) {
 export async function clerkUser(request, env, config, socket = false) {
   const protocols = socket && request.headers.get('Sec-WebSocket-Protocol')?.split(/,\s*/);
   const token = socket ? (protocols?.[0] === 'sitenote' && protocols[1]) :
-    /^Bearer (\S+)$/i.exec(request.headers.get('Authorization') || '')?.[1];
+    sessionCredential(request);
   if (!token || !jwtPattern.test(token)) return;
   if (config.mode === 'clerk') {
     const origin = new URL(request.url).origin;
@@ -40,13 +47,89 @@ export async function clerkUser(request, env, config, socket = false) {
           (!claims.sts || claims.sts === 'active')) return claims.sub;
     } catch { /* Signature and claim errors are reported without token details. */ }
   }
-  throw new ReviewError(401, 'Your sign-in has expired. Sign in and try again.');
+  throw authError(401, 'INVALID_SESSION', 'Your sign-in has expired or is invalid.', 'Sign in again and send the current session token.');
+}
+
+function sessionCredential(request) {
+  const authorization = request.headers.get('Authorization');
+  if (authorization !== null) return /^Bearer (\S+)$/i.exec(authorization)?.[1];
+  return /(?:^|;\s*)__session=([^;]+)/.exec(request.headers.get('Cookie') || '')?.[1];
+}
+
+export function authError(status, code, message, hint) {
+  return Object.assign(new ReviewError(status, message), { code, hint });
+}
+
+export const accountRequired = () => authError(401, 'ACCOUNT_TOKEN_REQUIRED', 'This operation requires account access.',
+  'Sign in or send Authorization: Bearer <sn_agent_…> or <sn_dev_…>.');
+
+export const ownerRequired = () => authError(403, 'OWNER_KEY_REQUIRED', 'The credential does not grant access to this notebook.',
+  'Send the owner key in Authorization: Bearer <owner_key>, or use an account token that owns the notebook.');
+
+export function canAccessNotebook({ accountId, registryHash, key }, notebook) {
+  return (!!accountId && accountId === notebook.accountId) ||
+    (!!registryHash && registryHash === notebook.registryHash) || (!!key && key === notebook.owner);
+}
+
+export async function resolveAuth(request, env, config, { lookupAgent, ownerToken }) {
+  const authorization = request.headers.get('Authorization');
+  const key = bearer(request) || (authorization === null && roomToken.test(ownerToken || '') ? ownerToken : undefined);
+  const agent = agentKeyPattern.exec(key || '');
+  let actorType = 'anonymous', accountId = null, registryHash = null;
+  if (agent) {
+    registryHash = Buffer.from(agent[1], 'base64url').toString('hex');
+    const identity = await lookupAgent(registryHash, key);
+    if (!identity) throw authError(401, 'INVALID_AGENT_TOKEN', 'This SiteNote personal API token is invalid or has expired.',
+      'Copy your current personal API token from Home Settings and send it in Authorization: Bearer <token>.');
+    actorType = 'agent_token';
+    accountId = identity.accountId;
+  } else if (devKeyPattern.test(key || '')) {
+    actorType = 'dev_key';
+    registryHash = devHash(key);
+  } else if (roomToken.test(key || '')) {
+    actorType = 'owner_key';
+  } else {
+    accountId = await clerkUser(request, env, config) ?? null;
+    if (accountId) {
+      actorType = 'session';
+      registryHash = accountHash(accountId);
+    } else if (authorization !== null || ownerToken) {
+      if (/^Bearer sn_agent_/i.test(authorization || '')) {
+        throw authError(401, 'INVALID_AGENT_TOKEN', 'This SiteNote personal API token is malformed.',
+          'Copy your current personal API token from Home Settings and send it in Authorization: Bearer <token>.');
+      }
+      throw authError(401, 'INVALID_CREDENTIAL', 'This SiteNote credential is invalid.',
+        'Send Authorization: Bearer <personal API token, developer key, or notebook owner key>.');
+    }
+  }
+  const url = new URL(request.url);
+  const context = {
+    actorType, accountId, registryHash, key,
+    scopedNotebookId: actorType === 'owner_key' ? key.slice(0, 32) : null,
+    canAccessNotebook: notebook => canAccessNotebook(context, notebook),
+    async scope(activeNotebookId, { fromBody = false } = {}) {
+      let requested = url.searchParams.get('notebook_id') ?? undefined;
+      if (requested === undefined && fromBody && request.body) {
+        requested = (await readJson(request.clone())).notebook_id;
+      }
+      if (requested !== undefined && (typeof requested !== 'string' || !notebookIdPattern.test(requested))) {
+        throw authError(400, 'INVALID_NOTEBOOK_ID', 'The notebook ID is invalid.', 'Use a notebook_id from list_notebooks.');
+      }
+      if (context.scopedNotebookId && requested && requested !== context.scopedNotebookId) throw ownerRequired();
+      context.scopedNotebookId ??= requested ?? await activeNotebookId?.() ?? null;
+      if (!context.scopedNotebookId) throw authError(400, 'NOTEBOOK_REQUIRED', 'No notebook is selected.',
+        'Pass notebook_id or set an active notebook with update_notebook.');
+      return context.scopedNotebookId;
+    }
+  };
+  return context;
 }
 
 export function requireUser(user, config) {
   if (user) return;
   if (config.mode === 'unconfigured') throw new ReviewError(503, 'SiteNote sign-in is not configured.');
-  throw Object.assign(new ReviewError(401, 'Sign in to continue with SiteNote.'), { code: 'SIGN_IN_REQUIRED' });
+  throw authError(401, 'SIGN_IN_REQUIRED', 'Sign in to continue with SiteNote.',
+    'Sign in and use the current session cookie or send Authorization: Bearer <session token>.');
 }
 
 export function clerkCsp(frontend) {

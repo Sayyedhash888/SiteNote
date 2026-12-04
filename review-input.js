@@ -1,4 +1,5 @@
 const { isIP } = require('node:net');
+const { reviewMode, reviewSource, normalizeSource } = require('./public/notebook-normalize.mjs');
 const { ReviewError } = require('./review-model');
 
 function publicUrl(value, host) {
@@ -26,12 +27,21 @@ function publicUrl(value, host) {
 function creationInput(body, host) {
   const name = typeof body.name === 'string' ? body.name.trim() : '';
   if (!name || name.length > 80) throw new ReviewError(400, 'Enter a project name between 1 and 80 characters.');
-  const source = body.source ?? (body.url ? 'url' : 'local');
-  const mode = body.mode === undefined ? 'client' : body.mode;
+  const source = reviewSource(Object.hasOwn(body, 'preview_source') ? body.preview_source :
+    body.source ?? (body.url ? 'url' : 'local'));
+  const mode = reviewMode(body.mode === undefined ? 'client' : body.mode);
   if (!['client', 'solo'].includes(mode)) throw new ReviewError(400, 'Choose a notebook mode.');
   if (!['url', 'local', 'file'].includes(source)) throw new ReviewError(400, 'Choose a preview source.');
-  const url = source === 'url' ? publicUrl(body.url, host) : '';
-  const port = source === 'local' ? (body.port ?? 8000) : undefined;
+  const raw = typeof body.raw_source === 'string' ? body.raw_source.trim() : body.raw_source;
+  if (raw !== undefined && (typeof raw !== 'string' || raw.length > 2048)) {
+    throw new ReviewError(400, 'Enter a valid preview source.');
+  }
+  const normal = raw && normalizeSource(source, raw);
+  if (raw && !normal.normalized_source) throw new ReviewError(400, 'Enter a valid preview source.');
+  const address = raw && !raw.includes('://') ? 'https://' + raw : raw;
+  const url = source === 'url' ? publicUrl(address || body.url, host) : '';
+  const port = source === 'local' ? (raw ? Number(normal.source_origin.split(':').at(-1)) :
+    body.port === undefined ? 8000 : body.port) : undefined;
   if (source === 'local' && (!Number.isInteger(port) || port < 1 || port > 65535)) {
     throw new ReviewError(400, 'Enter a local port between 1 and 65535.');
   }

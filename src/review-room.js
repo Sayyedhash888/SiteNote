@@ -1,3 +1,4 @@
+import { serializeNotebook } from '../notebook-serializer.mjs';
 import { DurableObject } from 'cloudflare:workers';
 import { version as siteNoteVersion } from '../package.json';
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
@@ -10,10 +11,10 @@ import { createReviewMcp } from '../review-mcp.js';
 import { packetZip } from '../review-export.js';
 import { creationInput } from '../review-input.js';
 import { PreviewRelay } from './preview-relay.js';
-import { bearer, failure, json, livePath, privateHeaders, readJson, reply, requireSameHost, widgetHeaders } from './worker-http.js';
-import { devHash, developerRegistry, notebookFields } from './developer-registry.js';
-import { agentHeader, authConfig, requireUser, userHeader } from './auth.js';
-import { DEFAULT_LINK_TTL_MS, devKeyPattern } from '../public/notebook-normalize.mjs';
+import { apiError, bearer, failure, json, livePath, privateHeaders, readJson, reply, requireSameHost, widgetHeaders } from './worker-http.js';
+import { developerRegistry, notebookFields } from './developer-registry.js';
+import { agentHeader, authConfig, canAccessNotebook, ownerRequired, requireUser, userHeader } from './auth.js';
+import { DEFAULT_LINK_TTL_MS, devKeyPattern, normalizePreview, reviewSource } from '../public/notebook-normalize.mjs';
 import { assetIdPattern, notebookAssets } from './notebook-assets.js';
 import { createCanvasStore } from './canvas-store.mjs';
 import { routePath, validRoute } from '../public/canvas-engine.mjs';
@@ -201,7 +202,7 @@ export class ReviewRoomDO extends DurableObject {
     let role, key;
     const protocol = request.headers.get('Sec-WebSocket-Protocol');
     if (path.startsWith('/relay/')) {
-      if (!session?.local || path !== '/relay/' + session.previewId || bearer(request) !== session.owner) return reply(null, 401);
+      if (!session?.local || path !== '/relay/' + session.previewId || bearer(request) !== session.owner) return failure(ownerRequired());
       role = 'bridge';
       const previous = this.relay.bridge;
       if (previous) {
@@ -209,11 +210,11 @@ export class ReviewRoomDO extends DurableObject {
         previous.close(1000, 'Bridge replaced');
       }
     } else {
-      try { requireSameHost(request); } catch { return reply(null, 401); }
+      try { requireSameHost(request); } catch { return failure(ownerRequired()); }
       key = new URL(request.url).searchParams.get('key');
       if (!this.store.find(key)) {
         const error = this.guestError(key);
-        return error ? failure(error) : reply(null, 401);
+        return failure(error || ownerRequired());
       }
       role = key === session.owner ? 'owner' : 'guest';
       if (role === 'owner') {
@@ -400,7 +401,7 @@ export class ReviewRoomDO extends DurableObject {
 
   requireOwner(request) {
     const ownerId = this.ownerId();
-    if (!ownerId) return;
+    if (!ownerId || this.canAccess(request, this.store.current())) return;
     const userId = request.headers.get(userHeader);
     if (!userId) throw Object.assign(new ReviewError(401, 'Sign in to open this notebook.'), { code: 'SIGN_IN_REQUIRED' });
     if (ownerId !== userId) throw invalidLink();
@@ -416,10 +417,7 @@ export class ReviewRoomDO extends DurableObject {
     const current = this.store.current();
     if (!current?.notebook) throw invalidLink();
     const key = bearer(request);
-    const ownerId = this.ownerId();
-    const agent = safeHash(request.headers.get(agentHeader), current.notebook.dev_key_hash);
-    const owner = agent || (ownerId ? request.headers.get(userHeader) === ownerId :
-      key === current.owner || (devKeyPattern.test(key || '') && safeHash(devHash(key), current.notebook.dev_key_hash)));
+    const owner = this.canAccess(request, current);
     if (owner) return { session: current, role: 'owner' };
     if (!developerOnly && this.store.find(key) === current) return { session: current, role: 'guest' };
     if (!developerOnly) {
@@ -427,6 +425,20 @@ export class ReviewRoomDO extends DurableObject {
       if (error) throw error;
     }
     throw invalidLink();
+  }
+
+  canAccess(request, session) {
+    const key = bearer(request);
+    return canAccessNotebook({
+      accountId: request.headers.get(userHeader),
+      registryHash: request.headers.get(agentHeader),
+      key
+    }, { accountId: this.ownerId(), registryHash: session.notebook?.dev_key_hash, owner: session.owner });
+  }
+
+  notebookData(session) {
+    return { owner: session.owner, guest: session.guest && session.guestExpiresAt > Date.now() ? session.guest : null,
+      port: session.port, bridgeOnline: !!this.relay.bridge, metadata: this.notebookMetadata(session) };
   }
 
   notebookMetadata(session) {
@@ -478,7 +490,7 @@ export class ReviewRoomDO extends DurableObject {
     return this.sql.exec('SELECT * FROM notebook_sessions ORDER BY started_at DESC LIMIT 200').toArray();
   }
 
-  async manage(id, action, { hash, owner, ownerId = null, input, raw, fields, manifest, clientReview }) {
+  async manage(id, action, { hash, owner, ownerId = null, input, raw, fields, manifest, clientReview, changes, host }) {
     if (this.purged) {
       if (action === 'purge') {
         await this.purging;
@@ -524,20 +536,39 @@ export class ReviewRoomDO extends DurableObject {
         this.ctx.waitUntil(this.scheduleAlarm());
         this.broadcast();
       }
-    } else if (action === 'open' && session?.notebook) {
+    } else if (['open', 'update'].includes(action) && session?.notebook) {
+      if (action === 'update') {
+        const source = Object.hasOwn(changes, 'preview_source') ? changes.preview_source : session.notebook.preview_source;
+        const changedSource = normalizePreview(source) !== normalizePreview(session.notebook.preview_source);
+        if (changes.port !== undefined) {
+          if (reviewSource(source) !== 'local') throw new ReviewError(400, 'A port applies only to a localhost preview.');
+          if (!Number.isInteger(changes.port) || changes.port < 1 || changes.port > 65535) {
+            throw new ReviewError(400, 'Enter a local port between 1 and 65535.');
+          }
+        }
+        raw = Object.hasOwn(changes, 'raw_source') ? changes.raw_source : changes.port !== undefined ?
+          String(changes.port) : changedSource ? '' : session.notebook.raw_source;
+        manifest = !changedSource && changes.raw_source === undefined ? session.notebook.folder_manifest : undefined;
+        input = creationInput({ name: Object.hasOwn(changes, 'project_name') ? changes.project_name : session.name,
+          mode: Object.hasOwn(changes, 'mode') ? changes.mode : session.mode,
+          preview_source: source, raw_source: raw, port: changes.port }, host);
+      }
       if (input) {
         const previousPreview = session.previewId;
-        session = this.store.updateNotebook(session, { ...notebookFields(input, raw, manifest), dev_key_hash: hash }, input, DEFAULT_LINK_TTL_MS);
+        const fields = notebookFields(input, raw, manifest);
+        if (Object.keys(fields).every(key => fields[key] === session.notebook[key]) &&
+            fields.folder_manifest === session.notebook.folder_manifest) return json(this.notebookData(session));
+        session = this.store.updateNotebook(session, { ...fields, dev_key_hash: hash }, input, DEFAULT_LINK_TTL_MS);
         if (this.relay.bridge && (!session.local || previousPreview !== session.previewId)) {
           const bridge = this.relay.bridge;
           this.relay.disconnect(bridge);
           bridge.close(1000, 'Preview source changed');
         }
+        this.ctx.waitUntil(this.scheduleAlarm());
         this.broadcast();
       }
     } else throw invalidLink();
-    const active = session.guest && session.guestExpiresAt > Date.now();
-    return json({ owner: session.owner, guest: active ? session.guest : null, metadata: this.notebookMetadata(session) });
+    return json(this.notebookData(session));
   }
 
   async notebookApi(request, [resource, noteId, action, extra]) {
@@ -552,7 +583,7 @@ export class ReviewRoomDO extends DurableObject {
       if (route !== null && !validRoute(route)) throw new ReviewError(400, 'Invalid preview route.');
       return json({ shapes: this.canvas.list(route === null ? undefined : routePath(route)) });
     }
-    if (request.headers.has(agentHeader) || devKeyPattern.test(credential || '')) this.trackSession(request, 'mcp', 'Agent');
+    if (credential?.startsWith('sn_agent_') || devKeyPattern.test(credential || '')) this.trackSession(request, 'mcp', 'Agent');
     if (resource === 'launcher' && !noteId && method === 'GET') {
       return reply(launcher, 200, { 'Content-Type': 'application/octet-stream',
         'Content-Disposition': 'attachment; filename="sitenote-mcp.cjs"' });
@@ -582,7 +613,7 @@ export class ReviewRoomDO extends DurableObject {
         author: 'Agent', viewport: { width: 1, height: 1 }, strokes: [] }));
     }
     if (resource === 'feedback' && noteId && method === 'POST') {
-      if (request.headers.has(agentHeader) && !['reply', 'resolve'].includes(action)) throw invalidLink();
+      if (credential?.startsWith('sn_agent_') && !['reply', 'resolve'].includes(action)) throw invalidLink();
       const note = session.notes.find(item => item.id === noteId);
       if (!note) throw new ReviewError(404, 'This review item could not be found.');
       if (action === 'repin') {
@@ -625,6 +656,11 @@ export class ReviewRoomDO extends DurableObject {
     try {
       if (parts[0] === '_notebook' && method === 'POST') return await this.manage(parts[1], parts[2], await readJson(request));
       if (this.purged) throw invalidLink();
+      if (path === '/_owner' && method === 'GET') {
+        const current = this.store.current();
+        if (!current?.notebook || current.owner !== bearer(request)) throw ownerRequired();
+        return json({ registryHash: current.notebook.dev_key_hash, accountId: this.ownerId() });
+      }
       if (['_create', '_temporary'].includes(parts[0]) && method === 'POST') {
         const input = creationInput(await readJson(request), url.host);
         const existing = this.store.current();
@@ -668,10 +704,8 @@ export class ReviewRoomDO extends DurableObject {
 
       if (parts[1] === 'rooms' && parts[3] === 'snapshots' && parts.length === 5 && ['GET', 'HEAD'].includes(method)) {
         const key = bearer(request);
-        const ownerId = this.ownerId();
         const current = this.store.current();
-        const session = ownerId && request.headers.get(userHeader) === ownerId ? current : this.store.find(key);
-        if (session && key === session.owner) this.requireOwner(request);
+        const session = current && this.canAccess(request, current) ? current : this.store.find(key);
         if (!session && this.guestError(key)) throw this.guestError(key);
         const image = session && parts[2] === this.roomId && this.store.snapshotBytes(session, parts[4]);
         if (!image) throw new ReviewError(404, 'This snapshot could not be found.');
@@ -701,8 +735,9 @@ export class ReviewRoomDO extends DurableObject {
       const key = parts[1] === 'dev' ? bearer(request) : parts[2];
       const session = this.store.find(key);
       if (parts[1] === 'dev') {
-        if (!session || session.owner !== key) throw new ReviewError(403, 'Use the developer review credential.');
-        return this.developer(session, parts.slice(2), method, body);
+        const current = this.store.current();
+        if (!current || !this.canAccess(request, current)) throw ownerRequired();
+        return await this.developer(current, parts.slice(2), method, body, url.origin);
       }
       if (parts[1] !== 'session' || !session) throw this.guestError(key) || invalidLink();
       const role = session.owner === key ? 'owner' : 'guest';
@@ -776,13 +811,14 @@ export class ReviewRoomDO extends DurableObject {
     return developerReview(this.store, owner, () => !!this.relay.bridge, () => this.broadcast());
   }
 
-  developer(session, [resource, id, action, extra], method, body) {
-    if (resource === 'bridge' && method === 'GET' && !id && session.local) {
-      return json({ role: 'owner', previewId: session.previewId });
+  async developer(session, [resource, id, action, extra], method, body, origin) {
+    if (resource === 'bridge' && method === 'GET' && !id) {
+      if (!session.local) throw new ReviewError(400, 'Choose a localhost or file preview to start a bridge.');
+      return json({ role: 'owner', previewId: session.previewId, owner_key: session.owner });
     }
     const api = this.developerApi(session.owner);
     if (method === 'GET' && resource === 'notes' && action === 'snapshot' && extra) return json(api.snapshot(id, extra));
-    if (method === 'GET' && resource === 'review' && !id) return json(api.review());
+    if (method === 'GET' && resource === 'review' && !id) return json(await this.reviewNotebook(api, session, origin));
     if (resource === 'notes' && !extra) {
       if (method === 'POST' && ['fix', 'claim', 'release'].includes(action)) return json(api[action](id, body));
       if (method === 'GET' && !action) return json(api.note(id));
@@ -790,13 +826,30 @@ export class ReviewRoomDO extends DurableObject {
     throw new ReviewError(404, 'This review item could not be found.');
   }
 
+  async reviewNotebook(api, session, origin) {
+    if (!session.notebook) return api.review();
+    const ownerId = this.ownerId();
+    const registry = developerRegistry(this.env, session.notebook.dev_key_hash);
+    const state = await registry.fetch('https://notebook.internal/_state?id=' + this.roomId, {
+      headers: ownerId ? { [userHeader]: ownerId } : {}
+    });
+    const { is_archived, archive_updated_at } = await state.json();
+    const data = this.notebookData(this.store.current());
+    const notebook = serializeNotebook({ ...data.metadata, ...data, notebook_id: this.roomId, is_archived,
+      updated_at: Math.max(data.metadata.updated_at, archive_updated_at ?? 0) }, { includeSecrets: true, origin });
+    return { ...api.review(), ...notebook };
+  }
+
   async mcp(request) {
     const key = bearer(request);
     const session = this.store.find(key);
     if (!session || session.owner !== key) {
-      return json({ error: 'Use the developer review credential.' }, 401, { 'WWW-Authenticate': 'Bearer' });
+      return apiError(401, 'Use the developer review credential.', ownerRequired(), { 'WWW-Authenticate': 'Bearer' });
     }
-    return mcpHttp(request, () => createReviewMcp(this.developerApi(key)));
+    const api = this.developerApi(key);
+    return mcpHttp(request, () => createReviewMcp({ ...api,
+      review: () => this.reviewNotebook(api, session, new URL(request.url).origin)
+    }));
   }
 
   packet(session, request, url) {

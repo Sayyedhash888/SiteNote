@@ -1,21 +1,21 @@
 import { createHash, randomBytes } from 'node:crypto';
 import bridge from './bundles/bridge.bundle.txt';
 import widget from './bundles/widget.bundle.txt';
-import { mcpCredential } from '../review-developer.js';
+import { preloaderCsp, preloaderHashes } from '../preloader-csp.cjs';
 import { ReviewError } from '../review-model.js';
 import { creationInput } from '../review-input.js';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
-import { registerNotebookTools } from '../notebook-mcp-tools.js';
+import { NOTEBOOK_MCP_INSTRUCTIONS, registerNotebookTools } from '../notebook-mcp-tools.js';
 import { mcpHttp } from './mcp-http.js';
+import { notebookLinks } from '../notebook-serializer.mjs';
 import { version } from '../package.json';
-import { accountHash, agentKeyPattern, devHash, developerRegistry, notebookFields } from './developer-registry.js';
-import { agentHeader, authConfig, clerkCsp, clerkUser, legacyCreateHeader, requireUser, userHeader } from './auth.js';
-import { devKeyPattern } from '../public/notebook-normalize.mjs';
-import { bearer, failure, json, livePath, operationId, previewRequestLimit, previewSizeError, privateHeaders, readJson, reply, requireSameHost, roomToken, widgetHeaders } from './worker-http.js';
+import { developerRegistry, notebookFields } from './developer-registry.js';
+import { accountRequired, agentHeader, authConfig, clerkCsp, clerkUser, legacyCreateHeader, ownerRequired, requireUser, resolveAuth, scopeHeader, userHeader } from './auth.js';
+import { apiError, failure, json, livePath, operationId, previewRequestLimit, previewSizeError, privateHeaders, readJson, reply, requireSameHost, roomToken, widgetHeaders } from './worker-http.js';
 export { ReviewRoomDO } from './review-room.js';
 export { DeveloperRegistryDO } from './developer-registry.js';
 
-const notFound = () => json({ error: 'This review link is invalid or is no longer available.' }, 404);
+const notFound = () => apiError(404, 'This review link is invalid or is no longer available.');
 const javascript = { 'Content-Type': 'text/javascript; charset=utf-8' };
 
 async function fetchWorker(request, env) {
@@ -23,118 +23,152 @@ async function fetchWorker(request, env) {
   const path = url.pathname.replace(/^\/__(?:sitenote|scopeshield)_notebook(?=\/)/, '');
   const room = name => env.REVIEW_ROOM.get(env.REVIEW_ROOM.idFromName(name));
   const config = authConfig(env, url);
-  const key = bearer(request) || '';
-  const agentMatch = agentKeyPattern.exec(key);
-  const agentHash = agentMatch && Buffer.from(agentMatch[1], 'base64url').toString('hex');
   const registry = hash => developerRegistry(env, hash);
-  const internal = (user, agent, socket = false) => {
+  if (path === '/api/auth/config' && request.method === 'GET') return json(config);
+  const auth = /^\/(?:api(?:\/|$)|mcp$)/.test(path) ? await resolveAuth(request, env, config, {
+    ownerToken: path === '/mcp' ? url.searchParams.get('token') : undefined,
+    async lookupAgent(hash, token) {
+      const response = await registry(hash).fetch('https://notebook.internal/_agent', {
+        headers: { Authorization: 'Bearer ' + token }
+      });
+      if (response.ok) return response.json();
+      await response.body?.cancel();
+    }
+  }) : null;
+  const internal = (context, socket = false) => {
     const headers = new Headers(request.headers);
-    for (const header of [userHeader, agentHeader, legacyCreateHeader]) headers.delete(header);
+    for (const header of [userHeader, agentHeader, scopeHeader, legacyCreateHeader]) headers.delete(header);
     const reviewKey = headers.get('X-SiteNote-Review');
     headers.delete('X-SiteNote-Review');
-    if (user) {
-      headers.set(userHeader, user);
+    headers.delete('Cookie');
+    if (context?.accountId && context.actorType === 'session') {
+      headers.set(userHeader, context.accountId);
       headers.delete('Authorization');
       if (roomToken.test(reviewKey || '')) headers.set('Authorization', 'Bearer ' + reviewKey);
     }
-    if (agent) headers.set(agentHeader, agent);
+    if (context?.actorType === 'owner_key') headers.set('Authorization', 'Bearer ' + context.key);
+    if (context?.registryHash && context.actorType !== 'session') headers.set(agentHeader, context.registryHash);
+    if (context?.scopedNotebookId) headers.set(scopeHeader, context.scopedNotebookId);
     if (socket) {
       headers.delete('Sec-WebSocket-Protocol');
-      if (user) headers.set('Sec-WebSocket-Protocol', 'sitenote');
+      if (context?.accountId) headers.set('Sec-WebSocket-Protocol', 'sitenote');
     }
     return headers;
   };
-  const forward = (name, user, agent, socket) => {
+  const forward = (name, context = auth, socket = false) => {
     url.pathname = path;
-    return room(name).fetch(new Request(new Request(url, request), { headers: internal(user, agent, socket) }));
+    return room(name).fetch(new Request(new Request(url, request), { headers: internal(context, socket) }));
   };
-  if (path === '/api/auth/config' && request.method === 'GET') return json(config);
+  const registryRequest = (target = path, context = auth) => {
+    const headers = internal(context);
+    if (context.accountId) headers.set(userHeader, context.accountId);
+    headers.set(agentHeader, context.registryHash);
+    if (config.mode === 'local') headers.set(legacyCreateHeader, 'true');
+    const destination = new URL(url);
+    destination.pathname = target;
+    return registry(context.registryHash).fetch(new Request(new Request(destination, request), { headers }));
+  };
+  const notebookScope = options => auth.scope(async () => {
+    if (!auth.registryHash) return null;
+    const active = await registry(auth.registryHash).fetch('https://notebook.internal/_active', {
+      headers: auth.accountId ? { [userHeader]: auth.accountId } : {}
+    });
+    return (await active.json()).active_notebook_id;
+  }, options);
+
   const notebook = /^\/api\/notebooks\/([a-f0-9]{32})\/(assets|share-link|feedback|launcher|canvas)(?:\/|$)/.exec(path);
   if (notebook) {
-    const user = await clerkUser(request, env, config);
-    const preflight = notebook[2] === 'assets' && request.method === 'OPTIONS' && widgetHeaders(request);
-    let agent;
-    if (agentHash && (notebook[2] === 'feedback' ||
-        (notebook[2] === 'assets' && ['GET', 'HEAD'].includes(request.method)) ||
-        (notebook[2] === 'share-link' && request.method === 'GET'))) {
-      const result = await registry(agentHash).fetch('https://notebook.internal/_agent', {
-        headers: { Authorization: 'Bearer ' + key }
-      });
-      if (result.ok) agent = agentHash;
-    }
-    if (!user && !agent && !preflight && !devKeyPattern.test(key) && !(roomToken.test(key) && key.startsWith(notebook[1]))) return notFound();
-    return forward(notebook[1], user, agent);
+    const [, id, resource] = notebook;
+    const preflight = resource === 'assets' && request.method === 'OPTIONS' && widgetHeaders(request);
+    const agentAllowed = resource === 'feedback' ||
+      (resource === 'assets' && ['GET', 'HEAD'].includes(request.method)) ||
+      (resource === 'share-link' && request.method === 'GET');
+    if ((auth.actorType === 'agent_token' && !agentAllowed) ||
+        (auth.scopedNotebookId && auth.scopedNotebookId !== id)) return notFound();
+    if (!preflight && auth.actorType === 'anonymous') throw ownerRequired();
+    return forward(id);
   }
   if (path === '/api/notebooks' || path.startsWith('/api/notebooks/') ||
       ['/api/dev/active-notebook', '/api/dev/mcp-heartbeat', '/api/dev/agent-key'].includes(path)) {
-    const user = await clerkUser(request, env, config);
-    const legacy = devKeyPattern.test(key);
-    const agentRegistry = agentHash && ['/api/dev/mcp-heartbeat', '/api/notebooks', '/api/notebooks/open-or-create'].includes(path);
-    if (!user && !legacy && !agentRegistry) {
-      if (config.mode === 'local') return json({ error: 'Use your SiteNote developer key.' }, 401);
-      requireUser(user, config);
+    const explicit = /^\/api\/notebooks\/([a-f0-9]{32})(?:\/(source|archive|links))?$/.exec(path);
+    if (auth.actorType === 'owner_key') {
+      if (!explicit && !(path === '/api/dev/active-notebook' && request.method === 'POST')) throw accountRequired();
+      if (explicit && explicit[1] !== auth.scopedNotebookId) return notFound();
+      if (request.method === 'DELETE') throw accountRequired();
+      const identity = await room(auth.scopedNotebookId).fetch('https://notebook.internal/_owner', {
+        headers: { Authorization: 'Bearer ' + auth.key }
+      });
+      if (!identity.ok) return identity;
+      Object.assign(auth, await identity.json());
     }
-    const headers = internal(user);
-    if (config.mode === 'local') headers.set(legacyCreateHeader, 'true');
-    url.pathname = path;
-    const hash = user ? accountHash(user) : agentRegistry ? agentHash : devHash(key);
-    return registry(hash).fetch(new Request(new Request(url, request), { headers }));
+    if (!auth.registryHash) {
+      if (config.mode !== 'local') requireUser(auth.accountId, config);
+      throw accountRequired();
+    }
+    if (auth.actorType === 'agent_token' && (
+      ['/api/dev/agent-key', '/api/notebooks/import'].includes(path) || request.method === 'DELETE')) throw accountRequired();
+    if (path === '/api/dev/active-notebook' && request.method === 'POST') await notebookScope({ fromBody: true });
+    if (path === '/api/notebooks/active' && request.method === 'GET') {
+      return registryRequest('/api/notebooks/' + await notebookScope());
+    }
+    if (explicit?.[2] === 'links' && request.method === 'GET') {
+      const result = await registryRequest('/api/notebooks/' + explicit[1]);
+      return result.ok ? json(notebookLinks(await result.json())) : result;
+    }
+    return registryRequest();
   }
 
   if (path === '/mcp') {
     const origin = request.headers.get('Origin');
-    if (origin !== null && origin !== url.origin) return json({ error: 'Origin is not allowed.' }, 403);
-    if (agentHash || (config.mode === 'local' && devKeyPattern.test(key))) {
-      if (agentHash && !(await registry(agentHash).fetch('https://notebook.internal/_agent', {
-        headers: { Authorization: 'Bearer ' + key }
-      })).ok) return json({ error: 'Use a valid SiteNote personal API token.' }, 401, { 'WWW-Authenticate': 'Bearer' });
-      const api = async (path, body) => {
-        const headers = { Authorization: 'Bearer ' + key };
-        if (body) headers['Content-Type'] = 'application/json';
+    if (origin !== null && origin !== url.origin) return apiError(403, 'Origin is not allowed.',
+      { hint: 'Connect to /mcp from the SiteNote origin or use a native MCP client.' });
+    if (auth.registryHash) {
+      const api = async (path, body, method = body ? 'POST' : 'GET') => {
+        const headers = new Headers();
+        for (const header of ['Authorization', 'Cookie']) {
+          if (request.headers.has(header)) headers.set(header, request.headers.get(header));
+        }
+        if (body) headers.set('Content-Type', 'application/json');
         const response = await fetchWorker(new Request(new URL('/api' + path, url.origin), {
-          method: body ? 'POST' : 'GET', headers, body: body && JSON.stringify(body)
+          method, headers, body: body && JSON.stringify(body)
         }), env);
         const data = await response.json();
-        if (!response.ok) throw Error((data.error || 'SiteNote could not complete the request.') +
+        if (!response.ok) throw Error((data.message || data.error) + (data.hint ? ' ' + data.hint : '') +
           (data.note ? ' (latest version ' + data.note.version + ')' : ''));
         return data;
       };
       return mcpHttp(request, () => {
-        const server = new McpServer({ name: 'sitenote-mcp', version });
+        const server = new McpServer({ name: 'sitenote-mcp', version }, { instructions: NOTEBOOK_MCP_INSTRUCTIONS });
         registerNotebookTools(server, api);
         return server;
       });
     }
-    const reviewKey = mcpCredential(request.headers.get('Authorization'), url.searchParams.get('token'));
-    if (!roomToken.test(reviewKey || '')) {
-      return json({ error: 'Use the developer review credential.' }, 401, { 'WWW-Authenticate': 'Bearer' });
+    if (auth.actorType === 'owner_key') {
+      url.search = '';
+      return forward(auth.scopedNotebookId);
     }
-    const headers = new Headers(request.headers);
-    headers.set('Authorization', 'Bearer ' + reviewKey);
-    url.pathname = '/mcp';
-    url.search = '';
-    return room(reviewKey.slice(0, 32)).fetch(new Request(new Request(url, request), { headers }));
+    return failure(accountRequired(), { 'WWW-Authenticate': 'Bearer' });
   }
 
   if (path === '/api/sessions' && request.method === 'POST') {
     requireSameHost(request);
-    const user = await clerkUser(request, env, config);
     const body = await readJson(request);
-    const temporary = !user && config.mode !== 'local' && body.temporary === true;
-    if (!temporary && config.mode !== 'local') requireUser(user, config);
+    const temporary = auth.actorType === 'anonymous' && config.mode !== 'local' && body.temporary === true;
+    if (auth.actorType === 'owner_key') throw accountRequired();
+    if (!temporary && config.mode !== 'local' && !auth.registryHash) requireUser(auth.accountId, config);
     if (body.operationId !== undefined && (typeof body.operationId !== 'string' || !operationId.test(body.operationId))) {
       throw new ReviewError(400, 'A valid request ID is required.');
     }
-    if (user) {
+    if (auth.registryHash) {
       const input = creationInput(body, url.host);
       url.pathname = '/api/notebooks/open-or-create';
-      const headers = internal(user);
+      const headers = internal(auth);
+      if (auth.accountId) headers.set(userHeader, auth.accountId);
+      headers.set(agentHeader, auth.registryHash);
+      if (config.mode === 'local') headers.set(legacyCreateHeader, 'true');
       headers.set('Idempotency-Key', input.operationId || crypto.randomUUID());
-      const result = await registry(accountHash(user)).fetch(new Request(url, { method: 'POST', headers,
-        body: JSON.stringify({ ...notebookFields(input), start_fresh: true }) }));
-      if (!result.ok) return result;
-      const { owner, guest } = await result.json();
-      return json({ owner, guest });
+      return registry(auth.registryHash).fetch(new Request(url, { method: 'POST', headers,
+        body: JSON.stringify({ ...notebookFields(input, body.raw_source?.trim()), start_fresh: true }) }));
     }
     const name = body.operationId
       ? createHash('sha256').update((temporary ? 'temporary:' : 'create:') + body.operationId).digest('hex').slice(0, 32)
@@ -146,28 +180,31 @@ async function fetchWorker(request, env) {
   const widgetRoute = /^\/api\/widget\/([a-f0-9]{32})\/notes$/.exec(path);
   if (widgetRoute) {
     const headers = widgetHeaders(request);
-    if (!headers) return reply(null, 403);
+    if (!headers) return apiError(403, 'Use the current widget invitation on the configured staging site.');
     if (request.method === 'OPTIONS') {
       return reply(null, 204, { ...headers, 'Access-Control-Allow-Headers': 'Authorization, Content-Type, X-Review-Session',
         'Access-Control-Allow-Methods': 'GET, POST' });
     }
-    const key = bearer(request) || '';
-    return roomToken.test(key) ? forward(key.slice(0, 32)) :
-      json({ error: 'Use the current widget invitation on the configured staging site.' }, 403, headers);
+    return auth.actorType === 'owner_key' ? forward(auth.scopedNotebookId) :
+      apiError(403, 'Use the current widget invitation on the configured staging site.', undefined, headers);
   }
 
   const snapshot = /^\/api\/rooms\/([a-f0-9]{32})\/snapshots\/[\w-]+$/.exec(path);
   if (snapshot) {
-    const user = await clerkUser(request, env, config);
-    return user || (roomToken.test(key) && key.startsWith(snapshot[1])) ? forward(snapshot[1], user) : notFound();
+    if (auth.actorType === 'anonymous' || (auth.scopedNotebookId && auth.scopedNotebookId !== snapshot[1])) return notFound();
+    return forward(snapshot[1]);
   }
 
   if (path.startsWith('/api/dev/')) {
-    const key = bearer(request) || '';
-    return roomToken.test(key) ? forward(key.slice(0, 32)) : json({ error: 'Use the developer review credential.' }, 403);
+    if (!auth.registryHash && auth.actorType !== 'owner_key') throw ownerRequired();
+    if (auth.actorType === 'agent_token' && !['/api/dev/review', '/api/dev/bridge'].includes(path)) {
+      return apiError(403, 'Use the notebook feedback tools with a personal API token.',
+        { hint: 'Call get_notes or resolve_note in MCP, or use the notebook owner key for the legacy review API.' });
+    }
+    return forward(await notebookScope({ fromBody: ['POST', 'PATCH'].includes(request.method) }));
   }
   const review = /^\/api\/session\/([^/]+)(?:\/|$)/.exec(path);
-  if (review) return roomToken.test(review[1]) ? forward(review[1].slice(0, 32), await clerkUser(request, env, config)) : notFound();
+  if (review) return roomToken.test(review[1]) ? forward(review[1].slice(0, 32)) : notFound();
 
   const preview = /^\/(preview|relay)\/([^/]+)(?:\/|$)/.exec(path);
   if (preview && roomToken.test(preview[2])) {
@@ -180,7 +217,8 @@ async function fetchWorker(request, env) {
 
   if (path === livePath) {
     const key = url.searchParams.get('key') || '';
-    return roomToken.test(key) ? forward(key.slice(0, 32), await clerkUser(request, env, config, true), undefined, true) : reply(null, 401);
+    if (!roomToken.test(key)) return apiError(401, 'Use your current notebook link.');
+    return forward(key.slice(0, 32), { actorType: 'session', accountId: await clerkUser(request, env, config, true) }, true);
   }
   if (request.headers.get('Upgrade')?.toLowerCase() === 'websocket' ||
       /^\/(api|preview|relay|_create|_temporary)(\/|$)/.test(path)) return notFound();
@@ -192,7 +230,14 @@ async function fetchWorker(request, env) {
 
   const reviewPage = /^\/(?:workspace\/?|legacy\/?|(?:owner|r)\/[^/]+\/?)$/.test(path);
   url.pathname = reviewPage ? '/' : path;
-  const asset = await env.ASSETS.fetch(new Request(url, request));
+  const assetRequest = new Request(url, request);
+  const shellPath = ['/', '/index.html'].includes(url.pathname);
+  if (shellPath) {
+    // A 304 from Assets carries its static policy without the inline hashes.
+    assetRequest.headers.delete('If-None-Match');
+    assetRequest.headers.delete('If-Modified-Since');
+  }
+  const asset = await env.ASSETS.fetch(assetRequest);
   if (asset.status === 404 && !reviewPage && ['GET', 'HEAD'].includes(request.method) &&
       !/^\/(?:api|preview|relay|live|__sitenote_notebook|__scopeshield_notebook)(?:\/|$)/.test(path) &&
       (request.headers.get('Accept') || '').includes('text/html')) {
@@ -200,12 +245,24 @@ async function fetchWorker(request, env) {
     const page404 = await env.ASSETS.fetch(new Request(url, request));
     return new Response(request.method === 'HEAD' ? null : page404.body, { status: 404, headers: page404.headers });
   }
-  const clerkPage = config.mode === 'clerk' && ['/', '/index.html'].includes(url.pathname) && !path.startsWith('/r/');
-  if (!reviewPage && !clerkPage) return asset;
+  const shell = asset.ok && shellPath &&
+    asset.headers.get('Content-Type')?.includes('text/html');
+  if (!shell) return asset;
+  const clerkPage = config.mode === 'clerk' && !path.startsWith('/r/');
   const headers = new Headers(asset.headers);
   for (const [name, value] of Object.entries(privateHeaders)) headers.set(name, value);
-  if (clerkPage) headers.set('Content-Security-Policy', clerkCsp(config.frontend));
-  return new Response(asset.body, { status: asset.status, headers });
+  headers.delete('ETag');
+  headers.delete('Last-Modified');
+  const policy = clerkPage ? clerkCsp(config.frontend) : headers.get('Content-Security-Policy') || "default-src 'self'";
+  if (request.method === 'HEAD') {
+    headers.set('Content-Security-Policy', policy);
+    return new Response(null, { status: asset.status, headers });
+  }
+  const html = await asset.text();
+  headers.set('Content-Security-Policy', preloaderCsp(policy, preloaderHashes(html)));
+  headers.delete('Content-Length');
+  headers.delete('Content-Encoding');
+  return new Response(html, { status: asset.status, headers });
 }
 
 export default {

@@ -1,21 +1,19 @@
 import { DurableObject } from 'cloudflare:workers';
-import { createHash, randomBytes } from 'node:crypto';
-import { devKeyPattern, matchNotebook, normalizeProjectSlug, normalizeSource, notebookIdPattern } from '../public/notebook-normalize.mjs';
+import { randomBytes } from 'node:crypto';
+import { matchNotebook, normalizeMode, normalizeProjectSlug, normalizeSource, notebookIdPattern } from '../public/notebook-normalize.mjs';
+import { serializeNotebook } from '../notebook-serializer.mjs';
 import { creationInput } from '../review-input.js';
 import { ReviewError } from '../review-model.js';
-import { bearer, failure, json, operationId, readJson, requireSameHost, roomToken } from './worker-http.js';
-import { legacyCreateHeader, userHeader } from './auth.js';
+import { apiError, bearer, failure, json, operationId, readJson, requireSameHost, roomToken } from './worker-http.js';
+import { accountRequired, agentHeader, authError, legacyCreateHeader, scopeHeader, userHeader } from './auth.js';
 
-export const devHash = key => createHash('sha256').update(key).digest('hex');
-export const accountHash = userId => devHash('clerk:' + userId);
-export const agentKeyPattern = /^sn_agent_([A-Za-z0-9_-]{43})_[A-Za-z0-9_-]{24}$/;
 export const developerRegistry = (env, hash) => env.DEVELOPER_REGISTRY.get(env.DEVELOPER_REGISTRY.idFromName(hash));
 export function notebookFields(input, rawSource, manifest) {
   const preview_source = { url: 'live_url', local: 'localhost', file: 'file_folder' }[input.source];
   const raw_source = rawSource || input.url || String(input.port ?? '');
   return {
     project_name: input.name, project_slug: normalizeProjectSlug(input.name),
-    mode: input.mode === 'solo' ? 'flight_deck' : 'client_review', preview_source, raw_source,
+    mode: normalizeMode(input.mode), preview_source, raw_source,
     ...normalizeSource(preview_source, raw_source, manifest),
     ...(preview_source === 'file_folder' && /^[a-f0-9]{64}$/.test(manifest || '') ? { folder_manifest: manifest } : {})
   };
@@ -43,8 +41,12 @@ export class DeveloperRegistryDO extends DurableObject {
         operation_id TEXT PRIMARY KEY, notebook_id TEXT NOT NULL, signature TEXT NOT NULL
       );
     `);
-    if (!this.sql.exec('PRAGMA table_info(notebooks_index)').toArray().some(column => column.name === 'owner_id')) {
+    const columns = this.sql.exec('PRAGMA table_info(notebooks_index)').toArray().map(column => column.name);
+    if (!columns.includes('owner_id')) {
       this.sql.exec('ALTER TABLE notebooks_index ADD COLUMN owner_id TEXT');
+    }
+    if (!columns.includes('archive_updated_at')) {
+      this.sql.exec('ALTER TABLE notebooks_index ADD COLUMN archive_updated_at INTEGER');
     }
   }
 
@@ -53,7 +55,7 @@ export class DeveloperRegistryDO extends DurableObject {
   rows(ownerId) {
     return this.sql.exec('SELECT * FROM notebooks_index WHERE owner_id IS ? ORDER BY last_opened_at DESC', ownerId).toArray().map(row => ({
       ...JSON.parse(row.payload), notebook_id: row.notebook_id, is_archived: !!row.is_archived, pending: !!row.pending,
-      last_opened_at: row.last_opened_at, revision: row.revision
+      last_opened_at: row.last_opened_at, revision: row.revision, archive_updated_at: row.archive_updated_at
     }));
   }
 
@@ -82,9 +84,39 @@ export class DeveloperRegistryDO extends DurableObject {
   }
 
   focus(id) {
+    if (!this.first('SELECT 1 FROM notebooks_index WHERE notebook_id = ? AND pending = 0 AND is_archived = 0', id)) return;
     this.sql.exec(`INSERT INTO active_focus VALUES (1, ?, ?)
       ON CONFLICT(id) DO UPDATE SET active_notebook_id = excluded.active_notebook_id, updated_at = excluded.updated_at`, id, Date.now());
     this.sql.exec('UPDATE notebooks_index SET last_opened_at = ? WHERE notebook_id = ?', Date.now(), id);
+  }
+
+  async resources(ownerId, hash, origin, { includeArchived = true, mode } = {}) {
+    const library = this.list(ownerId);
+    const resources = await Promise.all(library.notebooks.map(async row => {
+      if (!includeArchived && row.is_archived) return null;
+      try {
+        return this.resource(row, await this.room(row.notebook_id, hash, ownerId, 'open'), origin);
+      } catch (error) {
+        if (error.status !== 404 || this.first('SELECT 1 FROM notebooks_index WHERE notebook_id = ? AND pending = 0', row.notebook_id)) throw error;
+        return null;
+      }
+    }));
+    library.notebooks = resources.filter(row => row && (!mode || row.mode === mode));
+    return library;
+  }
+
+  resource(row, result, origin) {
+    const { revision, ...fields } = result.metadata;
+    const { archive_updated_at, pending, revision: indexRevision, ...summary } = row;
+    return { ...summary, ...fields, ...serializeNotebook({ ...fields, ...result,
+      notebook_id: row.notebook_id, is_archived: row.is_archived,
+      updated_at: Math.max(fields.updated_at, archive_updated_at ?? 0)
+    }, { includeSecrets: true, origin }) };
+  }
+
+  opened(result, id, resumed, origin) {
+    return { owner: result.owner, guest: result.guest, metadata: result.metadata,
+      ...this.resource({ notebook_id: id }, result, origin), resumed };
   }
 
   async room(id, hash, ownerId, action, body = {}) {
@@ -92,7 +124,7 @@ export class DeveloperRegistryDO extends DurableObject {
     const response = await ns.get(ns.idFromName(id)).fetch('https://notebook.internal/_notebook/' + id + '/' + action,
       { method: 'POST', body: JSON.stringify({ ...body, hash, ownerId }) });
     const result = await response.json();
-    if (!response.ok) throw new ReviewError(response.status, result.error);
+    if (!response.ok) throw authError(response.status, result.error, result.message, result.hint);
     return result;
   }
 
@@ -100,51 +132,42 @@ export class DeveloperRegistryDO extends DurableObject {
     const body = await readJson(request);
     const op = request.headers.get('Idempotency-Key') || body.operationId;
     if (!operationId.test(op || '')) throw new ReviewError(400, 'A valid request ID is required.');
-    const host = new URL(request.url).host;
+    const { host, origin } = new URL(request.url);
     if (body.selected_notebook_id && !body.start_fresh) {
       const found = this.rows(ownerId).find(row => row.notebook_id === body.selected_notebook_id && !row.pending && !row.is_archived);
       if (!found) throw notFound();
       const result = await this.room(found.notebook_id, hash, ownerId, 'open');
       this.sync(found.notebook_id, result.metadata, ownerId);
       this.focus(found.notebook_id);
-      return json({ ...result, notebook_id: found.notebook_id, resumed: true });
+      return json(this.opened(result, found.notebook_id, true, origin));
     }
-    const source = { live_url: 'url', localhost: 'local', file_folder: 'file' }[body.preview_source];
-    const mode = { client_review: 'client', flight_deck: 'solo' }[body.mode];
-    const raw = typeof body.raw_source === 'string' ? body.raw_source.trim() : '';
-    if (!source || !mode || raw.length > 2048) throw new ReviewError(400, 'Choose a notebook mode and preview source.');
     const manifest = body.folder_manifest;
-    const normal = normalizeSource(body.preview_source, raw, manifest);
-    const inputBody = { name: body.project_name, source, mode, operationId: op };
-    if (source === 'url' && raw) inputBody.url = raw.includes('://') ? raw : 'https://' + raw;
-    if (source === 'local' && raw) inputBody.port = Number(normal.source_origin?.split(':').at(-1));
-    if (typeof body.project_name !== 'string') throw new ReviewError(400, 'Enter a project name.');
-    const fields = notebookFields(inputBody, raw, manifest);
+    const preview = Object.hasOwn(body, 'preview_source') ? body.preview_source : 'url';
+    const input = creationInput({ ...body, preview_source: preview, name: body.project_name, operationId: op }, host);
+    const fields = notebookFields(input, body.raw_source?.trim(), manifest);
+    const raw = fields.raw_source;
     const signature = JSON.stringify({ fields, fresh: !!body.start_fresh, update: !!body.update_source });
     const reservation = this.first('SELECT * FROM create_requests WHERE operation_id = ?', op);
     const rows = this.rows(ownerId);
     const { match, conflict } = reservation ? {} : matchNotebook(rows, { ...fields,
       start_fresh: !!body.start_fresh, update_source: body.update_source === true });
-    if (conflict) return json({ code: 'SOURCE_CONFLICT', error: 'This project already has a different preview source.', notebook: conflict }, 409);
+    if (conflict) return json({ code: 'SOURCE_CONFLICT', error: 'SOURCE_CONFLICT', message: 'This project already has a different preview source.',
+      hint: 'Set update_source to true to replace the preview, or start_fresh to create a separate notebook.', notebook: conflict }, 409);
     if (reservation && reservation.signature !== signature) throw new ReviewError(409, 'This request ID is already in use.');
     const reserved = reservation && rows.find(row => row.notebook_id === reservation.notebook_id && !row.is_archived);
     if (reservation && !reserved) throw notFound();
     const target = reserved || match;
     if (target && !target.pending) {
-      const update = !reservation && !!normal.normalized_source &&
-        (body.update_source === true || target.source_origin === normal.source_origin) &&
-        target.normalized_source !== normal.normalized_source;
-      const input = update ? creationInput({ ...inputBody, name: target.project_name }, host) : undefined;
-      const result = await this.room(target.notebook_id, hash, ownerId, 'open', { input, raw, manifest });
+      const update = !reservation && !!fields.normalized_source &&
+        (body.update_source === true || target.source_origin === fields.source_origin) &&
+        target.normalized_source !== fields.normalized_source;
+      const result = await this.room(target.notebook_id, hash, ownerId, 'open',
+        { input: update ? { ...input, name: target.project_name } : undefined, raw, manifest });
       this.sync(target.notebook_id, result.metadata, ownerId);
       this.focus(target.notebook_id);
-      return json({ ...result, notebook_id: target.notebook_id, resumed: true });
+      return json(this.opened(result, target.notebook_id, true, origin));
     }
-    if (!ownerId && request.headers.get(legacyCreateHeader) !== 'true') {
-      throw new ReviewError(401, 'Sign in to create a notebook.');
-    }
-    const input = creationInput(inputBody, host);
-    if (raw && !normal.normalized_source) throw new ReviewError(400, 'Enter a valid preview source.');
+    if (!ownerId && request.headers.get(legacyCreateHeader) !== 'true') throw accountRequired();
     const id = target?.notebook_id ?? randomBytes(16).toString('hex');
     this.ctx.storage.transactionSync(() => {
       this.reserve(id, fields, ownerId);
@@ -153,7 +176,7 @@ export class DeveloperRegistryDO extends DurableObject {
     const result = await this.room(id, hash, ownerId, 'create', { input, raw, fields });
     this.sync(id, result.metadata, ownerId);
     this.focus(id);
-    return json({ ...result, notebook_id: id, resumed: !!target });
+    return json(this.opened(result, id, !!target, origin));
   }
 
   async fetch(request) {
@@ -168,14 +191,24 @@ export class DeveloperRegistryDO extends DurableObject {
       const path = url.pathname;
       const method = request.method;
       const kv = this.ctx.storage.kv;
-      const agent = agentKeyPattern.test(key) && key === kv.get('agentKey');
-      const ownerId = request.headers.get(userHeader) || (agent ? kv.get('ownerId') : null);
-      if (path === '/_agent' && method === 'GET') return new Response(null, { status: agent ? 204 : 401 });
-      if ((agent && !['/api/dev/mcp-heartbeat', '/api/notebooks', '/api/notebooks/open-or-create'].includes(path)) ||
-          (!agent && !ownerId && !devKeyPattern.test(key))) {
-        throw new ReviewError(401, 'Use your SiteNote developer key or sign in.');
+      if (path === '/_agent' && method === 'GET') {
+        return key && key === kv.get('agentKey') ? json({ accountId: kv.get('ownerId') ?? null }) :
+          apiError(401, 'This personal API token is invalid.');
       }
-      const hash = ownerId ? accountHash(ownerId) : agent ? Buffer.from(agentKeyPattern.exec(key)[1], 'base64url').toString('hex') : devHash(key);
+      const ownerId = request.headers.get(userHeader);
+      const agent = key.startsWith('sn_agent_');
+      if (path === '/_state' && method === 'GET') {
+        const row = this.first('SELECT is_archived, archive_updated_at FROM notebooks_index WHERE notebook_id = ? AND owner_id IS ? AND pending = 0',
+          url.searchParams.get('id'), ownerId);
+        return json(row ?? {});
+      }
+      if (path === '/_active' && method === 'GET') {
+        const active = this.first('SELECT active_notebook_id FROM active_focus WHERE id = 1')?.active_notebook_id;
+        return json({ active_notebook_id: active ?? null });
+      }
+      const hash = request.headers.get(agentHeader);
+      if (!hash) throw accountRequired();
+      const scopedId = request.headers.get(scopeHeader);
       if (method !== 'GET') requireSameHost(request);
       if (path === '/api/dev/agent-key' && method === 'POST' && (ownerId || request.headers.get(legacyCreateHeader) === 'true') && !agent) {
         let agentKey = kv.get('agentKey');
@@ -189,15 +222,17 @@ export class DeveloperRegistryDO extends DurableObject {
         return json({ agentKey });
       }
       if (path === '/api/notebooks' && method === 'GET') {
-        const library = this.list(ownerId);
-        if (agent) library.notebooks = library.notebooks.map(({ active_share_slug, ...row }) => row);
-        return json(library);
+        const filter = url.searchParams.get('mode');
+        const mode = normalizeMode(filter);
+        if (filter !== null && !mode) throw new ReviewError(400, 'Choose a notebook mode.');
+        return json(await this.resources(ownerId, hash, url.origin,
+          { includeArchived: url.searchParams.get('include_archived') !== 'false', mode }));
       }
-      if (path === '/api/notebooks/open-or-create' && method === 'POST') {
+      if (['/api/notebooks/open-or-create', '/api/notebooks'].includes(path) && method === 'POST') {
         const response = await this.open(request, hash, ownerId);
         if (!agent || !response.ok) return response;
-        const { notebook_id, resumed } = await response.json();
-        return json({ notebook_id, resumed });
+        const { owner, guest, metadata, ...resource } = await response.json();
+        return json(resource);
       }
       if (path === '/api/notebooks/import' && method === 'POST') {
         const { owner, clientReview } = await readJson(request);
@@ -205,31 +240,43 @@ export class DeveloperRegistryDO extends DurableObject {
         const id = owner.slice(0, 32);
         const result = await this.room(id, hash, ownerId, 'import', { owner, clientReview: clientReview === true });
         this.sync(id, result.metadata, ownerId, true);
-        return json({ notebook_id: id, guest: result.guest });
+        return json({ ...this.resource({ notebook_id: id }, result, url.origin), guest: result.guest });
       }
       if (path === '/api/dev/mcp-heartbeat' && method === 'POST') {
         this.ctx.storage.kv.put('mcpLastSeen', Date.now());
-        const library = this.list(ownerId);
-        if (agent) library.notebooks = library.notebooks.map(({ active_share_slug, ...row }) => row);
-        return json(library);
+        return json(await this.resources(ownerId, hash, url.origin));
       }
       if (path === '/api/dev/active-notebook') {
-        if (method === 'GET') return json(this.list(ownerId));
+        if (method === 'GET') return json(await this.resources(ownerId, hash, url.origin));
         if (method !== 'POST') throw notFound();
-        const { notebook_id: id } = await readJson(request);
-        if (!notebookIdPattern.test(id || '') || !this.rows(ownerId).some(row => row.notebook_id === id && !row.is_archived && !row.pending)) throw notFound();
+        const id = scopedId;
+        const row = this.rows(ownerId).find(row => row.notebook_id === id && !row.is_archived && !row.pending);
+        if (!row) throw notFound();
         this.focus(id);
-        return json({ notebook_id: id, mcp_last_seen_at: this.ctx.storage.kv.get('mcpLastSeen') ?? null });
+        return json({ ...this.resource(row, await this.room(id, hash, ownerId, 'open'), url.origin),
+          mcp_last_seen_at: kv.get('mcpLastSeen') ?? null });
       }
       const [, , , id, action, extra] = path.split('/');
       if (!notebookIdPattern.test(id || '') || extra) throw notFound();
       const row = this.rows(ownerId).find(item => item.notebook_id === id && (!item.pending || method === 'DELETE'));
       if (!row) throw notFound();
+      if (!action && method === 'GET') return json(this.resource(row, await this.room(id, hash, ownerId, 'open'), url.origin));
       if (action === 'archive' && method === 'POST') {
-        const { archived } = await readJson(request);
-        this.sql.exec('UPDATE notebooks_index SET is_archived = ? WHERE notebook_id = ? AND pending = 0', archived === false ? 0 : 1, id);
-        if (archived !== false) this.sql.exec('DELETE FROM active_focus WHERE active_notebook_id = ?', id);
-        return json(this.list(ownerId));
+        const { archived = true } = await readJson(request);
+        if (typeof archived !== 'boolean') throw new ReviewError(400, 'Set archived to true or false.');
+        const result = await this.room(id, hash, ownerId, 'open');
+        const current = this.rows(ownerId).find(item => item.notebook_id === id && !item.pending);
+        if (!current) throw notFound();
+        if (current.is_archived !== archived) {
+          current.is_archived = archived;
+          current.archive_updated_at = Date.now();
+          this.ctx.storage.transactionSync(() => {
+            this.sql.exec('UPDATE notebooks_index SET is_archived = ?, archive_updated_at = ? WHERE notebook_id = ?',
+              +archived, current.archive_updated_at, id);
+            if (archived) this.sql.exec('DELETE FROM active_focus WHERE active_notebook_id = ?', id);
+          });
+        }
+        return json(this.resource(current, result, url.origin));
       }
       if (!action && method === 'DELETE' && row.is_archived) {
         this.sql.exec('UPDATE notebooks_index SET pending = 2 WHERE notebook_id = ?', id);
@@ -243,17 +290,21 @@ export class DeveloperRegistryDO extends DurableObject {
         });
         return json({ deleted: true });
       }
-      if (action === 'source' && method === 'POST') {
-        const { preview_source: type, raw_source: raw } = await readJson(request);
-        const source = { live_url: 'url', localhost: 'local', file_folder: 'file' }[type];
-        if (!source || typeof raw !== 'string' || raw.length > 2048) throw new ReviewError(400, 'Choose a valid preview source.');
-        const { normalized_source, source_origin } = normalizeSource(type, raw);
-        if (!normalized_source && source !== 'file') throw new ReviewError(400, 'Choose a valid preview source.');
-        const input = creationInput({ name: row.project_name, source, mode: row.mode === 'flight_deck' ? 'solo' : 'client',
-          url: raw.includes('://') ? raw : 'https://' + raw, port: Number(source_origin?.split(':').at(-1)) }, url.host);
-        const result = await this.room(id, hash, ownerId, 'open', { input, raw });
+      if ((!action && method === 'PATCH') || (action === 'source' && method === 'POST')) {
+        const body = await readJson(request);
+        if (body.set_active !== undefined && typeof body.set_active !== 'boolean') {
+          throw new ReviewError(400, 'Set set_active to true or false.');
+        }
+        if (body.set_active && row.is_archived) {
+          throw authError(409, 'NOTEBOOK_ARCHIVED', 'The notebook is archived.', 'Restore it with archive_notebook before setting it active.');
+        }
+        const changes = ['project_name', 'mode', 'preview_source', 'raw_source', 'port'].some(field => body[field] !== undefined);
+        const result = await this.room(id, hash, ownerId, changes ? 'update' : 'open', { changes: body, host: url.host });
         this.sync(id, result.metadata, ownerId);
-        return json(result.metadata);
+        const current = this.rows(ownerId).find(item => item.notebook_id === id && !item.pending);
+        if (!current) throw notFound();
+        if (body.set_active && !current.is_archived) this.focus(id);
+        return json(this.resource(current, result, url.origin));
       }
       throw notFound();
     } catch (error) { return failure(error); }

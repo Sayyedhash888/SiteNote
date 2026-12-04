@@ -4,27 +4,29 @@ const { createHash, randomUUID } = require('node:crypto');
 const { mkdtemp, writeFile, readFile } = require('node:fs/promises');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
-const { registerNotebookTools } = require('./notebook-mcp-tools');
+const { registerNotebookTools, NOTEBOOK_MCP_INSTRUCTIONS } = require('./notebook-mcp-tools');
 
 const prefix = '/__sitenote_notebook/api';
 const result = data => ({ structuredContent: data, content: [{ type: 'text', text: JSON.stringify(data, null, 2) }] });
 const digest = data => createHash('sha256').update(data).digest('hex');
 
 function createNotebookMcp({ origin, token, pinned }) {
-  const server = new McpServer({ name: 'sitenote', version: require('./package.json').version });
+  const server = new McpServer({ name: 'sitenote', version: require('./package.json').version },
+    { instructions: NOTEBOOK_MCP_INSTRUCTIONS });
   const id = z.string().regex(/^[a-f0-9]{32}$/);
   const annotationId = z.string().regex(/^[\w-]{1,80}$/);
   const notebook_id = id.optional();
   let selected, temp;
   const sessionId = randomUUID();
-  async function api(path, body) {
+  async function api(path, body, method = body ? 'POST' : 'GET') {
     const headers = { Authorization: 'Bearer ' + token, 'X-Review-Session': sessionId };
     if (body) headers['Content-Type'] = 'application/json';
-    const response = await fetch(origin + prefix + path, { headers, method: body ? 'POST' : 'GET',
+    const response = await fetch(origin + prefix + path, { headers, method,
       body: body && JSON.stringify(body), redirect: 'error', signal: AbortSignal.timeout(20000) });
     if (!response.ok) {
       const failure = await response.json().catch(() => ({}));
-      throw new Error((failure.error || 'SiteNote returned HTTP ' + response.status) +
+      throw new Error((failure.message || failure.error || 'SiteNote returned HTTP ' + response.status) +
+        (failure.hint ? ' ' + failure.hint : '') +
         (failure.note ? ' (latest version ' + failure.note.version + ')' : ''));
     }
     return response.headers.get('Content-Type') === 'image/webp' ? response : response.json();
@@ -136,7 +138,7 @@ function createNotebookMcp({ origin, token, pinned }) {
     return result(create_if_expired && link.status === 'expired' ?
       await api(path, { action: 'renew', share_slug: link.share_slug }) : link);
   }, false);
-  registerNotebookTools(server, api);
+  registerNotebookTools(server, api, { defaultNotebookId: () => pinned || selected });
   return server;
 }
 

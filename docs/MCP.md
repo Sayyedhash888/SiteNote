@@ -7,15 +7,20 @@ On the home page, open **Settings → MCP setup** and copy the JSON configuratio
 | Tool | Use |
 | --- | --- |
 | `create_notebook` | Create a Zephyr or Slate notebook. Supply the same `request_id` to retry a creation. |
-| `list_notebooks` | List your saved notebooks and the active selection. |
+| `list_notebooks` | List saved notebooks and the active selection. Filter by `mode` or pass `include_archived: true`. |
+| `get_notebook` | Read a notebook by ID or inspect the active notebook. |
+| `update_notebook` | Rename a notebook, change its mode or preview, or pass `set_active: true`. |
+| `archive_notebook` | Archive a notebook or restore it with `archived: false`. |
 | `add_note` | Add a text note. Supply the same `request_id` to retry a submission. |
 | `get_notes` | Read saved notes, optionally filtered by status. |
 | `resolve_note` | Mark an open note fixed with a summary and the expected version. After evidence is still required for approval. |
-| `get_client_link` | Read the current Zephyr invitation and expiration. Treat the returned link as a credential. |
+| `get_client_link` | Get the client share link by notebook ID or exact project name, or use the active notebook. The response includes expiry and preview availability. |
+
+Notebook lifecycle tools return `urls.dev` for both Zephyr (`client_review`) and Slate (`flight_deck`). Zephyr also returns its current share link in `urls.client`. Use `preview_source: "localhost"` and `raw_source: "5000"` for a local app on port 5000. Run the returned `bridge.command` in the background, then inspect `bridge.status` with `get_notebook`. The command and developer URL contain the notebook owner key.
 
 ## Managed notebooks
 
-For a stdio client, open **Settings → Workflow → Connect a coding agent** in a developer review. Download `sitenote-mcp.cjs` and replace the example launcher path in the copied configuration. The launcher uses `SITENOTE_API_URL` and `SITENOTE_DEV_KEY` to follow the notebook focused in your browser. **Pin to this notebook only** adds `SITENOTE_NOTEBOOK_ID`. The launcher also supports the six remote notebook tools above.
+For a stdio client, open **Settings → Workflow → Connect a coding agent** in a developer review. Download `sitenote-mcp.cjs` and replace the example launcher path in the copied configuration. The launcher uses `SITENOTE_API_URL` and `SITENOTE_DEV_KEY` to follow the notebook focused in your browser. **Pin to this notebook only** adds `SITENOTE_NOTEBOOK_ID`. The launcher also supports the remote notebook tools above.
 
 | Tool | Use |
 | --- | --- |

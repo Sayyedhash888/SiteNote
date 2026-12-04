@@ -26,7 +26,11 @@ const homeSettingsModule = !key && import(resolveMod('./home-settings.js'));
 const orbitHeroModule = !key && !isLegacyRoute && import(resolveMod('./orbit-hero.js'));
 const shelfHeroModule = !key && !isLegacyRoute && import(resolveMod('./shelf-hero.js'));
 const notebookEvidenceModule = key ? import(resolveMod('./notebook-evidence.js')) : undefined;
-const notebookNormalization = import(resolveMod('./notebook-normalize.mjs'));
+let bridgeCommand;
+const notebookNormalization = import(resolveMod('./notebook-normalize.mjs')).then(module => {
+  bridgeCommand = module.bridgeCommand;
+  return module;
+});
 const notebookGroupsModule = import(resolveMod('./notebook-groups.mjs'));
 let notebooks, evidenceSync, evidenceReady, notebookInitialization;
 let historyMode = 'all';
@@ -101,7 +105,7 @@ async function api(path, body, method = 'POST', keepalive = false) {
     throw Error('The notebook could not be reached. Check your connection and try again.');
   }
   const data = await response.json().catch(() => ({}));
-  if (!response.ok) throw Object.assign(Error(data.error || 'SiteNote could not complete this request. Try again.'), { status: response.status, ...data });
+  if (!response.ok) throw Object.assign(Error(data.message || data.error || 'SiteNote could not complete this request. Try again.'), { status: response.status, ...data });
   return data;
 }
 function newId() { return crypto.randomUUID(); }
@@ -1294,6 +1298,10 @@ $('extend-client-link').onclick = event => changeClientAccess('extend', event.cu
 $('confirm-end-client').onclick = event => changeClientAccess(pendingClientAccess, event.currentTarget);
 $('new-client-link').onclick = event => changeClientAccess('invite', event.currentTarget);
 function updateCommand(event) {
+  if (!bridgeCommand) {
+    void notebookNormalization.then(() => updateCommand(event));
+    return;
+  }
   const fileMode = state.source ? state.source === 'file' : $('bridge-source').querySelector('input:checked').value === 'file';
   $('bridge-title').textContent = fileMode ? 'Connect your file or folder' : 'Connect your localhost server';
   $('bridge-port-fields').hidden = fileMode;
@@ -1308,12 +1316,10 @@ function updateCommand(event) {
   if (event?.currentTarget === pathField && (['insertFromPaste', 'insertFromDrop'].includes(event.inputType) || event.type === 'change') &&
       pathField.value !== filePath) pathField.value = filePath;
   const valid = fileMode ? picker || !!filePath : Number.isInteger(port) && port >= 1 && port <= 65535;
-  const fetchBridge = "if(Number(process.versions.node.split('.')[0])<22||typeof fetch==='undefined'){console.error('SiteNote requires Node.js 22 or newer. Install it and retry.');process.exit(1)}fetch(process.argv.at(-1)+'/bridge.js').then(r=>{if(r.ok===false)throw Error('HTTP '+r.status);return r.text()}).then(eval).catch(e=>{console.error('Bridge download failed: '+e.message+'. Check the notebook URL and network, then retry.');process.exitCode=1})";
   // Keep path text out of shell syntax on Windows, macOS, and Linux.
   const encoded = fileMode && !picker ? btoa(Array.from(new TextEncoder().encode(filePath), byte => String.fromCharCode(byte)).join('')) : '';
-  const decode = encoded ? "process.argv[2]=Buffer.from(process.argv[2],'base64').toString();" : '';
-  const source = fileMode ? mode + (encoded ? ' ' + encoded : '') : port;
-  $('command').value = valid ? `node -e "${decode}${fetchBridge}" -- ${source} ${key} "${location.origin}"` : '';
+  const source = fileMode ? mode : port;
+  $('command').value = valid ? bridgeCommand(source, key, location.origin, encoded) : '';
   $('copy-command').disabled = !valid;
   $('setup-hint').textContent = valid ? 'This command contains your developer key. Keep it private.' :
     fileMode ? `Enter a ${mode === '--dir' ? 'folder' : 'file'} path from the terminal’s working directory, or use an absolute path.` : 'Enter a port between 1 and 65535.';
@@ -1795,7 +1801,10 @@ function repinNote(note) {
       const response = await reviewFetch(root + '/api/notebooks/' + state.notebookId + '/feedback/' + note.id + '/repin',
         { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + key },
           body: JSON.stringify({ version: note.version, pin }) });
-      if (!response.ok) throw Error((await response.json()).error || 'Could not move the pin.');
+      if (!response.ok) {
+        const failure = await response.json();
+        throw Error(failure.message || failure.error || 'Could not move the pin.');
+      }
       pixelMatches.set(note.id, { point, match_state: 'reanchored', confidence: 1 });
       notebooks?.changed(state.notebookId);
       refreshState();
@@ -2176,6 +2185,8 @@ async function refreshState() {
     if (terminated) return;
     if (!['owner', 'guest'].includes(next.role)) throw Error('The notebook returned an unexpected response.');
     const initializing = !state;
+    if (initializing && window.__sitenoteShelfSettled) await window.__sitenoteShelfSettled;
+    if (terminated) return;
     $('session-message').hidden = true;
     $('workspace').hidden = false;
     render(next);
@@ -2413,6 +2424,7 @@ async function openNotebookFromShelf(item) {
   if (errorText) throw Error(errorText);
 }
 async function showHome() {
+  if (window.__sitenoteShelfSettled) await window.__sitenoteShelfSettled;
   const { setupHomeSettings } = await homeSettingsModule;
   setupHomeSettings({ copy, update: () => {
     updateSource();
@@ -2535,11 +2547,9 @@ async function showHome() {
 }
 async function startReview() {
   if (!key) {
-    $('home-loading').hidden = false;
     await accountReady;
-    $('home-loading').hidden = true;
     if (account?.signedIn()) {
-      if (account.resumeOwner()) return;
+      if (account.resumeOwner()) return false;
       if (legacyLibrary) {
         $('back-to-notebooks').hidden = false;
         $('legacy-notebooks-help').hidden = false;
@@ -2547,6 +2557,7 @@ async function startReview() {
         $('create-title').parentElement.classList.add('legacy-start');
       }
       await showHome();
+      await notebookInitialization.then(library => library.ready).catch(() => {});
       if (!legacyLibrary && restorePendingNotebook()) void submitNotebook({}, true);
     } else if (signedOut() && (['signin', 'signup'].includes(search.get('auth')) || legacyLibrary)) {
       document.body.classList.remove('orbit-active', 'shelf-active', 'workspace-open');
@@ -2556,6 +2567,7 @@ async function startReview() {
       sessionMessage('Could not load SiteNote', 'Reload the page to try again.', false);
     } else {
       await showHome();
+      await notebookInitialization.then(library => library.ready).catch(() => {});
       if (signedOut()) {
         $('home-sign-in').href = (isLegacyRoute ? '/legacy' : '/') + '?auth=signin';
         $('home-sign-in').hidden = false;
@@ -2572,7 +2584,7 @@ async function startReview() {
   if (reviewRoute?.[1] === 'owner' && (legacyLibrary || account?.mode === 'local')) {
     await notebookInitialization.then(library => library.ready).catch(() => {});
   }
-  refreshState();
+  await refreshState();
   window.addEventListener('online', () => { refreshState(); void connect(); });
   window.addEventListener('offline', () => connection('Offline'));
 }

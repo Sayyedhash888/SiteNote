@@ -47,7 +47,7 @@ async function main() {
     if (!response.ok) {
       const failure = await response.json().catch(() => ({}));
       const latest = failure.note ? ` (latest version ${failure.note.version}, status ${failure.note.status})` : '';
-      throw new Error((failure.error || `SiteNote returned HTTP ${response.status}.`) + latest);
+      throw new Error((failure.message || failure.error || `SiteNote returned HTTP ${response.status}.`) + latest);
     }
     return response.json();
   }

@@ -2,13 +2,30 @@ export const DEFAULT_LINK_TTL_MS = 7 * 86400000;
 export const devKeyPattern = /^sn_dev_[A-Za-z0-9_-]{43}$/;
 export const notebookIdPattern = /^[a-f0-9]{32}$/;
 
+const modes = new Map([
+  ['zephyr', 'client_review'], ['client', 'client_review'], ['client_review', 'client_review'],
+  ['slate', 'flight_deck'], ['solo', 'flight_deck'], ['flight_deck', 'flight_deck']
+]);
+const sources = new Map([
+  ['url', 'url'], ['live_url', 'url'], ['localhost', 'localhost'], ['local', 'localhost'],
+  ['file_folder', 'file_folder'], ['file', 'file_folder']
+]);
+export const modeAliases = [...modes.keys()];
+export const previewAliases = [...sources.keys()];
+export const normalizeMode = value => modes.get(typeof value === 'string' ? value.trim().toLowerCase() : '');
+export const modeLabel = mode => normalizeMode(mode) === 'flight_deck' ? 'Slate' : 'Zephyr';
+export const reviewMode = mode => ({ client_review: 'client', flight_deck: 'solo' })[normalizeMode(mode)];
+export const normalizePreview = value => sources.get(typeof value === 'string' ? value.trim().toLowerCase() : '');
+export const reviewSource = source => ({ url: 'url', localhost: 'local', file_folder: 'file' })[normalizePreview(source)];
+
 export function normalizeProjectSlug(name = '') {
   return name.trim().normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '');
 }
 
 export function normalizeSource(type, raw = '', manifest) {
+  type = normalizePreview(type);
   raw = String(raw).trim();
-  if (!raw) return { normalized_source: '' };
+  if (!type || !raw) return { normalized_source: '' };
   if (type === 'file_folder') {
     const folder = raw.normalize('NFKC').replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
     const suffix = /^[a-f0-9]{64}$/.test(manifest || '') ? '#' + manifest : '';
@@ -42,9 +59,9 @@ export function matchNotebook(notebooks, input) {
   if (input.selected_notebook_id) {
     return { match: active.find(row => row.notebook_id === input.selected_notebook_id) };
   }
-  const sameMode = active.filter(row => row.mode === input.mode);
+  const sameMode = active.filter(row => normalizeMode(row.mode) === normalizeMode(input.mode));
   const sourceMatches = row => !!input.normalized_source && row.normalized_source === input.normalized_source &&
-    (!row.preview_source || !input.preview_source || row.preview_source === input.preview_source);
+    (!row.preview_source || !input.preview_source || normalizePreview(row.preview_source) === normalizePreview(input.preview_source));
   const exact = sameMode.find(sourceMatches);
   if (exact) return { match: exact };
   const named = sameMode.find(row => input.project_slug && row.project_slug === input.project_slug);
@@ -56,4 +73,11 @@ export function matchNotebook(notebooks, input) {
     return { conflict: named };
   }
   return { opposite: active.find(sourceMatches) };
+}
+
+export function bridgeCommand(source, owner, origin, encodedPath = '') {
+  const download = "if(Number(process.versions.node.split('.')[0])<22){console.error('SiteNote requires Node.js 22 or newer.');process.exit(1)}fetch(process.argv.at(-1)+'/bridge.js').then(r=>{if(r.ok===false)throw Error('HTTP '+r.status);return r.text()}).then(eval).catch(e=>{console.error('Bridge download failed: '+e.message);process.exitCode=1})";
+  const decode = encodedPath ? "process.argv[2]=Buffer.from(process.argv[2],'base64').toString();" : '';
+  const args = encodedPath ? source + ' ' + encodedPath : source;
+  return 'node -e "' + decode + download + '" -- ' + args + ' ' + owner + ' "' + origin + '"';
 }

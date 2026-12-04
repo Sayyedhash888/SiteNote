@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { ReviewError, webpSize } from '../review-model.js';
-import { failure, json, readBytes, reply } from './worker-http.js';
+import { apiError, failure, json, readBytes, reply } from './worker-http.js';
 
 export const assetIdPattern = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const shaPattern = /^[a-f0-9]{64}$/;
@@ -75,13 +75,13 @@ export function notebookAssets(ctx, store, broadcast) {
       const [id, hashPart, extra] = parts;
       const method = request.method;
       if (id === 'blob' && !extra && method === 'HEAD' && shaPattern.test(hashPart || '')) {
-        return first('SELECT 1 AS found FROM screenshot_blobs WHERE sha256 = ?', hashPart) ? reply(null, 200) : reply(null, 404);
+        return first('SELECT 1 AS found FROM screenshot_blobs WHERE sha256 = ?', hashPart) ? reply(null, 200) : apiError(404, 'This notebook screenshot could not be found.');
       }
-      if (hashPart || !assetIdPattern.test(id || '')) return reply(null, 404);
+      if (hashPart || !assetIdPattern.test(id || '')) return apiError(404, 'This notebook screenshot could not be found.');
       if (method === 'GET' || method === 'HEAD') {
         const current = meta(id) || migrateLegacy(id);
         if (!current || (role === 'guest' && current.kind === 'session_snapshot' &&
-            !session.notes.some(note => note.after?.id === id || note.history.some(event => event.snapshot?.id === id)))) return reply(null, 404);
+            !session.notes.some(note => note.after?.id === id || note.history.some(event => event.snapshot?.id === id)))) return apiError(404, 'This notebook screenshot could not be found.');
         const etag = '"' + current.sha256 + '"';
         const headers = { 'Content-Type': 'image/webp', ETag: etag, 'Cache-Control': 'private, max-age=31536000, immutable',
           Vary: 'Authorization' };

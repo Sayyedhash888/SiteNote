@@ -389,7 +389,14 @@ function createStore(storage, credential = id) {
     const next = { ...session, notebook: { created_at: session.notebook?.created_at || Date.now(), ...notebook } };
     if (clientReview) Object.assign(next, { mode: 'client', guest: credential() });
     if (input) {
-      Object.assign(next, { source: input.source, url: input.url, port: input.port, local: !input.url });
+      Object.assign(next, { name: input.name, mode: input.mode, source: input.source,
+        url: input.url, port: input.port, local: !input.url });
+      if (input.mode !== session.mode) {
+        const guest = input.mode === 'client' ? credential() : null;
+        Object.assign(next, { guest, guestExpiresAt: guest ? Date.now() + ttl : null,
+          guestPreviewId: guest && next.local ? credential() : undefined,
+          previewAccessId: next.local ? credential() : undefined });
+      }
       if (next.local && (!session.local || session.source !== input.source || session.port !== input.port ||
           (input.source === 'file' && session.notebook?.normalized_source !== notebook.normalized_source))) {
         Object.assign(next, { previewId: credential(), previewAccessId: credential(),

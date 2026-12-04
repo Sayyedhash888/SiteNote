@@ -11,13 +11,17 @@ const { createHash, randomUUID } = require('node:crypto');
 const { creationInput } = require('./review-input');
 const { pipeline } = require('node:stream/promises');
 const path = require('node:path');
+const { readFile } = require('node:fs/promises');
+const { preloaderHashes, preloaderCsp } = require('./preloader-csp.cjs');
 const { notifyOpenCode } = require('./opencode-handoff');
 const { routePath, validRoute } = require('./public/canvas-engine.mjs');
+const { errorPayload } = require('./api-error');
 
 const app = express();
 const file = process.env.DATA_FILE || path.join(__dirname, 'data.json');
 const store = openStore(file);
 const publicDir = path.join(__dirname, 'public');
+const appShell = path.join(publicDir, 'index.html');
 const notebookPrefixes = ['/__sitenote_notebook', '/__scopeshield_notebook'];
 function stripNotebookPrefix(url) {
   const prefix = notebookPrefixes.find(value => url.startsWith(value + '/'));
@@ -216,7 +220,7 @@ app.all('/preview/:id{/*path}', relay.admit,
 
 app.options('/api/widget/:id/notes', (req, res) => {
   const origin = req.get('Origin');
-  if (!origin || !/^https:\/\//.test(origin)) return res.sendStatus(403);
+  if (!origin || !/^https:\/\//.test(origin)) throw new ReviewError(403, 'Use an HTTPS staging origin.');
   res.vary('Origin').set('Access-Control-Allow-Origin', origin)
     .set('Access-Control-Allow-Headers', 'Authorization, Content-Type')
     .set('Access-Control-Allow-Methods', 'POST').sendStatus(204);
@@ -260,10 +264,13 @@ app.get('/bridge.js', (_req, res) => res.type('js').send(bridgeBundle));
 
 app.all('/mcp', (req, res, next) => {
   const origin = req.get('Origin');
-  if (origin !== undefined && !sameHost(origin, req)) return res.sendStatus(403);
+  if (origin !== undefined && !sameHost(origin, req)) throw new ReviewError(403, 'Connect from the SiteNote origin or a native MCP client.');
   const key = mcpCredential(req.get('Authorization'), req.query.token);
   const session = store.find(key);
-  if (!session || session.owner !== key) return res.set('WWW-Authenticate', 'Bearer').sendStatus(401);
+  if (!session || session.owner !== key) {
+    res.set('WWW-Authenticate', 'Bearer');
+    throw new ReviewError(401, 'Use the notebook owner key to connect to this local MCP server.');
+  }
   if (req.method !== 'POST') return res.set('Allow', 'POST').sendStatus(405);
   req.review = session;
   next();
@@ -285,6 +292,11 @@ app.use('/api', express.json({ limit: '1200kb' }), (req, _res, next) => {
 app.get('/api/auth/config', (_req, res) => res.json({ mode: 'local' }));
 app.get('/api/notebooks', (_req, res) => res.json({ notebooks: [], storage: 'browser' }));
 app.post('/api/sessions', (req, res) => {
+  if (req.get('Authorization')?.startsWith('Bearer sn_agent_')) {
+    throw Object.assign(new ReviewError(403, 'This local server does not support hosted personal API tokens.'), {
+      code: 'INVALID_TOKEN_TYPE', hint: 'Connect to the account’s hosted /mcp endpoint to use create_notebook.'
+    });
+  }
   res.json(store.create(creationInput(req.body, req.get('Host'))));
 });
 const mcpScript = path.join(__dirname, 'mcp-server.js');
@@ -386,6 +398,10 @@ app.post('/api/session/:key/client-access', review, (req, res) => {
   }
   res.json({ guest: next.guest, guestExpiresAt: next.guestExpiresAt });
 });
+app.get('/api/dev/bridge', developer, (req, res) => {
+  if (!req.review.local) throw new ReviewError(400, 'Choose a localhost or file preview to start a bridge.');
+  res.json({ role: 'owner', previewId: req.review.previewId, owner_key: req.review.owner });
+});
 app.get('/api/dev/review', developer, (req, res) => res.json(developerApi(req.review.owner).review()));
 app.get('/api/dev/notes/:id', developer, (req, res) => res.json(developerApi(req.review.owner).note(req.params.id)));
 app.get('/api/dev/notes/:id/snapshot/:type', developer, (req, res) => res.json(developerApi(req.review.owner).snapshot(req.params.id, req.params.type)));
@@ -417,7 +433,11 @@ app.get('/api/session/:key/packet', review, async (req, res) => {
     if (!res.headersSent && !res.destroyed) throw error;
   } finally { packetTransfers.delete(session.owner); }
 });
-app.get(['/workspace', '/legacy', '/r/:key', '/owner/:key'], (_req, res) => res.sendFile(path.join(publicDir, 'index.html')));
+app.get(['/', '/index.html', '/workspace', '/legacy', '/r/:key', '/owner/:key'], async (req, res) => {
+  const html = await readFile(appShell, 'utf8');
+  res.set('Content-Security-Policy', preloaderCsp(res.get('Content-Security-Policy'), preloaderHashes(html)));
+  res.type('html').end(req.method === 'HEAD' ? undefined : html);
+});
 app.use(express.static(publicDir, { extensions: ['html'] }));
 app.use((req, res, next) => {
   if (['GET', 'HEAD'].includes(req.method) &&
@@ -436,7 +456,7 @@ app.use((error, req, res, next) => {
     : status === 400 ? 'The request is invalid.'
     : status === 404 ? 'The requested file could not be found.'
     : 'SiteNote could not complete this request. Try again.';
-  res.set('Cache-Control', 'no-store').status(status).json({ error: message, note: error.note });
+  res.set('Cache-Control', 'no-store').status(status).json(errorPayload(status, message, error instanceof ReviewError ? error : {}));
 });
 
 const port = process.env.PORT || 3000;

@@ -1,5 +1,7 @@
 const assert = require('node:assert/strict');
 const { generateKeyPairSync, randomUUID, sign } = require('node:crypto');
+const { spawn } = require('node:child_process');
+const { createServer } = require('node:http');
 const { once } = require('node:events');
 const { test } = require('node:test');
 const { unstable_dev } = require('wrangler');
@@ -38,6 +40,11 @@ test('Clerk sessions own Worker notebooks while guest, bridge and agent credenti
   const read = async (pending, status = 200) => {
     const response = await pending;
     const data = await response.json();
+    if (status >= 400) {
+      assert.match(data.error, /^[A-Z][A-Z_0-9]+$/);
+      assert.ok(data.message);
+      assert.ok(data.hint);
+    }
     assert.equal(response.status, status, JSON.stringify(data));
     return data;
   };
@@ -73,6 +80,7 @@ test('Clerk sessions own Worker notebooks while guest, bridge and agent credenti
   await read(call(owner, { auth: bob }), 404);
   await read(call(owner + '/client-access', { auth: bob, body: { action: 'revoke' } }), 404);
   assert.equal((await read(call(owner, { auth: alice }))).role, 'owner');
+  assert.equal((await read(call(owner, { auth: board.owner }))).role, 'owner');
   await read(call(notebook + '/share-link', { auth: bob }), 404);
   await read(call(notebook + '/archive', { auth: bob, body: { archived: true } }), 404);
 
@@ -91,6 +99,12 @@ test('Clerk sessions own Worker notebooks while guest, bridge and agent credenti
   } }));
   assert.equal(note.note.status, 'open');
   const agent = (await read(call('/api/dev/agent-key', { auth: alice, body: {} }))).agentKey;
+  const cookie = { Cookie: '__session=' + alice };
+  assert.equal((await read(call(notebook, { headers: cookie }))).urls.dev, origin + '/owner/' + board.owner);
+  assert.equal((await read(call('/__sitenote_notebook' + notebook, { auth: board.owner }))).notebook_id, board.notebook_id);
+  await read(call(notebook, { auth: board.guest }), 403);
+  await read(call('/api/notebooks', { auth: board.owner }), 401);
+  await read(call('/api/dev/active-notebook', { auth: agent, body: { notebook_id: '' } }), 400);
   assert.equal((await read(call('/api/dev/mcp-heartbeat', { auth: agent, body: {} }))).notebooks[0].notebook_id, board.notebook_id);
   assert.equal((await read(call(notebook + '/feedback', { auth: agent }))).notes[0].id, note.note.id);
   assert.equal((await read(call(notebook + '/share-link', { auth: agent }))).share_slug, board.guest);
@@ -104,7 +118,8 @@ test('Clerk sessions own Worker notebooks while guest, bridge and agent credenti
   const listed = await remote.listTools();
   assert.deepEqual(Object.fromEntries(listed.tools.map(({ name, annotations }) =>
     [name, [annotations.readOnlyHint, annotations.destructiveHint]])), {
-    create_notebook: [false, false], list_notebooks: [true, false], add_note: [false, false],
+    create_notebook: [false, false], list_notebooks: [true, false], get_notebook: [true, false],
+    get_notebook_links: [true, false], update_notebook: [false, false], archive_notebook: [false, false], add_note: [false, false],
     get_notes: [true, false], resolve_note: [false, false], get_client_link: [true, false]
   });
   const tool = async (name, args = {}) => {
@@ -113,7 +128,11 @@ test('Clerk sessions own Worker notebooks while guest, bridge and agent credenti
     return result.structuredContent;
   };
   assert.equal((await tool('list_notebooks')).notebooks[0].notebook_id, board.notebook_id);
-  assert.equal((await tool('get_client_link', { notebook_id: board.notebook_id })).url, origin + '/r/' + board.guest);
+  assert.match(remote.getInstructions(), /When a user only asks for a client share link, call get_client_link/);
+  assert.deepEqual(await tool('get_client_link', { notebook_id: board.notebook_id }), {
+    notebook_id: board.notebook_id, project_name: 'Clerk site', client_url: origin + '/r/' + board.guest,
+    expires_at: board.share_expires_at, bridge_status: null
+  });
   const create = { project_name: 'Agent notebook', mode: 'flight_deck', raw_source: 'https://example.com/agent', request_id: randomUUID() };
   const created = await tool('create_notebook', create);
   assert.equal((await tool('create_notebook', create)).notebook_id, created.notebook_id);
@@ -150,6 +169,105 @@ test('Clerk sessions own Worker notebooks while guest, bridge and agent credenti
   bridge.send(JSON.stringify({ type: 'response', id: expected.id, status: 200, headers: { 'content-type': 'image/png' },
     body: bytes.toString('base64') }));
   assert.deepEqual(Buffer.from(await (await preview).arrayBuffer()), bytes);
+
+  const canonical = resource => Object.fromEntries(['notebook_id', 'project_name', 'mode', 'mode_label', 'is_archived',
+    'urls', 'preview', 'bridge', 'created_at', 'updated_at', 'owner_key'].map(key => [key, resource[key]]));
+  const aliases = { client_review: ['zephyr', 'client', 'client_review'], flight_deck: ['slate', 'solo', 'flight_deck'] };
+  for (const [mode, inputs] of Object.entries(aliases)) {
+    for (const alias of inputs) {
+      const request = { project_name: 'Alias ' + alias, mode: alias, preview_source: 'file_folder', raw_source: 'C:/My Project' };
+      const rest = await read(call('/api/notebooks', { auth: alice, body: { ...request, operationId: randomUUID() } }));
+      const mcp = await tool('create_notebook', request);
+      assert.equal(rest.mode, mode);
+      assert.equal(mcp.mode, mode);
+      assert.equal(mcp.mode_label, mode === 'client_review' ? 'Zephyr' : 'Slate');
+      assert.equal(!!mcp.urls.client, mode === 'client_review');
+      assert.equal(mcp.preview.normalized_source, 'c:/my project');
+    }
+  }
+
+  const fixture = createServer((_req, response) => response.end('bridge integration fixture'));
+  fixture.listen(0, '127.0.0.1');
+  await once(fixture, 'listening');
+  t.after(() => fixture.close());
+  const port = fixture.address().port;
+  const localBook = await tool('create_notebook', {
+    mode: 'zephyr', project_name: 'Bridge integration', preview_source: 'localhost', raw_source: 'http://127.0.0.1:' + port
+  });
+  assert.deepEqual(localBook.preview, {
+    source: 'localhost', raw_source: 'http://127.0.0.1:' + port, normalized_source: 'http://localhost:' + port
+  });
+  assert.equal(localBook.bridge.status, 'offline');
+  assert.match(localBook.urls.dev, /\/owner\/[\w-]+$/);
+  assert.match(localBook.urls.client, /\/r\/[\w-]+$/);
+  const bookPath = '/api/notebooks/' + localBook.notebook_id;
+  const { status_note, ...share } = await tool('get_client_link', { project_name: 'Bridge integration' });
+  assert.deepEqual(share, {
+    notebook_id: localBook.notebook_id, project_name: 'Bridge integration', client_url: localBook.urls.client,
+    expires_at: (await read(call(bookPath, { auth: agent }))).share_expires_at, bridge_status: 'offline'
+  });
+  assert.equal(status_note, 'Client review page is accessible; only the live localhost preview is offline until the developer starts the bridge.');
+  const offlineClient = await read(call('/api/session/' + localBook.urls.client.split('/').at(-1)));
+  assert.equal(offlineClient.role, 'guest');
+  assert.deepEqual(canonical(await tool('get_notebook')), canonical(localBook));
+  assert.deepEqual(canonical(await read(call(bookPath, { auth: agent }))), canonical(localBook));
+  assert.deepEqual(canonical(await read(call('/api/dev/review', { auth: agent }))), canonical(localBook));
+  assert.deepEqual(canonical((await tool('list_notebooks', { mode: 'client' })).notebooks.find(
+    row => row.notebook_id === localBook.notebook_id)), canonical(localBook));
+  await read(call(bookPath, { auth: bobAgent }), 404);
+  await read(call(bookPath, { auth: board.owner }), 404);
+  await read(call('/api/dev/bridge?notebook_id=' + localBook.notebook_id, { auth: bobAgent }), 403);
+  const credentials = await read(call('/api/dev/bridge', { auth: agent }));
+  assert.equal(credentials.owner_key, localBook.owner_key);
+  assert.equal((await read(call('/api/dev/bridge?notebook_id=' + localBook.notebook_id, { auth: alice }))).previewId, credentials.previewId);
+  const launch = /^node -e "([^"]+)" -- (\d+) ([\w-]+) "([^"]+)"$/.exec(localBook.bridge.command);
+  assert.ok(launch, 'The response contains a runnable bridge command');
+  const [, script, localPort, key, backend] = launch;
+  const command = spawn(process.execPath, ['-e', script, '--', localPort, key, backend]);
+  let bridgeOutput = '';
+  command.stderr.on('data', chunk => { bridgeOutput += chunk; });
+  t.after(() => command.kill());
+  let live;
+  for (let check = 0; check < 50; check++) {
+    live = await tool('get_notebook');
+    if (live.bridge.status === 'online' || command.exitCode !== null) break;
+    await new Promise(resolve => setTimeout(resolve, 100));
+  }
+  assert.equal(live.bridge.status, 'online', bridgeOutput);
+  assert.deepEqual(await tool('get_client_link'), { ...share, bridge_status: 'online' });
+  const localView = await read(call('/api/session/' + localBook.urls.client.split('/').at(-1)));
+  assert.match(await (await call(localView.url)).text(), /bridge integration fixture/);
+
+  const updated = await tool('update_notebook', {
+    notebook_id: localBook.notebook_id, project_name: 'Renamed', mode: 'slate', port, set_active: true
+  });
+  assert.equal(updated.project_name, 'Renamed');
+  assert.equal(updated.mode, 'flight_deck');
+  assert.equal(updated.urls.client, null);
+  const privateShare = await tool('get_client_link', { notebook_id: updated.notebook_id });
+  assert.equal(privateShare.client_url, null);
+  assert.equal(privateShare.status_note, undefined);
+  const revoked = await call('/api/session/' + localBook.urls.client.split('/').at(-1));
+  assert.equal(revoked.status, 410);
+  await revoked.body.cancel();
+  assert.deepEqual(canonical(await tool('get_notebook')), canonical(updated));
+  assert.deepEqual(canonical(await read(call(bookPath, { auth: localBook.owner_key, method: 'PATCH', body: {
+    raw_source: 'localhost:' + port, mode: 'zephyr'
+  } }))).preview.normalized_source, 'http://localhost:' + port);
+  const archiveArgs = { notebook_id: localBook.notebook_id };
+  assert.equal((await tool('archive_notebook', archiveArgs)).is_archived, true);
+  const missing = await read(call('/api/dev/bridge', { auth: agent }), 400);
+  assert.equal(missing.error, 'NOTEBOOK_REQUIRED');
+  assert.equal((await read(call('/api/dev/review?notebook_id=' + localBook.notebook_id, { auth: agent }))).is_archived, true);
+  assert.ok(!(await tool('list_notebooks')).notebooks.some(row => row.notebook_id === localBook.notebook_id));
+  assert.equal((await tool('list_notebooks', { include_archived: true })).notebooks.find(
+    row => row.notebook_id === localBook.notebook_id).is_archived, true);
+  assert.equal((await tool('archive_notebook', { ...archiveArgs, archived: false })).is_archived, false);
+  await read(call('/api/dev/active-notebook', { auth: agent, body: archiveArgs }));
+  assert.equal((await tool('get_notebook')).notebook_id, localBook.notebook_id);
+  const sessionCreated = await read(call('/api/sessions', { auth: agent, body: { name: 'Agent REST session', mode: 'slate', port } }));
+  assert.equal(sessionCreated.mode, 'flight_deck');
+  assert.ok(sessionCreated.bridge.command);
 
   const temporaryBody = { name: 'Temporary site', source: 'local', port: 3210, mode: 'client', operationId: randomUUID() };
   assert.equal((await read(call('/api/sessions', { body: temporaryBody }), 401)).code, 'SIGN_IN_REQUIRED');
