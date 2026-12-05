@@ -415,6 +415,16 @@
     (() => {
       const overlay = document.getElementById('sn-boot');
       if (getComputedStyle(overlay).position !== 'fixed') return;
+      const query = new URLSearchParams(location.search);
+      const home = ['/', '/index.html'].includes(location.pathname) &&
+        !['auth', 'workspace', 'library'].some(key => query.has(key));
+      if (!home) {
+        overlay.remove();
+        document.addEventListener('DOMContentLoaded', () => {
+          document.getElementById('app')?.removeAttribute('inert');
+        }, { once: true });
+        return;
+      }
       overlay.hidden = false;
       const books = [...overlay.querySelectorAll('.sn-book')].map(book => ({
         book,
@@ -439,17 +449,12 @@
       });
       const perspective = 1400;
       const phone = matchMedia('(max-width: 767px)');
-      const query = new URLSearchParams(location.search);
-      const home = ['/', '/index.html'].includes(location.pathname) &&
-        !['auth', 'workspace', 'library'].some(key => query.has(key));
       let photo;
-      if (home) {
-        const preview = new Image();
-        preview.className = 'sn-home-photo';
-        preview.alt = '';
-        preview.src = '/__sitenote_notebook/sitenote-home-preview-' + (phone.matches ? 'compact' : 'wide') + '.webp';
-        preview.decode().then(() => { photo = preview; }, () => {});
-      }
+      const preview = new Image();
+      preview.className = 'sn-home-photo';
+      preview.alt = '';
+      preview.src = '/__sitenote_notebook/sitenote-home-preview-' + (phone.matches ? 'compact' : 'wide') + '.webp';
+      preview.decode().then(() => { photo = preview; }, () => {});
       let resolveShelf;
       window.__sitenoteShelfSettled = new Promise(resolve => { resolveShelf = resolve; });
       const reduced = matchMedia('(prefers-reduced-motion: reduce)');
