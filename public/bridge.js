@@ -5,13 +5,44 @@ const { selectSource, hostSource, decodePreviewPath } = require('./bridge-host')
 
 const maxResponse = 16 * 1024 * 1024;
 
+// Wait for the authenticated relay handshake before releasing the terminal.
+async function startBackground(args, scriptMode) {
+  const port = args.length === 3 && /^\d+$/.test(args[0]);
+  const path = args.length === 4 && ['--file', '--dir'].includes(args[0]);
+  if (!port && !path) throw Error('Copy the background command for a port, file or folder from SiteNote.');
+  const { spawn } = require('node:child_process');
+  const entry = scriptMode ? [__filename] : [...process.execArgv, '--'];
+  const child = spawn(process.execPath, [...entry, ...args], {
+    detached: true, windowsHide: true, stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
+    env: { ...process.env, SITENOTE_BACKGROUND_START: '1' }
+  });
+  let timer;
+  try {
+    await new Promise((resolve, reject) => {
+      timer = setTimeout(() => reject(Error('Bridge startup timed out. Run the foreground bridge command to see its output.')), 30000);
+      child.once('error', reject);
+      child.once('exit', () => reject(Error('Bridge exited before connecting. Run the foreground bridge command to see its output.')));
+      child.once('message', message => message.ready ? resolve() : reject(Error(message.error)));
+    });
+    console.log('Bridge connected. Background process ID ' + child.pid + '. Stop this process to end the bridge.');
+    child.disconnect();
+    child.unref();
+  } catch (error) {
+    child.kill();
+    throw error;
+  } finally { clearTimeout(timer); }
+}
+
 async function main() {
   if (Number(process.versions.node.split('.')[0]) < 22 || typeof fetch !== 'function') {
     throw new Error('SiteNote requires Node.js 22 or newer. Install it and retry.');
   }
   await init();
   // The downloaded bridge runs as a script or through the existing node -e launcher.
-  const [mode, ...args] = process.argv.slice(process.argv[1] === __filename ? 2 : 1);
+  const scriptMode = process.argv[1] === __filename;
+  const [mode, ...args] = process.argv.slice(scriptMode ? 2 : 1);
+  if (mode === '--background') return startBackground(args, scriptMode);
+  const background = process.env.SITENOTE_BACKGROUND_START === '1' && !!process.send;
   const takesPath = mode === '--file' || mode === '--dir';
   const hosted = takesPath || mode === '--pick';
   const [target, key, backend] = takesPath ? args : [undefined, ...args];
@@ -33,7 +64,7 @@ async function main() {
     await session.body?.cancel();
     session = await fetch(new URL('/api/session/' + encodeURIComponent(key), origin), { signal: AbortSignal.timeout(10000) });
   }
-  if (!session.ok) throw new Error('Could not open the review session (HTTP ' + session.status + ').');
+  if (!session.ok) throw new Error('Could not open the review session (HTTP ' + session.status + '). Copy a fresh bridge command from the developer review.');
   const { role, previewId } = await session.json();
   if (role !== 'owner' || !previewId) throw new Error('Use the developer link for a local review to connect a bridge.');
   const endpoint = new URL('/relay/' + previewId, origin);
@@ -186,6 +217,25 @@ async function main() {
     return html.replace(/^(?:\s|<!--[\s\S]*?-->|<!doctype\b[^>]*>|<html\b[^>]*>)*/i, '$&' + helper);
   }
 
+  async function fetchLocal(url, options) {
+    try { return await fetch(url, options); }
+    catch (error) {
+      if (hosted || error.cause?.code !== 'ECONNREFUSED') throw error;
+      const ipv6 = new URL(url);
+      ipv6.hostname = '[::1]';
+      return fetch(ipv6, options);
+    }
+  }
+  if (background) {
+    try {
+      const response = await fetchLocal(local, { method: 'HEAD', redirect: 'manual', signal: AbortSignal.timeout(5000) });
+      await response.body?.cancel();
+    } catch {
+      closeServer();
+      throw Error('Could not reach the local HTTP app on port ' + port + '. Start the app on that port or correct the port and retry.');
+    }
+  }
+
   async function forward(message, signal) {
     const prefix = '/preview/' + (/^(?:[\w-]{24,32}|[\w-]{56})$/.test(message.previewAccessId ?? '') ? message.previewAccessId : previewId);
     if (hosted && !decodePreviewPath(message.path)) return { status: 403, headers: {}, body: '' };
@@ -198,15 +248,7 @@ async function main() {
       redirect: 'manual',
       signal
     };
-    let response;
-    try {
-      response = await fetch(url, options);
-    } catch (error) {
-      if (hosted || error.cause?.code !== 'ECONNREFUSED') throw error;
-      const ipv6 = new URL(url);
-      ipv6.hostname = '[::1]';
-      response = await fetch(ipv6, options);
-    }
+    const response = await fetchLocal(url, options);
     const headers = Object.fromEntries(response.headers);
     const cookies = response.headers.getSetCookie();
     delete headers['set-cookie'];
@@ -266,6 +308,7 @@ async function main() {
     socket.on('message', async raw => {
       const message = JSON.parse(raw);
       if (message.type === 'ready') {
+        if (background && process.connected) process.send({ ready: true });
         console.log('Preview connected. Keep this terminal open during the review.');
         return;
       }
@@ -301,6 +344,7 @@ async function main() {
     socket.on('error', error => {
       if (closing) return;
       rejected = /Unexpected server response: (401|403)/.test(error.message);
+      if (background && process.connected) process.send({ error: 'Relay connection failed: ' + error.message + '. Check the notebook address and WebSocket access.' });
       console.error('Bridge connection failed: ' + error.message);
     });
     socket.on('close', (code, reason) => {
@@ -326,8 +370,12 @@ async function main() {
     else if (socket?.readyState === WebSocket.OPEN) socket.close(1000);
   };
   for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, close);
-  if (process.send) process.once('disconnect', close);
+  if (process.send && !background) process.once('disconnect', close);
   connect();
 }
 
-main().catch(error => { console.error('Bridge failed: ' + error.message); process.exitCode = 1; });
+main().catch(error => {
+  if (process.env.SITENOTE_BACKGROUND_START === '1' && process.connected) process.send({ error: error.message });
+  console.error('Bridge failed: ' + error.message);
+  process.exitCode = 1;
+});

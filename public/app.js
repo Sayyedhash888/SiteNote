@@ -1318,10 +1318,13 @@ function updateCommand(event) {
   const valid = fileMode ? picker || !!filePath : Number.isInteger(port) && port >= 1 && port <= 65535;
   // Keep path text out of shell syntax on Windows, macOS, and Linux.
   const encoded = fileMode && !picker ? btoa(Array.from(new TextEncoder().encode(filePath), byte => String.fromCharCode(byte)).join('')) : '';
-  const source = fileMode ? mode : port;
+  const background = !fileMode && $('bridge-background').checked;
+  const source = fileMode ? mode : background ? '--background ' + port : port;
   $('command').value = valid ? bridgeCommand(source, key, location.origin, encoded) : '';
   $('copy-command').disabled = !valid;
-  $('setup-hint').textContent = valid ? 'This command contains your developer key. Keep it private.' :
+  $('setup-hint').textContent = valid ? (background
+    ? 'Run this private command once. It prints the process ID when connected. Stop that process to disconnect.'
+    : 'Keep the terminal open during review. This command contains your developer key. Keep it private.') :
     fileMode ? `Enter a ${mode === '--dir' ? 'folder' : 'file'} path from the terminal’s working directory, or use an absolute path.` : 'Enter a port between 1 and 65535.';
 }
 $('bridge-source').onchange = $('bridge-file-kind').onchange = updateCommand;
@@ -1332,6 +1335,7 @@ $('bridge-port').oninput = () => {
     try { sessionStorage.setItem('scopeshield.port.' + state.draftId, $('bridge-port').value); } catch {}
   }
 };
+$('bridge-background').onchange = updateCommand;
 $('copy-command').onclick = () => copy($('command'), 'Command copied. Run it in your terminal.', $('setup-hint'));
 $('copy-mcp-config').onclick = () => copy($('mcp-config'), 'Config copied. Keep it private.', $('mcp-config-status'));
 

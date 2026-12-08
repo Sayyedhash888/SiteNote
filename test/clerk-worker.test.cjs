@@ -1,6 +1,9 @@
 const assert = require('node:assert/strict');
 const { generateKeyPairSync, randomUUID, sign } = require('node:crypto');
-const { spawn } = require('node:child_process');
+const { execFile } = require('node:child_process');
+const { mkdtemp, writeFile, rm } = require('node:fs/promises');
+const { tmpdir } = require('node:os');
+const { join } = require('node:path');
 const { createServer } = require('node:http');
 const { once } = require('node:events');
 const { test } = require('node:test');
@@ -120,7 +123,9 @@ test('Clerk sessions own Worker notebooks while guest, bridge and agent credenti
     [name, [annotations.readOnlyHint, annotations.destructiveHint]])), {
     create_notebook: [false, false], list_notebooks: [true, false], get_notebook: [true, false],
     get_notebook_links: [true, false], update_notebook: [false, false], archive_notebook: [false, false], add_note: [false, false],
-    get_notes: [true, false], resolve_note: [false, false], get_client_link: [true, false]
+    get_notes: [true, false], resolve_note: [false, false], get_client_link: [true, false],
+    get_bridge_setup: [true, false], select_notebook: [false, false], reply_note: [false, false], get_note_context: [true, false],
+    get_annotation_snapshot: [true, false], get_ai_inbox: [true, false], claim_note: [false, false], release_note: [false, false]
   });
   const tool = async (name, args = {}) => {
     const result = await remote.callTool({ name, arguments: args });
@@ -128,6 +133,9 @@ test('Clerk sessions own Worker notebooks while guest, bridge and agent credenti
     return result.structuredContent;
   };
   assert.equal((await tool('list_notebooks')).notebooks[0].notebook_id, board.notebook_id);
+  assert.deepEqual((await tool('list_notebooks', { summary_only: true })).notebooks, [{
+    notebook_id: board.notebook_id, project_name: board.project_name, mode_label: 'Zephyr', is_archived: false
+  }]);
   assert.match(remote.getInstructions(), /When a user only asks for a client share link, call get_client_link/);
   assert.deepEqual(await tool('get_client_link', { notebook_id: board.notebook_id }), {
     notebook_id: board.notebook_id, project_name: 'Clerk site', client_url: origin + '/r/' + board.guest,
@@ -136,6 +144,42 @@ test('Clerk sessions own Worker notebooks while guest, bridge and agent credenti
   const create = { project_name: 'Agent notebook', mode: 'flight_deck', raw_source: 'https://example.com/agent', request_id: randomUUID() };
   const created = await tool('create_notebook', create);
   assert.equal((await tool('create_notebook', create)).notebook_id, created.notebook_id);
+  assert.equal(created.preview.source, 'url');
+  assert.match(created.setup.next_step, /Setup complete/);
+  const missingSource = await remote.callTool({ name: 'create_notebook', arguments: { project_name: 'Missing source' } });
+  assert.equal(missingSource.isError, true);
+  assert.match(missingSource.content[0].text, /running app port or a public HTTPS URL/);
+  const publicBook = await tool('create_notebook', { project_name: 'Public preview', raw_source: 'https://example.com/preview' });
+  const publicView = await read(call('/api/session/' + publicBook.urls.client.split('/').at(-1)));
+  assert.equal(publicView.role, 'guest');
+  assert.equal(publicView.url, 'https://example.com/preview');
+  const inferred = await tool('create_notebook', { project_name: 'Local URL', raw_source: 'http://127.0.0.1:4321' });
+  assert.equal(inferred.preview.source, 'localhost');
+  assert.equal(inferred.mode_label, 'Zephyr');
+  const encodedWebp = 'UklGRjIAAABXRUJQVlA4ICYAAADQAgCdASogACAAPm00lkekIyIhKAgAgA2JaQAAPaOgAP77nMAAAA==';
+  const queued = (await read(call(owner + '/notes', { auth: alice, body: {
+    operationId: randomUUID(), text: 'Queued for an agent', viewport: { width: 32, height: 32 }, strokes: [], sendToAi: true,
+    snapshot: { id: randomUUID(), width: 32, height: 32, data: encodedWebp }
+  } }))).note;
+  await tool('select_notebook', { project_name: board.project_name });
+  assert.equal((await tool('get_ai_inbox')).notes[0].id, queued.id);
+  const lease = { noteId: queued.id, agentId: 'review-agent' };
+  assert.equal((await tool('claim_note', lease)).claimedBy, lease.agentId);
+  assert.equal((await tool('get_note_context', { noteId: queued.id })).claimedBy, lease.agentId);
+  assert.deepEqual((await tool('get_ai_inbox', { claimStatus: 'unclaimed' })).notes, []);
+  await tool('release_note', lease);
+  const picture = await remote.callTool({ name: 'get_annotation_snapshot', arguments: { annotation_id: queued.id, type: 'before' } });
+  assert.equal(picture.content[0].data, encodedWebp);
+  const reply = { note_id: queued.id, text: 'Checking this now.', request_id: randomUUID(), project_name: board.project_name };
+  assert.equal((await tool('reply_note', reply)).note.replies.at(-1).text, reply.text);
+  assert.equal((await tool('reply_note', reply)).replayed, true);
+  await tool('claim_note', lease);
+  const taskVersion = (await tool('get_note_context', { noteId: queued.id })).version;
+  const finish = { notebook_id: board.notebook_id, note_id: queued.id, version: taskVersion, summary: 'Updated the reviewed heading.' };
+  assert.equal((await remote.callTool({ name: 'resolve_note', arguments: { ...finish, agent_id: 'different-agent' } })).isError, true);
+  assert.equal((await tool('resolve_note', { ...finish, agent_id: lease.agentId })).note.status, 'fixed');
+  assert.deepEqual((await tool('get_ai_inbox')).notes, []);
+  await read(call(notebook + '/feedback/' + queued.id + '/before', { auth: board.guest }), 404);
   assert.equal(created.owner, undefined);
   const args = { notebook_id: created.notebook_id, text: 'Agent feedback', request_id: randomUUID() };
   const added = (await tool('add_note', args)).note;
@@ -147,11 +191,15 @@ test('Clerk sessions own Worker notebooks while guest, bridge and agent credenti
   assert.equal((await tool('resolve_note', fix)).replayed, true);
   assert.equal((await remote.callTool({ name: 'resolve_note', arguments: { ...fix, summary: 'Different change.' } })).isError, true);
   assert.equal((await tool('get_notes', { notebook_id: created.notebook_id, status: 'fixed' })).notes[0].id, added.id);
+  assert.equal((await tool('resolve_note', { ...fix, status: 'open', version: fixed.note.version, summary: 'One more adjustment.' })).note.status, 'open');
   const bobAgent = (await read(call('/api/dev/agent-key', { auth: bob, body: {} }))).agentKey;
   const other = new Client({ name: 'sitenote-other', version: '1.0.0' });
   t.after(() => other.close());
   await other.connect(new StreamableHTTPClientTransport(endpoint, { requestInit: { headers: { Authorization: 'Bearer ' + bobAgent } } }));
   assert.equal((await other.callTool({ name: 'get_notes', arguments: { notebook_id: created.notebook_id } })).isError, true);
+  assert.equal((await other.callTool({ name: 'get_annotation_snapshot', arguments: {
+    notebook_id: board.notebook_id, annotation_id: queued.id, type: 'before'
+  } })).isError, true);
   assert.equal((await call('/mcp', { method: 'POST', auth: agent.slice(0, -1) + (agent.endsWith('x') ? 'y' : 'x'), body: {} })).status, 401);
 
   const local = await read(call('/api/sessions', { auth: alice, body: { name: 'Local site', port: 3210 } }));
@@ -192,12 +240,13 @@ test('Clerk sessions own Worker notebooks while guest, bridge and agent credenti
   t.after(() => fixture.close());
   const port = fixture.address().port;
   const localBook = await tool('create_notebook', {
-    mode: 'zephyr', project_name: 'Bridge integration', preview_source: 'localhost', raw_source: 'http://127.0.0.1:' + port
+    project_name: 'Bridge integration', port
   });
   assert.deepEqual(localBook.preview, {
-    source: 'localhost', raw_source: 'http://127.0.0.1:' + port, normalized_source: 'http://localhost:' + port
+    source: 'localhost', raw_source: String(port), normalized_source: 'http://localhost:' + port
   });
   assert.equal(localBook.bridge.status, 'offline');
+  assert.match(localBook.setup.next_step, /bridge\.background_command/);
   assert.match(localBook.urls.dev, /\/owner\/[\w-]+$/);
   assert.match(localBook.urls.client, /\/r\/[\w-]+$/);
   const bookPath = '/api/notebooks/' + localBook.notebook_id;
@@ -220,23 +269,39 @@ test('Clerk sessions own Worker notebooks while guest, bridge and agent credenti
   const credentials = await read(call('/api/dev/bridge', { auth: agent }));
   assert.equal(credentials.owner_key, localBook.owner_key);
   assert.equal((await read(call('/api/dev/bridge?notebook_id=' + localBook.notebook_id, { auth: alice }))).previewId, credentials.previewId);
-  const launch = /^node -e "([^"]+)" -- (\d+) ([\w-]+) "([^"]+)"$/.exec(localBook.bridge.command);
-  assert.ok(launch, 'The response contains a runnable bridge command');
+  const launch = /^node -e "([^"]+)" -- --background (\d+) ([\w-]+) "([^"]+)"$/.exec(localBook.bridge.background_command);
+  assert.ok(launch, 'MCP returned a background launcher');
   const [, script, localPort, key, backend] = launch;
-  const command = spawn(process.execPath, ['-e', script, '--', localPort, key, backend]);
-  let bridgeOutput = '';
-  command.stderr.on('data', chunk => { bridgeOutput += chunk; });
-  t.after(() => command.kill());
-  let live;
-  for (let check = 0; check < 50; check++) {
-    live = await tool('get_notebook');
-    if (live.bridge.status === 'online' || command.exitCode !== null) break;
-    await new Promise(resolve => setTimeout(resolve, 100));
-  }
-  assert.equal(live.bridge.status, 'online', bridgeOutput);
+  const run = require('node:util').promisify(execFile);
+  const { stdout } = await run(process.execPath, ['-e', script, '--', '--background', localPort, key, backend], { timeout: 40000 });
+  const pid = /Background process ID (\d+)/.exec(stdout);
+  assert.ok(pid, stdout);
+  t.after(() => { try { process.kill(Number(pid[1])); } catch (error) { if (error.code !== 'ESRCH') throw error; } });
+  const live = await tool('get_notebook', { notebook_id: localBook.notebook_id });
+  assert.equal(live.bridge.status, 'online');
   assert.deepEqual(await tool('get_client_link'), { ...share, bridge_status: 'online' });
   const localView = await read(call('/api/session/' + localBook.urls.client.split('/').at(-1)));
   assert.match(await (await call(localView.url)).text(), /bridge integration fixture/);
+  const directory = await mkdtemp(join(tmpdir(), 'sitenote MCP '));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const index = join(directory, 'index.html');
+  await writeFile(index, '<h1>Static preview through MCP</h1>');
+  for (const [mode, input] of [['slate', { file_path: index }], ['zephyr', { folder_path: directory }]]) {
+    const staticBook = await tool('create_notebook', { project_name: 'Static ' + mode, mode, ...input });
+    const scope = { notebook_id: staticBook.notebook_id };
+    const reconnect = await tool('get_bridge_setup', { ...scope, ...input });
+    assert.equal(staticBook.bridge.background_command, reconnect.bridge.background_command);
+    const match = /^node -e "([^"]+)" -- --background (--file|--dir) (\S+) ([\w-]+) "([^"]+)"$/.exec(reconnect.bridge.background_command);
+    assert.ok(match);
+    const [, bootstrap, kind, encoded, ownerKey, endpoint] = match;
+    const launched = await run(process.execPath, ['-e', bootstrap, '--', '--background', kind, encoded, ownerKey, endpoint], { timeout: 40000 });
+    const child = Number(/Background process ID (\d+)/.exec(launched.stdout)[1]);
+    try {
+      const token = (staticBook.urls.client || staticBook.urls.dev).split('/').at(-1);
+      const view = await read(call('/api/session/' + token, staticBook.urls.client ? {} : { auth: ownerKey }));
+      assert.match(await (await call(view.url)).text(), /Static preview through MCP/);
+    } finally { process.kill(child); }
+  }
 
   const updated = await tool('update_notebook', {
     notebook_id: localBook.notebook_id, project_name: 'Renamed', mode: 'slate', port, set_active: true
@@ -246,7 +311,7 @@ test('Clerk sessions own Worker notebooks while guest, bridge and agent credenti
   assert.equal(updated.urls.client, null);
   const privateShare = await tool('get_client_link', { notebook_id: updated.notebook_id });
   assert.equal(privateShare.client_url, null);
-  assert.equal(privateShare.status_note, undefined);
+  assert.match(privateShare.status_note, /Slate is private/);
   const revoked = await call('/api/session/' + localBook.urls.client.split('/').at(-1));
   assert.equal(revoked.status, 410);
   await revoked.body.cancel();
@@ -291,7 +356,7 @@ test('Clerk sessions own Worker notebooks while guest, bridge and agent credenti
   temporaryBridge.send(JSON.stringify({ type: 'response', id: relayed.id, status: 200,
     headers: { 'content-type': 'image/png' }, body: bytes.toString('base64') }));
   assert.deepEqual(Buffer.from(await (await relayResponse).arrayBuffer()), bytes);
-  const webp = Buffer.from('UklGRjIAAABXRUJQVlA4ICYAAADQAgCdASogACAAPm00lkekIyIhKAgAgA2JaQAAPaOgAP77nMAAAA==', 'base64');
+  const webp = Buffer.from(encodedWebp, 'base64');
   const screenshot = { id: randomUUID(), width: 32, height: 32, data: webp.toString('base64') };
   const temporaryNote = (await read(call(temporaryOwner + '/notes', { body: {
     operationId: randomUUID(), text: 'Keep this temporary note', viewport: { width: 32, height: 32 }, strokes: [], snapshot: screenshot

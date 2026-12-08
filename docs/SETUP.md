@@ -25,7 +25,7 @@ Keep the developer URL private and use **Invite client → Copy client link** fo
 
 1. Open **Show bridge setup** in the developer review. You can also use **Settings → Preview & Local Bridge**.
 2. Confirm the app’s loopback port, or choose the file picker, file path, or folder path.
-3. Copy the generated command into a separate terminal on the developer’s computer. Keep the terminal open while people review.
+3. For a running app, choose **Run the bridge in the background** to check the port and relay connection and get a process ID. Copy the generated command into a terminal on the developer’s computer. In foreground mode, keep that terminal open while people review.
 4. Wait for **Bridge connected**. If the process stops, rerun the same command. The review links and notes remain available.
 
 For a quick Express demo, start your site on port 3210 and run `node demo.js 3210` with SiteNote already running. It creates a review, starts the bridge, and prints the review links.

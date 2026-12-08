@@ -24,7 +24,10 @@ export function serializeNotebook(notebook, { includeSecrets = false, origin }) 
     bridge: {
       required: source === 'localhost' || source === 'file_folder',
       status: notebook.bridgeOnline ? 'online' : 'offline',
-      command: source === 'localhost' && owner ? bridgeCommand(notebook.port, owner, origin) : null
+      command: source === 'localhost' && owner ? bridgeCommand(notebook.port, owner, origin) : null,
+      ...(source === 'localhost' && owner ? {
+        background_command: bridgeCommand('--background ' + notebook.port, owner, origin)
+      } : {})
     },
     created_at: new Date(notebook.created_at).toISOString(),
     updated_at: new Date(notebook.updated_at ?? notebook.created_at).toISOString(),

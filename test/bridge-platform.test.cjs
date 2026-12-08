@@ -98,3 +98,22 @@ test('bridge reconnects after a dropped socket using the same owner credential',
   await Promise.race([reconnected, once(child, 'exit').then(() => { throw Error('Bridge exited before reconnecting'); })]);
   assert.equal(connections, 2);
 });
+
+test('background setup reports an unreachable app port and exits', { timeout: 15000 }, async t => {
+  const notebook = http.createServer((_req, res) => res.end(JSON.stringify({ role: 'owner', previewId: 'preview' })));
+  notebook.listen(0, '127.0.0.1');
+  await once(notebook, 'listening');
+  t.after(() => notebook.close());
+  const fixture = http.createServer();
+  fixture.listen(0, '127.0.0.1');
+  await once(fixture, 'listening');
+  const port = fixture.address().port;
+  await new Promise(resolve => fixture.close(resolve));
+  const child = spawn(process.execPath, ['public/bridge.js', '--background', String(port), 'owner-key',
+    'http://127.0.0.1:' + notebook.address().port]);
+  let output = '';
+  child.stderr.on('data', chunk => { output += chunk; });
+  assert.equal((await once(child, 'close'))[0], 1);
+  assert.match(output, /Start the app on that port/);
+  assert.ok(output.includes(String(port)));
+});

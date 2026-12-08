@@ -182,6 +182,8 @@ test('Worker notebooks retain shares, enforce isolation and hydrate deduplicated
   const found = (await tool('get_feedback')).structuredContent.notes[0];
   assert.equal(found.id, note.id);
   assert.equal(found.before.id, context);
+  const sharedPicture = await client.callTool({ name: 'get_annotation_snapshot', arguments: { annotation_id: note.id, type: 'before' } });
+  assert.deepEqual(Buffer.from(sharedPicture.content[0].data, 'base64'), image);
   assert.equal(found.crop.id, crop);
   const picture = await tool('get_annotation_screenshot', { annotation_id: note.id, kind: 'crop', save_to_temp: true });
   assert.deepEqual(Buffer.from(picture.content[0].data, 'base64'), image);

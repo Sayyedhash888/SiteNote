@@ -1,22 +1,32 @@
 # SiteNote MCP integration
 
-On the home page, open **Settings → MCP setup** and copy the JSON configuration. It uses the SiteNote Worker's `/mcp` Streamable HTTP endpoint with your personal API token in the `Authorization` header. Keep the token and copied configuration private. **Notebook defaults** remembers the mode, preview source, and local port for new notebooks in this browser.
+On the home page, open **Settings → MCP setup**. **Test connection** checks that the hosted endpoint accepts your personal token and lists the account tools. Copy the JSON configuration into your MCP client and connect. Ask it to list your notebooks to verify the client configuration. Keep the token and copied configuration private.
 
 ## Remote notebook tools
+
+Choose `mode: "zephyr"` for a client review or `mode: "slate"` for private work. Either mode accepts a public HTTPS URL in `raw_source`, a local app `port`, one `file_path`, or a static site `folder_path`. For example, “Create a private Slate notebook for ./dist and show me the developer link” maps to `{"project_name":"My app","mode":"slate","folder_path":"./dist"}`. Share a folder containing only files intended for review.
+
+For a local source, run the returned `bridge.background_command` with Node.js 22 or newer on the developer machine. Relative paths resolve from that terminal’s working directory. The command checks the source and waits for the notebook to accept the bridge before printing its process ID. Stop that process to disconnect. To reconnect, call `get_bridge_setup` for the existing notebook and supply the file or folder path again when applicable.
+
+For a public preview, pass `{"project_name":"My app","raw_source":"https://example.com"}` to the same tool. That single call returns the client link. The reviewer’s browser loads the preview directly, subject to the site’s embedding policy.
 
 | Tool | Use |
 | --- | --- |
 | `create_notebook` | Create a Zephyr or Slate notebook. Supply the same `request_id` to retry a creation. |
-| `list_notebooks` | List saved notebooks and the active selection. Filter by `mode` or pass `include_archived: true`. |
-| `get_notebook` | Read a notebook by ID or inspect the active notebook. |
+| `list_notebooks` | Pass `summary_only: true` for IDs and names without credentials. Filter by mode or include archived notebooks. |
+| `select_notebook`, `get_notebook` | Resume or inspect by exact name or ID. Use the returned ID for subsequent work. |
+| `get_notebook_links`, `get_bridge_setup` | Retrieve the links or connection instructions for an existing notebook. |
 | `update_notebook` | Rename a notebook, change its mode or preview, or pass `set_active: true`. |
 | `archive_notebook` | Archive a notebook or restore it with `archived: false`. |
 | `add_note` | Add a text note. Supply the same `request_id` to retry a submission. |
 | `get_notes` | Read saved notes, optionally filtered by status. |
-| `resolve_note` | Mark an open note fixed with a summary and the expected version. After evidence is still required for approval. |
+| `get_ai_inbox`, `claim_note`, `release_note` | Read queued work and manage an agent’s lease. Pass its `agentId` as `agent_id` when recording a fix. |
+| `get_note_context`, `get_annotation_snapshot` | Read one note’s history, viewport and anchors or fetch its saved before or after WebP. |
+| `reply_note` | Reply without changing the note’s state. Reuse `request_id` for retries. |
+| `resolve_note` | Record a fix with its expected version. Attach after evidence in the browser for approval. In Slate, pass `status: "open"` to reopen a Fixed note. |
 | `get_client_link` | Get the client share link by notebook ID or exact project name, or use the active notebook. The response includes expiry and preview availability. |
 
-Notebook lifecycle tools return `urls.dev` for both Zephyr (`client_review`) and Slate (`flight_deck`). Zephyr also returns its current share link in `urls.client`. Use `preview_source: "localhost"` and `raw_source: "5000"` for a local app on port 5000. Run the returned `bridge.command` in the background, then inspect `bridge.status` with `get_notebook`. The command and developer URL contain the notebook owner key.
+Notebook lifecycle tools return `urls.dev` for both Zephyr (`client_review`) and Slate (`flight_deck`). Zephyr also returns its current share link in `urls.client`. For foreground diagnostics, run `bridge.command` in a separate terminal. Inspect `bridge.status` with `get_notebook` using the returned ID. Both commands and the developer URL contain the notebook owner key.
 
 ## Managed notebooks
 

@@ -8,7 +8,8 @@ function textResult(data) {
 }
 
 function createReviewMcp({ review, note, snapshot, fix, claim, release }) {
-  const server = new McpServer({ name: 'sitenote-dev', version: '1.0.0' });
+  const server = new McpServer({ name: 'sitenote-dev', version: '1.0.0' }, { instructions:
+    'This connection targets one review. Start with get_ai_inbox for work sent to an agent, or list_notes for all feedback. Use get_note_context and get_annotation_snapshot for evidence. Claim queued work with claim_note. After editing, call mark_fix_ready with the saved version and the same agentId. The reviewer checks the fix after evidence is attached. For creating or selecting notebooks, connect the personal API token from Home Settings to /mcp.' });
   const read = (description, inputSchema) => ({ description, inputSchema, annotations: { readOnlyHint: true, destructiveHint: false } });
   const noteId = z.string().min(1).max(80);
   const agentId = z.string().regex(agentIdPattern);

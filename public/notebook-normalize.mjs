@@ -77,7 +77,7 @@ export function matchNotebook(notebooks, input) {
 
 export function bridgeCommand(source, owner, origin, encodedPath = '') {
   const download = "if(Number(process.versions.node.split('.')[0])<22){console.error('SiteNote requires Node.js 22 or newer.');process.exit(1)}fetch(process.argv.at(-1)+'/bridge.js').then(r=>{if(r.ok===false)throw Error('HTTP '+r.status);return r.text()}).then(eval).catch(e=>{console.error('Bridge download failed: '+e.message);process.exitCode=1})";
-  const decode = encodedPath ? "process.argv[2]=Buffer.from(process.argv[2],'base64').toString();" : '';
+  const decode = encodedPath ? "if(process.argv[1]==='--file'||process.argv[1]==='--dir')process.argv[2]=Buffer.from(process.argv[2],'base64').toString();" : '';
   const args = encodedPath ? source + ' ' + encodedPath : source;
   return 'node -e "' + decode + download + '" -- ' + args + ' ' + owner + ' "' + origin + '"';
 }

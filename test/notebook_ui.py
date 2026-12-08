@@ -596,10 +596,12 @@ class NotebookInteractionTests(unittest.TestCase):
         page.locator("#close-notes").click()
         page.locator("#open-setup").click()
         expect(page.locator("#bridge-port")).to_be_visible()
+        page.get_by_label("Run the bridge in the background").check()
+        expect(page.locator("#command")).to_have_value(re.compile(r" -- --background 3210 "))
         expect(page.locator("#bridge-file-fields")).to_be_hidden()
         expect(page.locator("#bridge-source")).to_be_hidden()
 
-        page.goto(self.origin)
+        page.goto(self.origin + "/?workspace&create")
         page.locator('#create').get_by_text("File / folder", exact=True).click()
         expect(page.locator("#local-fields")).to_be_hidden()
         expect(page.locator("#url-fields")).to_be_hidden()

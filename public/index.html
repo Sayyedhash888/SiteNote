@@ -1629,6 +1629,7 @@
             <div class="home-settings-action">
               <div><label for="home-mcp-config">MCP JSON config</label><p class="hint" id="home-mcp-config-help">Copy the complete config into your MCP client.</p></div>
               <button type="button" class="button dark" id="home-copy-mcp-config">Copy config</button>
+              <button type="button" class="button" id="home-test-mcp-config">Test connection</button>
             </div>
             <textarea id="home-mcp-config" aria-describedby="home-mcp-config-help" rows="10" wrap="off" readonly spellcheck="false" autocomplete="off"></textarea>
             <p id="home-mcp-status" class="hint home-settings-status" role="status"></p>
@@ -1703,7 +1704,7 @@
         <section data-settings-panel="preview" hidden><h3>Preview &amp; Local Bridge</h3><p class="hint">Connection and source for this review.</p><p class="settings-value" id="settings-preview-status"></p><p id="settings-preview-target"></p>
           <details id="bridge-box" class="panel-help" hidden>
             <summary id="bridge-title">Connect your local preview</summary>
-            <p>Run this command with Node.js 22 or newer. Keep the terminal open during review.</p>
+            <p>Run this command on the computer holding the preview with Node.js 22 or newer.</p>
             <fieldset class="source-options" id="bridge-source" hidden>
               <legend class="sr-only">Local preview source</legend>
               <label><input type="radio" name="bridge-mode" value="port" checked><span>Localhost Port</span></label>
@@ -1712,6 +1713,7 @@
             <div id="bridge-port-fields">
               <label for="bridge-port">Local port</label>
               <input id="bridge-port" type="number" min="1" max="65535" step="1">
+              <label><input id="bridge-background" type="checkbox"> Run the bridge in the background</label>
             </div>
             <div id="bridge-file-fields" hidden>
               <label for="bridge-file-kind">Select a file or folder</label>
