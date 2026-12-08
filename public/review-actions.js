@@ -358,12 +358,16 @@ async function submitAction() {
 }
 $('confirm-action').onclick = submitAction;
 
-void startReview().then(ready => {
-  if (ready === false) return;
-  if (window.__sitenoteReady) window.__sitenoteReady();
-  else {
-    document.getElementById('sn-boot')?.remove();
-    const app = document.getElementById('app');
-    if (app) app.inert = false;
-  }
-}, () => window.dispatchEvent(new Event('sitenote:boot-error')));
+const startupStatus = $('startup-status');
+const startupTimer = setTimeout(() => {
+  if (!$('home').hidden) return;
+  startupStatus.textContent = key ? 'Opening your review…' : 'Opening SiteNote…';
+  startupStatus.hidden = false;
+}, 450);
+
+void startReview().catch(() => {
+  sessionMessage('Could not load SiteNote', 'Reload the page to try again.', false);
+}).finally(() => {
+  clearTimeout(startupTimer);
+  startupStatus.hidden = true;
+});

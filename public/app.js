@@ -2189,8 +2189,6 @@ async function refreshState() {
     if (terminated) return;
     if (!['owner', 'guest'].includes(next.role)) throw Error('The notebook returned an unexpected response.');
     const initializing = !state;
-    if (initializing && window.__sitenoteShelfSettled) await window.__sitenoteShelfSettled;
-    if (terminated) return;
     $('session-message').hidden = true;
     $('workspace').hidden = false;
     render(next);
@@ -2428,7 +2426,8 @@ async function openNotebookFromShelf(item) {
   if (errorText) throw Error(errorText);
 }
 async function showHome() {
-  if (window.__sitenoteShelfSettled) await window.__sitenoteShelfSettled;
+  const isWorkspaceRoute = !isLegacyRoute && (/^\/workspace\/?$/.test(homePath) || legacyLibrary || search.has('workspace'));
+  const hero = isLegacyRoute ? undefined : await (isWorkspaceRoute ? shelfHeroModule : orbitHeroModule);
   const { setupHomeSettings } = await homeSettingsModule;
   setupHomeSettings({ copy, update: () => {
     updateSource();
@@ -2440,9 +2439,9 @@ async function showHome() {
     if (!await library.ready) throw Error('Personal API tokens are available on the SiteNote Worker.');
     return (await library.request('/api/dev/agent-key', {})).agentKey;
   } }).show(signedOut() ? 'solo' : 'client');
+  $('startup-status').hidden = true;
   $('home').hidden = false;
 
-  const isWorkspaceRoute = !isLegacyRoute && (/^\/workspace\/?$/.test(homePath) || legacyLibrary || search.has('workspace'));
   if (isLegacyRoute) {
     orbitController?.unmount();
     shelfController?.unmount();
@@ -2450,7 +2449,7 @@ async function showHome() {
     $('orbit-root').hidden = true;
     $('shelf-root').hidden = true;
   } else if (isWorkspaceRoute) {
-    const { initShelfHero } = await shelfHeroModule;
+    const { initShelfHero } = hero;
     orbitController?.unmount();
     document.body.classList.remove('orbit-active');
     document.body.classList.add('shelf-active');
@@ -2484,7 +2483,7 @@ async function showHome() {
     }
     if (!openCreateForm) shelfController?.mount();
   } else {
-    const { initOrbitHero } = await orbitHeroModule;
+    const { initOrbitHero } = hero;
     shelfController?.unmount();
     document.body.classList.remove('shelf-active', 'workspace-open');
     document.body.classList.add('orbit-active');
@@ -2582,8 +2581,6 @@ async function startReview() {
   }
   document.body.classList.remove('orbit-active', 'shelf-active', 'workspace-open');
   $('home').hidden = true;
-  sessionMessage('Opening your review…', 'Loading the preview and saved notes.', true);
-  $('retry-session').hidden = true;
   await accountReady;
   if (reviewRoute?.[1] === 'owner' && (legacyLibrary || account?.mode === 'local')) {
     await notebookInitialization.then(library => library.ready).catch(() => {});
