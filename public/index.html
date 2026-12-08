@@ -464,7 +464,7 @@
       let rolling = [];
       let rollingEdges = [];
       let settled = false;
-      let breathing;
+      let resumeOpening;
       let animation;
       let printAnimation;
       let photoAnimation;
@@ -502,7 +502,7 @@
         geometry = { height, spine, cover, gap, radius, scale, integral, widths, centers };
       }
 
-      function project(index, position, tilt = 0) {
+      function project(index, position) {
         const { height, cover, gap, radius, scale, integral, widths, centers } = geometry;
         const r = index - position;
         const t = Math.max(0, 1 - Math.abs(r));
@@ -520,7 +520,7 @@
         const hDiff = (1 - heightFactors[index]) * .5 * height;
         const y = (height * .5 * (1 - sc) * .42 + open * height * .012) * k + hDiff;
         const z = perspective * (1 - k) + open * height * .1;
-        const angle = Math.sign(u) * Math.min(1, Math.abs(u) / radius) * 26 * (1 - open) - 90 * open + open * tilt;
+        const angle = Math.sign(u) * Math.min(1, Math.abs(u) / radius) * 26 * (1 - open) - 90 * open;
         const edgeFade = open <= .15 ? 1 : 1 - Math.min(1, (open - .15) / .75);
         return {
           transform: 'translate3d(' + x + 'px,' + y + 'px,' + z + 'px) rotateY(' + angle + 'deg)',
@@ -552,13 +552,7 @@
         overlay.classList.remove('sn-rolling');
         settled = true;
         centerBooks();
-        if (ready) reveal();
-        else if (!reduced.matches && books[middle].book.animate) {
-          breathing = books[middle].book.animate(
-            [0, 2.5, 0, -2.5, 0].map(tilt => ({ transform: project(middle, middle, tilt).transform, easing: 'ease-in-out' })),
-            { duration: 4800, iterations: Infinity }
-          );
-        }
+        reveal();
       }
 
       function rollBooks(elapsed = 0) {
@@ -596,9 +590,6 @@
         if (opening) return;
         if (!app) { requestAnimationFrame(reveal); return; }
         opening = true;
-        clearTimeout(timeout);
-        retry.hidden = true;
-        breathing?.cancel();
         centerBooks();
         const cover = books[middle].cover;
         const { top, left, width, height } = cover.getBoundingClientRect();
@@ -619,10 +610,12 @@
           dispatchEvent(new Event('sitenote:revealed'));
         };
 
-        if (!app.animate) { finish(); return; }
-        const bodyPaper = getComputedStyle(document.body).backgroundColor;
-        const pagePaper = bodyPaper === 'rgba(0, 0, 0, 0)' ? getComputedStyle(document.documentElement).backgroundColor : bodyPaper;
-        overlay.style.setProperty('--sn-open-paper', pagePaper);
+        function whenReady(next) {
+          if (ready) next();
+          else resumeOpening = next;
+        }
+
+        if (!app.animate) { whenReady(finish); return; }
         const scaleX = width / innerWidth;
         const scaleY = height / innerHeight;
         const sheet = (x, y, sx, sy, tilt = 0) =>
@@ -633,7 +626,6 @@
         const titleX = left + width / 2 - innerWidth / 2;
         const titleY = top + height / 2 - innerHeight / 2;
         const fromPrint = sheet(titleX, titleY, pageScale, pageScale);
-        const homePhoto = photo;
         const afterPaint = callback => requestAnimationFrame(() => requestAnimationFrame(callback));
         const leaf = document.createElement('div');
         leaf.className = 'sn-page-lift';
@@ -643,10 +635,17 @@
         print.className = 'sn-page-print';
         print.setAttribute('aria-hidden', 'true');
         print.style.transform = fromPrint;
-        print.append(homePhoto ?? document.getElementById('sn-title-art').content.cloneNode(true));
+        print.append(photo ?? document.getElementById('sn-title-art').content.cloneNode(true));
         overlay.append(leaf, print);
 
         function expandPage() {
+          clearTimeout(timeout);
+          retry.hidden = true;
+          const bodyPaper = getComputedStyle(document.body).backgroundColor;
+          const pagePaper = bodyPaper === 'rgba(0, 0, 0, 0)' ? getComputedStyle(document.documentElement).backgroundColor : bodyPaper;
+          overlay.style.setProperty('--sn-open-paper', pagePaper);
+          const homePhoto = photo;
+          if (homePhoto && homePhoto.parentNode !== print) print.replaceChildren(homePhoto);
           leaf.classList.add('sn-lifting');
           print.classList.add('sn-lifting');
           const frames = [{ transform: fromPage }];
@@ -686,7 +685,7 @@
           }
         }
 
-        if (reduced.matches) { expandPage(); return; }
+        if (reduced.matches) { whenReady(expandPage); return; }
         const book = document.createElement('div');
         book.className = 'sn-open-book';
         book.setAttribute('aria-hidden', 'true');
@@ -703,7 +702,7 @@
           const turn = board.animate([
             { transform: 'rotateY(0deg)' }, { transform: 'rotateY(-151deg)' }
           ], { duration: 520, easing: 'cubic-bezier(.42, 0, .22, 1)', fill: 'both' });
-          turn.finished.then(() => setTimeout(expandPage, 100), finish);
+          turn.finished.then(() => setTimeout(() => whenReady(expandPage), 100), () => whenReady(finish));
         });
       }
 
@@ -713,7 +712,6 @@
         measure();
         centerBooks();
         if (settled || reduced.matches || !books[middle].book.animate) {
-          breathing?.cancel();
           settleBooks();
         } else rollBooks(elapsed);
       }
@@ -721,7 +719,8 @@
       function signalReady() {
         if (ready) return;
         ready = true;
-        if (settled) reveal();
+        resumeOpening?.();
+        resumeOpening = undefined;
       }
 
       const timeout = setTimeout(showRetry, 12000);
