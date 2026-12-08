@@ -90,6 +90,26 @@ export function setupHomeSettings({ getToken, copy, update }) {
   $('home-copy-mcp-endpoint').onclick = () => copy(endpoint, 'Endpoint copied.', status);
   copyToken.onclick = () => copy(token, 'Token copied.', status);
   copyConfig.onclick = async () => { if (await provision()) await copy(config, 'Config copied. Keep it private.', status); };
+  const testConnection = $('home-test-mcp-config');
+  testConnection.onclick = async () => {
+    testConnection.disabled = true;
+    try {
+      if (!await provision()) return;
+      status.textContent = 'Checking notebook tools…';
+      const response = await fetch(endpoint.value, {
+        method: 'POST', credentials: 'omit', redirect: 'error', signal: AbortSignal.timeout(10000),
+        headers: { Authorization: 'Bearer ' + token.value, 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} })
+      });
+      if (response.status === 401 || response.status === 403) throw Error('SiteNote rejected this token. Close Settings and generate a current token.');
+      if (!response.ok) throw Error('The MCP endpoint returned HTTP ' + response.status + '. Check the hosted SiteNote address.');
+      const tools = (await response.json()).result?.tools;
+      if (!tools?.some(tool => tool.name === 'create_notebook')) throw Error('This endpoint did not return account notebook tools. Use the account endpoint and personal token.');
+      if (dialog.open) status.textContent = 'Connected to SiteNote. This token can access ' + tools.length + ' notebook tools. Copy the config into your MCP client.';
+    } catch (error) {
+      if (dialog.open) status.textContent = error.message;
+    } finally { testConnection.disabled = false; }
+  };
   const defaultsForm = $('home-defaults-panel');
   defaultsForm.oninput = () => { defaultsStatus.textContent = ''; };
   source.onchange = updatePortField;

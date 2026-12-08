@@ -31,7 +31,7 @@ function createNotebookMcp({ origin, token, pinned }) {
     }
     return response.headers.get('Content-Type') === 'image/webp' ? response : response.json();
   }
-  const active = () => api('/dev/mcp-heartbeat', {});
+  const active = (summaryOnly = true) => api('/dev/mcp-heartbeat' + (summaryOnly ? '?summary_only=true' : ''), {});
   void active().catch(() => {});
   async function resolve(explicit) {
     const { notebooks, active_notebook_id } = await active();
@@ -69,7 +69,7 @@ function createNotebookMcp({ origin, token, pinned }) {
     server.registerTool('sitenote_' + name, { description, inputSchema, annotations: { readOnlyHint, destructiveHint: false } }, fn);
   }
   register('list_notebooks', 'List the developer’s active and saved notebooks.', {}, async () => {
-    const { notebooks } = await active();
+    const { notebooks } = await active(false);
     return result({ notebooks: notebooks.filter(row => !row.is_archived).map(({ active_share_slug, ...row }) => row) });
   });
   register('select_notebook', 'Select a notebook for this MCP connection by ID or project name.',
@@ -138,7 +138,7 @@ function createNotebookMcp({ origin, token, pinned }) {
     return result(create_if_expired && link.status === 'expired' ?
       await api(path, { action: 'renew', share_slug: link.share_slug }) : link);
   }, false);
-  registerNotebookTools(server, api, { defaultNotebookId: () => pinned || selected });
+  registerNotebookTools(server, api, { defaultNotebookId: () => pinned || selected, pinned, onSelect: id => { selected = id; } });
   return server;
 }
 

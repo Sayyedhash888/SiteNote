@@ -1,6 +1,6 @@
 import { DurableObject } from 'cloudflare:workers';
 import { randomBytes } from 'node:crypto';
-import { matchNotebook, normalizeMode, normalizeProjectSlug, normalizeSource, notebookIdPattern } from '../public/notebook-normalize.mjs';
+import { matchNotebook, modeLabel, normalizeMode, normalizeProjectSlug, normalizeSource, notebookIdPattern } from '../public/notebook-normalize.mjs';
 import { serializeNotebook } from '../notebook-serializer.mjs';
 import { creationInput } from '../review-input.js';
 import { ReviewError } from '../review-model.js';
@@ -90,10 +90,15 @@ export class DeveloperRegistryDO extends DurableObject {
     this.sql.exec('UPDATE notebooks_index SET last_opened_at = ? WHERE notebook_id = ?', Date.now(), id);
   }
 
-  async resources(ownerId, hash, origin, { includeArchived = true, mode } = {}) {
+  async resources(ownerId, hash, origin, { includeArchived = true, mode, summaryOnly = false } = {}) {
     const library = this.list(ownerId);
-    const resources = await Promise.all(library.notebooks.map(async row => {
-      if (!includeArchived && row.is_archived) return null;
+    const rows = library.notebooks.filter(row => (includeArchived || !row.is_archived) && (!mode || normalizeMode(row.mode) === mode));
+    if (summaryOnly) {
+      return { active_notebook_id: library.active_notebook_id, notebooks: rows.map(row => ({
+        notebook_id: row.notebook_id, project_name: row.project_name, mode_label: modeLabel(row.mode), is_archived: !!row.is_archived
+      })) };
+    }
+    const resources = await Promise.all(rows.map(async row => {
       try {
         return this.resource(row, await this.room(row.notebook_id, hash, ownerId, 'open'), origin);
       } catch (error) {
@@ -101,7 +106,7 @@ export class DeveloperRegistryDO extends DurableObject {
         return null;
       }
     }));
-    library.notebooks = resources.filter(row => row && (!mode || row.mode === mode));
+    library.notebooks = resources.filter(Boolean);
     return library;
   }
 
@@ -226,7 +231,7 @@ export class DeveloperRegistryDO extends DurableObject {
         const mode = normalizeMode(filter);
         if (filter !== null && !mode) throw new ReviewError(400, 'Choose a notebook mode.');
         return json(await this.resources(ownerId, hash, url.origin,
-          { includeArchived: url.searchParams.get('include_archived') !== 'false', mode }));
+          { includeArchived: url.searchParams.get('include_archived') !== 'false', mode, summaryOnly: url.searchParams.get('summary_only') === 'true' }));
       }
       if (['/api/notebooks/open-or-create', '/api/notebooks'].includes(path) && method === 'POST') {
         const response = await this.open(request, hash, ownerId);
@@ -244,7 +249,7 @@ export class DeveloperRegistryDO extends DurableObject {
       }
       if (path === '/api/dev/mcp-heartbeat' && method === 'POST') {
         this.ctx.storage.kv.put('mcpLastSeen', Date.now());
-        return json(await this.resources(ownerId, hash, url.origin));
+        return json(await this.resources(ownerId, hash, url.origin, { summaryOnly: url.searchParams.get('summary_only') === 'true' }));
       }
       if (path === '/api/dev/active-notebook') {
         if (method === 'GET') return json(await this.resources(ownerId, hash, url.origin));

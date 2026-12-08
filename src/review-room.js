@@ -4,7 +4,7 @@ import { version as siteNoteVersion } from '../package.json';
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { Readable } from 'node:stream';
 import launcher from './bundles/mcp-launcher.bundle.txt';
-import { createStore, packetVersion, publicNote, readLiveDraft, ReviewError, schema, snapshotSchema } from '../review-model.js';
+import { activeAiClaim, createStore, packetVersion, publicNote, readLiveDraft, ReviewError, schema, snapshotSchema } from '../review-model.js';
 import { mcpHttp } from './mcp-http.js';
 import { developerReview } from '../review-developer.js';
 import { createReviewMcp } from '../review-mcp.js';
@@ -601,6 +601,20 @@ export class ReviewRoomDO extends DurableObject {
       return json({ share_slug: active_share_slug, expires_at: share_expires_at, status: share_link_status,
         url: share_link_status === 'active' ? new URL('/r/' + active_share_slug, request.url).href : null });
     }
+    if (resource === 'feedback' && !noteId && method === 'GET' && new URL(request.url).searchParams.has('inbox')) {
+      const filter = new URL(request.url).searchParams.get('inbox');
+      if (!['all', 'claimed', 'unclaimed'].includes(filter)) throw new ReviewError(400, 'Choose all, claimed or unclaimed.');
+      const notes = session.notes.filter(note => note.status === 'open' && note.aiRequestedAt)
+        .map(note => ({ ...publicNote(note), ...activeAiClaim(note) }))
+        .filter(note => filter === 'all' || (filter === 'claimed') === !!note.claimedBy)
+        .sort((a, b) => a.aiRequestedAt.localeCompare(b.aiRequestedAt));
+      return json({ notes });
+    }
+    if (resource === 'feedback' && noteId && method === 'GET') {
+      const developer = this.developerApi(session.owner);
+      if (!action) return json(developer.note(noteId));
+      if (['before', 'after'].includes(action)) return json(developer.snapshot(noteId, action));
+    }
     if (resource === 'feedback' && !noteId && method === 'GET') return json({ notes: session.notes.map(publicNote),
       sessions: this.sessionHistory(), markups: this.canvas.list().map(shape => ({
         shape_id: shape.id, route_path: shape.route_path, type: shape.type, geo_kind: shape.geo_kind,
@@ -613,6 +627,10 @@ export class ReviewRoomDO extends DurableObject {
         author: 'Agent', viewport: { width: 1, height: 1 }, strokes: [] }));
     }
     if (resource === 'feedback' && noteId && method === 'POST') {
+      if (action === 'claim' || action === 'release') {
+        if (credential?.startsWith('sn_agent_') && body.force) throw new ReviewError(403, 'Use the developer review to force a release.');
+        return json(this.store.updateAiClaim(session, noteId, action, body));
+      }
       if (credential?.startsWith('sn_agent_') && !['reply', 'resolve'].includes(action)) throw invalidLink();
       const note = session.notes.find(item => item.id === noteId);
       if (!note) throw new ReviewError(404, 'This review item could not be found.');
