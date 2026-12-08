@@ -60,9 +60,6 @@ body.orbit-active::before {
   z-index: 15;
 }
 
-.orbit-stage.orbit-stage-awaiting-page .book,
-.orbit-stage.orbit-stage-awaiting-page .bshadow { visibility: hidden; }
-
 .bshadow {
   position: fixed;
   top: 0;
