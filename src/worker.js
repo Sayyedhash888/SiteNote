@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import bridge from './bundles/bridge.bundle.txt';
 import widget from './bundles/widget.bundle.txt';
+import { preloaderCsp, preloaderHashes } from '../preloader-csp.cjs';
 import { ReviewError } from '../review-model.js';
 import { creationInput } from '../review-input.js';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
@@ -232,7 +233,7 @@ async function fetchWorker(request, env) {
   const assetRequest = new Request(url, request);
   const shellPath = ['/', '/index.html'].includes(url.pathname);
   if (shellPath) {
-    // Shell responses use a route-specific policy and are never cached.
+    // A 304 from Assets carries its static policy without the inline hashes.
     assetRequest.headers.delete('If-None-Match');
     assetRequest.headers.delete('If-Modified-Since');
   }
@@ -253,8 +254,15 @@ async function fetchWorker(request, env) {
   headers.delete('ETag');
   headers.delete('Last-Modified');
   const policy = clerkPage ? clerkCsp(config.frontend) : headers.get('Content-Security-Policy') || "default-src 'self'";
-  headers.set('Content-Security-Policy', policy);
-  return new Response(asset.body, { status: asset.status, headers });
+  if (request.method === 'HEAD') {
+    headers.set('Content-Security-Policy', policy);
+    return new Response(null, { status: asset.status, headers });
+  }
+  const html = await asset.text();
+  headers.set('Content-Security-Policy', preloaderCsp(policy, preloaderHashes(html)));
+  headers.delete('Content-Length');
+  headers.delete('Content-Encoding');
+  return new Response(html, { status: asset.status, headers });
 }
 
 export default {

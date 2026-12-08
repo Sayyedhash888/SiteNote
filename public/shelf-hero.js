@@ -1549,7 +1549,15 @@ export function initShelfHero({ openWorkspace, openMcpSettings, openNotebook, cr
       if (!mounted) {
         mounted = true;
         lastNow = performance.now();
-        rafId = requestAnimationFrame(tick);
+        if (document.querySelector('#sn-boot:not([hidden])')) {
+          layoutTapesImmediate();
+          window.addEventListener('sitenote:revealed', () => {
+            if (mounted) {
+              lastNow = performance.now();
+              rafId = requestAnimationFrame(tick);
+            }
+          }, { once: true });
+        } else rafId = requestAnimationFrame(tick);
       }
       measure();
       positionTabIndicator();
