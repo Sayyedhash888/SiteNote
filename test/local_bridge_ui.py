@@ -129,6 +129,8 @@ class LocalBridgeTests(unittest.TestCase):
 
         browser = playwright.chromium.launch()
         try:
+            with self.subTest(role="book intro during phone rotation"):
+                self.check_intro_rotation(browser, origin)
             with self.subTest(role="mobile landing after a cancelled Orbit gesture"):
                 self.check_mobile_landing(browser, origin)
             with self.subTest(role="legacy classic UI landing"):
@@ -167,17 +169,45 @@ class LocalBridgeTests(unittest.TestCase):
         finally:
             browser.close()
 
+    def check_intro_rotation(self, browser, origin):
+        page = browser.new_page(is_mobile=True, has_touch=True, viewport={"width": 390, "height": 844})
+        pending_auth = []
+        page.route("**/api/auth/config", lambda route: pending_auth.append(route))
+        try:
+            page.goto(origin, wait_until="domcontentloaded")
+            cover = page.locator(".sn-board")
+            expect(cover).to_be_visible()
+            cover.evaluate("(board) => board.getAnimations()[0].finished")
+            expect(page.locator("#home")).to_be_hidden()
+
+            page.set_viewport_size({"width": 844, "height": 390})
+            page.wait_for_function("""() => {
+                const book = document.querySelector('.sn-open-book').getBoundingClientRect();
+                return Math.abs(book.left - innerWidth / 2) < book.width / 8;
+            }""")
+            self.assertEqual(len(pending_auth), 1)
+            pending_auth[0].continue_()
+            expect(page.locator("#sn-boot")).to_have_count(0)
+            expect(page.get_by_role("link", name="Enter Workspace", exact=True)).to_be_visible()
+        finally:
+            page.close()
+
     def check_mobile_landing(self, browser, origin):
         page = browser.new_page(is_mobile=True, has_touch=True, viewport={"width": 412, "height": 924},
                                 device_scale_factor=2.625)
         page.goto(origin + "/")
         enter = page.get_by_role("link", name="Enter Workspace", exact=True)
         expect(enter).to_be_visible()
+        expect(page.locator("#sn-boot")).to_have_count(0)
         book_point = page.wait_for_function("""() => {
+            const bookAt = (x, y) => document.elementFromPoint(x, y)?.closest('.book');
+            const margin = 12;
             for (let y = 140; y < innerHeight - 34; y += 12) {
-                for (let x = 10; x < innerWidth - 12; x += 12) {
-                    const book = document.elementFromPoint(x, y)?.closest('.book');
-                    if (book && Number(getComputedStyle(book).opacity) > .6) return { x, y };
+                for (let x = margin; x < innerWidth - margin; x += 12) {
+                    const book = bookAt(x, y);
+                    if (book && Number(getComputedStyle(book).opacity) > .6 &&
+                        bookAt(x - margin, y) === book && bookAt(x + margin, y) === book &&
+                        bookAt(x, y - margin) === book && bookAt(x, y + margin) === book) return { x, y };
                 }
             }
         }""").json_value()
