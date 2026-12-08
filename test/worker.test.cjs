@@ -60,11 +60,15 @@ test('Worker keeps review writes, snapshot WebPs and hibernating sockets in thei
     const shell = await fetch(base + route, { headers: { 'If-None-Match': '*' } });
     assert.equal(shell.status, 200);
     assert.equal(shell.headers.get('Cache-Control'), 'no-store');
-    const html = await shell.text();
-    assert.match(html, /<p id="startup-status"[^>]*\bhidden>/);
-    assert.match(html, /<div id="app">/);
-    assert.doesNotMatch(html, /sn-boot/);
-    assert.match(shell.headers.get('Content-Security-Policy'), /default-src 'self'/);
+    const html = (await shell.text()).replace(/\r\n?/g, '\n');
+    assert.match(html, /<div id="sn-boot" hidden>/);
+    for (const [tag, id] of [['style', 'sn-boot-css'], ['script', 'sn-boot-js']]) {
+      const block = new RegExp('<' + tag + ' id="' + id + '">([\\s\\S]*?)</' + tag + '>').exec(html);
+      assert.ok(block, id);
+      const hash = "'sha256-" + createHash('sha256').update(block[1]).digest('base64') + "'";
+      const directive = shell.headers.get('Content-Security-Policy').split(';').find(part => part.trim().startsWith(tag + '-src '));
+      assert.ok(directive?.includes(hash), route + ' ' + tag + ' must authorize the bytes served in this response');
+    }
   }
   const legacy = await get('/legacy');
   assert.equal(legacy.status, 200);

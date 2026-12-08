@@ -12,6 +12,7 @@ const { creationInput } = require('./review-input');
 const { pipeline } = require('node:stream/promises');
 const path = require('node:path');
 const { readFile } = require('node:fs/promises');
+const { preloaderHashes, preloaderCsp } = require('./preloader-csp.cjs');
 const { notifyOpenCode } = require('./opencode-handoff');
 const { routePath, validRoute } = require('./public/canvas-engine.mjs');
 const { errorPayload } = require('./api-error');
@@ -434,6 +435,7 @@ app.get('/api/session/:key/packet', review, async (req, res) => {
 });
 app.get(['/', '/index.html', '/workspace', '/legacy', '/r/:key', '/owner/:key'], async (req, res) => {
   const html = await readFile(appShell, 'utf8');
+  res.set('Content-Security-Policy', preloaderCsp(res.get('Content-Security-Policy'), preloaderHashes(html)));
   res.type('html').end(req.method === 'HEAD' ? undefined : html);
 });
 app.use(express.static(publicDir, { extensions: ['html'] }));

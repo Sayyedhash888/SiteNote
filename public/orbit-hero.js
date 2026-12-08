@@ -314,6 +314,7 @@ export function initOrbitHero({
 
   let mounted = false;
   let rafId = 0;
+  let entranceTimer = 0;
   let lastNow = performance.now();
   let startTime = lastNow;
   let phase = 0;
@@ -1506,6 +1507,16 @@ export function initOrbitHero({
   syncAccountUi();
   measure();
 
+  function startAfterPage() {
+    entranceTimer = setTimeout(() => {
+      rafId = requestAnimationFrame(now => {
+        startTime = lastNow = now;
+        tick(now);
+        stage.classList.remove('orbit-stage-awaiting-page');
+      });
+    }, 175);
+  }
+
   return {
     setUserNotebooks,
     syncAccount: syncAccountUi,
@@ -1516,7 +1527,11 @@ export function initOrbitHero({
         mounted = true;
         lastNow = performance.now();
         startTime = lastNow;
-        rafId = requestAnimationFrame(tick);
+        const boot = document.querySelector('#sn-boot:not([hidden])');
+        if (boot) {
+          stage.classList.add('orbit-stage-awaiting-page');
+          window.addEventListener('sitenote:revealed', startAfterPage, { once: true });
+        } else rafId = requestAnimationFrame(tick);
         clearInterval(miniFlipTimer);
         miniFlipTimer = setInterval(() => {
           miniBookBtn.classList.toggle('is-flipped');
@@ -1528,6 +1543,9 @@ export function initOrbitHero({
       mounted = false;
       finishOrbitPointer(activePointerId, true);
       cancelAnimationFrame(rafId);
+      clearTimeout(entranceTimer);
+      window.removeEventListener('sitenote:revealed', startAfterPage);
+      stage.classList.remove('orbit-stage-awaiting-page');
       clearInterval(miniFlipTimer);
       clearTimeout(focusTimer);
       closeFocus();
