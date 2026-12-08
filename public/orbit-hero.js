@@ -314,7 +314,6 @@ export function initOrbitHero({
 
   let mounted = false;
   let rafId = 0;
-  let entranceTimer = 0;
   let lastNow = performance.now();
   let startTime = lastNow;
   let phase = 0;
@@ -1507,14 +1506,12 @@ export function initOrbitHero({
   syncAccountUi();
   measure();
 
-  function startAfterPage() {
-    entranceTimer = setTimeout(() => {
-      rafId = requestAnimationFrame(now => {
-        startTime = lastNow = now;
-        tick(now);
-        stage.classList.remove('orbit-stage-awaiting-page');
-      });
-    }, 175);
+  function startDuringReveal() {
+    rafId = requestAnimationFrame(now => {
+      startTime = lastNow = now;
+      tick(now);
+      stage.classList.remove('orbit-stage-awaiting-page');
+    });
   }
 
   return {
@@ -1530,7 +1527,7 @@ export function initOrbitHero({
         const boot = document.querySelector('#sn-boot:not([hidden])');
         if (boot) {
           stage.classList.add('orbit-stage-awaiting-page');
-          window.addEventListener('sitenote:revealed', startAfterPage, { once: true });
+          window.addEventListener('sitenote:revealing', startDuringReveal, { once: true });
         } else rafId = requestAnimationFrame(tick);
         clearInterval(miniFlipTimer);
         miniFlipTimer = setInterval(() => {
@@ -1543,8 +1540,7 @@ export function initOrbitHero({
       mounted = false;
       finishOrbitPointer(activePointerId, true);
       cancelAnimationFrame(rafId);
-      clearTimeout(entranceTimer);
-      window.removeEventListener('sitenote:revealed', startAfterPage);
+      window.removeEventListener('sitenote:revealing', startDuringReveal);
       stage.classList.remove('orbit-stage-awaiting-page');
       clearInterval(miniFlipTimer);
       clearTimeout(focusTimer);

@@ -21,12 +21,10 @@
     #sn-boot {
       --sn-paper: #ECE8E0;
       --sn-sheet: #F2EDE3;
-      --sn-open-paper: var(--sn-sheet);
       --sn-ink: #141824;
       --sn-muted: #6D6A63;
       --sn-cobalt: #1F3FB0;
       --sn-ease: cubic-bezier(.2, .8, .2, 1);
-      --sn-expand-ease: cubic-bezier(.35, .05, .22, 1);
       --H: min(44vh, 30vw);
       --cy: 46%;
       --spine: calc(var(--H) * 142 / 840);
@@ -228,34 +226,20 @@
       .sn-cv strong { font-size: clamp(19px, 6vw, 24px); }
     }
     .sn-open-book { position: absolute; z-index: 3; perspective: 1000px; pointer-events: none; }
-    .sn-page-lift {
-      position: absolute; inset: 0; z-index: 1; background: var(--sn-open-paper);
-      background-image: linear-gradient(96deg, #7b6a4e1c, transparent 10%);
-      border-radius: 3px; box-shadow: 0 0 0 1px #7b6a4e29, 3px 5px 12px #28201428;
-      transform-origin: 0 0; will-change: transform;
+    .sn-page {
+      position: absolute; inset: 0;
+      display: grid; place-items: center;
+      container-type: inline-size;
+      background: linear-gradient(90deg, #ded9cf, var(--sn-sheet) 12%);
+      border-radius: 3px;
+      box-shadow: 0 0 0 1px #7b6a4e29, 3px 5px 12px #28201428;
     }
-    .sn-page-print {
-      position: absolute; inset: 0; z-index: 2; display: grid; place-items: center;
-      text-align: center; pointer-events: none; will-change: transform;
-    }
-    .sn-page-lift.sn-lifting { z-index: 4; }
-    .sn-page-print.sn-lifting { z-index: 5; }
-    .sn-home-photo { display: block; width: 100%; height: 100%; min-width: 0; min-height: 0; object-fit: contain; }
-    #sn-boot.sn-dissolve { background: transparent; }
-    #sn-boot.sn-dissolve > :not(.sn-page-lift) { visibility: hidden; }
-    #sn-boot.sn-dissolve .sn-page-lift { border-radius: 0; box-shadow: none; }
     .sn-title {
-      display: grid; justify-items: center; gap: clamp(13px, 2.5vmin, 28px);
-      width: min(88%, 760px); color: var(--sn-ink);
+      display: grid; justify-items: center; gap: 10cqw;
+      color: var(--sn-ink);
     }
-    .sn-title svg { width: clamp(48px, 15vmin, 132px); color: var(--sn-cobalt); }
-    .sn-title strong {
-      font-size: clamp(60px, 16vmin, 144px); line-height: .92; letter-spacing: -.085em; font-weight: 790;
-    }
-    .sn-title span { color: var(--sn-cobalt); font-size: clamp(14px, 2.65vmin, 21px); font-weight: 750; letter-spacing: .17em; }
-    .sn-title span::before {
-      content: ""; display: block; width: 2.25em; margin: 0 auto .85em; border-top: 1px solid currentColor;
-    }
+    .sn-title svg { width: 27cqw; color: var(--sn-cobalt); }
+    .sn-title strong { font-size: 15cqw; letter-spacing: -.06em; line-height: 1; }
     .sn-board {
       position: absolute; inset: 0; transform-origin: 0 50%; transform-style: preserve-3d; will-change: transform;
     }
@@ -268,16 +252,13 @@
       box-shadow: inset 0 0 0 5px #9ba9cb, inset 0 0 0 6px #7484a9;
     }
     #sn-boot.sn-opening .sn-book:nth-child(11) .sn-cv { visibility: hidden; }
-    body.orbit-active:has(#sn-boot)::before,
-    body:has(#sn-boot) .bshadow { visibility: hidden; }
     .sn-caption {
       position: absolute; top: calc(var(--cy) + var(--H) * .67); left: 50%; width: min(90vw, 380px);
       transform: translateX(-50%); text-align: center;
     }
     .sn-caption-mask { overflow: hidden; }
-    .sn-caption-mask p { margin: 0; font-size: 11px; font-weight: 750; letter-spacing: .13em; animation: sn-caption-in 540ms var(--sn-ease) both; }
-    .sn-caption-mask span { color: var(--sn-muted); font-weight: 600; }
-    @keyframes sn-caption-in { from { transform: translateY(105%); } to { transform: translateY(0); } }
+    .sn-caption-mask p { margin: 0; font-size: 11px; font-weight: 750; letter-spacing: .13em; animation: sn-caption-in 340ms var(--sn-ease) both; }
+    @keyframes sn-caption-in { from { opacity: 0; transform: translateY(5px); } to { opacity: 1; transform: translateY(0); } }
     .sn-retry { margin: .75em 0 0; font-size: 13px; color: var(--sn-muted); }
     .sn-retry a { color: var(--sn-cobalt); }
     #app { display: contents; }
@@ -315,7 +296,6 @@
       <div class="sn-title">
         <svg viewBox="0 0 64 64"><use href="#sn-folded-page"/></svg>
         <strong>SiteNote</strong>
-        <span>REVIEW WORKSPACE</span>
       </div>
     </template>
     <div class="sn-floor" aria-hidden="true"></div>
@@ -406,7 +386,7 @@
       </div>
     </div>
     <div class="sn-caption">
-      <div class="sn-caption-mask"><p role="status">SITENOTE <span>· OPENING WORKSPACE</span></p></div>
+      <div class="sn-caption-mask"><p role="status">Opening workspace</p></div>
       <p class="sn-retry" hidden>SiteNote is taking longer to open. <a href="">Reload to try again</a></p>
     </div>
   </div>
@@ -449,12 +429,6 @@
       });
       const perspective = 1400;
       const phone = matchMedia('(max-width: 767px)');
-      let photo;
-      const preview = new Image();
-      preview.className = 'sn-home-photo';
-      preview.alt = '';
-      preview.src = '/__sitenote_notebook/sitenote-home-preview-' + (phone.matches ? 'compact' : 'wide') + '.webp';
-      preview.decode().then(() => { photo = preview; }, () => {});
       const reduced = matchMedia('(prefers-reduced-motion: reduce)');
       const retry = overlay.querySelector('.sn-retry');
       const rollDuration = 450;
@@ -465,10 +439,6 @@
       let rollingEdges = [];
       let settled = false;
       let resumeOpening;
-      let animation;
-      let printAnimation;
-      let photoAnimation;
-      let dissolveAnimation;
       let opening = false;
 
       function sampleArray(arr, pos) {
@@ -565,7 +535,7 @@
           const edgeFrames = [];
           for (let sample = 0; sample <= sampleCount; sample++) {
             const progress = sample / sampleCount;
-            const distance = 2.4 * (Math.exp(-5 * progress ** 2) - Math.exp(-5)) / (1 - Math.exp(-5));
+            const distance = 1.35 * (1 - progress) ** 2 * (1 + 2 * progress);
             const pose = project(index, middle - distance);
             frames.push({ transform: pose.transform });
             edgeFrames.push({ opacity: pose.edgeOpacity });
@@ -590,17 +560,10 @@
         if (opening) return;
         if (!app) { requestAnimationFrame(reveal); return; }
         opening = true;
-        centerBooks();
-        const cover = books[middle].cover;
-        const { top, left, width, height } = cover.getBoundingClientRect();
-        const ease = getComputedStyle(overlay).getPropertyValue('--sn-expand-ease').trim();
-        const finish = () => {
+
+        function finish() {
           app.inert = false;
           app.classList.remove('sn-reveal');
-          animation?.cancel();
-          printAnimation?.cancel();
-          photoAnimation?.cancel();
-          dissolveAnimation?.cancel();
           overlay.remove();
           clearTimeout(timeout);
           removeEventListener('resize', resize);
@@ -608,102 +571,49 @@
           removeEventListener('sitenote:boot-error', showRetry);
           delete window.__sitenoteReady;
           dispatchEvent(new Event('sitenote:revealed'));
-        };
-
-        function whenReady(next) {
-          if (ready) next();
-          else resumeOpening = next;
         }
 
-        if (!app.animate) { whenReady(finish); return; }
-        const scaleX = width / innerWidth;
-        const scaleY = height / innerHeight;
-        const sheet = (x, y, sx, sy, tilt = 0) =>
-          'translate3d(' + x + 'px,' + y + 'px,0) scale(' + sx + ',' + sy + ') perspective(1000px) rotateY(' + tilt + 'deg)';
-        const fromPage = sheet(left, top, scaleX, scaleY);
-        const fullPage = sheet(0, 0, 1, 1);
-        const pageScale = Math.min(scaleX, scaleY);
-        const titleX = left + width / 2 - innerWidth / 2;
-        const titleY = top + height / 2 - innerHeight / 2;
-        const fromPrint = sheet(titleX, titleY, pageScale, pageScale);
-        const afterPaint = callback => requestAnimationFrame(() => requestAnimationFrame(callback));
-        const leaf = document.createElement('div');
-        leaf.className = 'sn-page-lift';
-        leaf.setAttribute('aria-hidden', 'true');
-        leaf.style.transform = fromPage;
-        const print = document.createElement('div');
-        print.className = 'sn-page-print';
-        print.setAttribute('aria-hidden', 'true');
-        print.style.transform = fromPrint;
-        print.append(photo ?? document.getElementById('sn-title-art').content.cloneNode(true));
-        overlay.append(leaf, print);
-
-        function expandPage() {
+        function handoff() {
           clearTimeout(timeout);
           retry.hidden = true;
-          const bodyPaper = getComputedStyle(document.body).backgroundColor;
-          const pagePaper = bodyPaper === 'rgba(0, 0, 0, 0)' ? getComputedStyle(document.documentElement).backgroundColor : bodyPaper;
-          overlay.style.setProperty('--sn-open-paper', pagePaper);
-          const homePhoto = photo;
-          if (homePhoto && homePhoto.parentNode !== print) print.replaceChildren(homePhoto);
-          leaf.classList.add('sn-lifting');
-          print.classList.add('sn-lifting');
-          const frames = [{ transform: fromPage }];
-          const ink = [{ transform: fromPrint }];
-          if (!reduced.matches) {
-            const lift = sheet(left * .82, top * .82, scaleX * .82 + .18, scaleY * .82 + .18, -13);
-            frames.push({ offset: .26, transform: lift });
-            const liftScale = pageScale * .82 + .18;
-            ink.push({ offset: .26, transform: sheet(titleX * .82, titleY * .82, liftScale, liftScale, -13) });
-          }
-          frames.push({ transform: fullPage });
-          ink.push({ transform: fullPage });
-          const usePhotoFade = Boolean(homePhoto && !reduced.matches);
-          const timing = {
-            duration: reduced.matches ? 1 : (usePhotoFade ? 580 : 760),
-            easing: usePhotoFade ? 'cubic-bezier(.35, .05, .48, 1)' : ease,
-            fill: 'both'
-          };
-          animation = leaf.animate(frames, timing);
-          printAnimation = print.animate(ink, timing);
-          if (usePhotoFade) {
-            photoAnimation = homePhoto.animate([
-              { opacity: 1 },
-              { offset: .92, opacity: 1 },
-              { offset: .975, opacity: 0 },
-              { opacity: 0 }
-            ], timing);
-            animation.finished.then(() => {
-              if (!overlay.isConnected) return;
-              overlay.classList.add('sn-dissolve');
-              app.classList.add('sn-reveal');
-              dissolveAnimation = leaf.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 150, easing: 'ease-out', fill: 'both' });
-              dissolveAnimation.finished.then(finish, finish);
-            }, finish);
-          } else {
-            animation.finished.then(finish, finish);
-          }
+          app.classList.add('sn-reveal');
+          dispatchEvent(new Event('sitenote:revealing'));
+          if (reduced.matches || !overlay.animate) { finish(); return; }
+          overlay.animate([{ opacity: 1 }, { opacity: 0 }], {
+            duration: 260, easing: 'cubic-bezier(.4, 0, .2, 1)', fill: 'both'
+          }).finished.then(finish, finish);
         }
 
-        if (reduced.matches) { whenReady(expandPage); return; }
+        function handoffWhenReady() {
+          if (ready) handoff();
+          else resumeOpening = handoff;
+        }
+
+        if (reduced.matches || !overlay.animate) { handoffWhenReady(); return; }
+
+        const cover = books[middle].cover;
+        const { top, left, width, height } = cover.getBoundingClientRect();
         const book = document.createElement('div');
         book.className = 'sn-open-book';
         book.setAttribute('aria-hidden', 'true');
         Object.assign(book.style, { top: top + 'px', left: left + 'px', width: width + 'px', height: height + 'px' });
+        const page = document.createElement('div');
+        page.className = 'sn-page';
+        page.append(document.getElementById('sn-title-art').content.cloneNode(true));
         const board = document.createElement('div');
         board.className = 'sn-board';
         const liner = document.createElement('div');
         liner.className = 'sn-endpaper';
         board.append(cover.cloneNode(true), liner);
-        book.append(board);
+        book.append(page, board);
         overlay.append(book);
         overlay.classList.add('sn-opening');
-        afterPaint(() => {
-          const turn = board.animate([
-            { transform: 'rotateY(0deg)' }, { transform: 'rotateY(-151deg)' }
-          ], { duration: 520, easing: 'cubic-bezier(.42, 0, .22, 1)', fill: 'both' });
-          turn.finished.then(() => setTimeout(() => whenReady(expandPage), 100), () => whenReady(finish));
-        });
+        const turnTiming = {
+          duration: 520, easing: 'cubic-bezier(.38, 0, .2, 1)', fill: 'both'
+        };
+        book.animate([{ transform: 'translateX(0)' }, { transform: 'translateX(' + width * .48 + 'px)' }], turnTiming);
+        board.animate([{ transform: 'rotateY(0deg)' }, { transform: 'rotateY(-151deg)' }], turnTiming)
+          .finished.then(handoffWhenReady, handoffWhenReady);
       }
 
       function resize() {
