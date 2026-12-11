@@ -1097,7 +1097,11 @@ function showPreviewFullscreen(active) {
     if (focus?.closest('.preview-toolbar, .review-panel, .top')) $('browse').focus({ preventScroll: true });
   } else if (focus === $('exit-fullscreen')) $('enter-fullscreen').focus({ preventScroll: true });
 }
-async function togglePreviewFullscreen() {
+function togglePreviewFullscreen() {
+  if (state?.role === 'guest' || switchingFullscreen || $('workspace').hidden || document.querySelector('dialog[open]')) return;
+  return guardViewChange(switchPreviewFullscreen);
+}
+async function switchPreviewFullscreen() {
   if (state?.role === 'guest' || switchingFullscreen || $('workspace').hidden || document.querySelector('dialog[open]')) return;
   switchingFullscreen = true;
   try {
