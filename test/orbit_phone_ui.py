@@ -89,6 +89,38 @@ class OrbitPhoneTests(unittest.TestCase):
         self.assertGreater(result["ctaWidth"], 100)
         self.assertFalse(result["hasBlankZoom"])
 
+    def test_reveal_places_opaque_covers_before_showing_the_shelf_art(self):
+        for width, height in ((1440, 900), (390, 780)):
+            with self.subTest(width=width), self.browser.new_context(
+                is_mobile=width < 600, has_touch=width < 600,
+                viewport={"width": width, "height": height},
+            ) as context:
+                page = context.new_page()
+                page.route("https://fonts.googleapis.com/**", lambda route: route.abort())
+                page.add_init_script("""addEventListener('sitenote:revealing', () => {
+                  window.coverFrames = [];
+                  function sample() {
+                    const hero = document.querySelector('.orbit-hero-inner').getBoundingClientRect();
+                    const books = [...document.querySelectorAll('#orbit-stage .book')]
+                      .filter(book => getComputedStyle(book).visibility === 'visible');
+                    const crossHero = books.some(book => {
+                      const r = book.getBoundingClientRect();
+                      const [x, y] = [(r.left + r.right)/2, (r.top + r.bottom)/2];
+                      return x > hero.left && x < hero.right && y > hero.top && y < hero.bottom;
+                    });
+                    window.coverFrames.push([books.length,
+                      books.some(book => getComputedStyle(book).opacity !== '1'), crossHero]);
+                    if (window.coverFrames.length < 12) requestAnimationFrame(sample);
+                  }
+                  requestAnimationFrame(sample);
+                })""")
+                page.goto(self.origin, wait_until="domcontentloaded")
+                page.wait_for_function("() => window.coverFrames?.length === 12")
+                frames = [f for f in page.evaluate("window.coverFrames") if f[0]]
+                self.assertTrue(frames)
+                self.assertTrue(all(count == 10 and not translucent and not crossed
+                                    for count, translucent, crossed in frames), frames)
+
     def test_primary_surfaces_keep_the_same_left_aligned_brand(self):
         page = self.browser.new_page(viewport={"width": 390, "height": 780}, is_mobile=True, has_touch=True)
         self.addCleanup(page.close)
