@@ -34,19 +34,9 @@ const NEW_NOTEBOOK_ITEM = {
   description: 'Start a new SiteNote review notebook for a public HTTPS site.'
 };
 
-const INK_CIRCLES = [
-  { cx: 105, cy: 165, delay: 0 },
-  { cx: 365, cy: 205, delay: 75 },
-  { cx: 225, cy: 425, delay: 140 },
-  { cx: 95,  cy: 625, delay: 210 },
-  { cx: 380, cy: 565, delay: 270 },
-  { cx: 240, cy: 765, delay: 335 },
-  { cx: 245, cy: 275, delay: 400 }
-];
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const EASE_OUT = 'cubic-bezier(.2,.8,.2,1)';
-const EASE_SHEET = 'cubic-bezier(.76,0,.18,1)';
 
 function smoothstep(t) {
   const c = Math.max(0, Math.min(1, t));
@@ -465,7 +455,6 @@ export function initShelfHero({ openWorkspace, openMcpSettings, openNotebook, cr
   const createSubmitLabel = document.getElementById('ds-create-submit-label');
   const createError = document.getElementById('ds-create-error');
   const detailArt = document.getElementById('ds-poster-art');
-  const detailCircles = [...detail.querySelectorAll('#ink-blot-mask circle')];
   let selectedFile = null;
 
   // Custom cursor elements
@@ -494,8 +483,6 @@ export function initShelfHero({ openWorkspace, openMcpSettings, openNotebook, cr
   let lastNow = performance.now();
   let rafId = 0;
   let lastPose, lastCursor, settlingLift = false;
-  let inkRafId = 0;
-  let inkTimerId = 0;
   let detailOpen = false;
   let detailBusy = false;
   let activeDetailItem = null;
@@ -821,63 +808,8 @@ export function initShelfHero({ openWorkspace, openMcpSettings, openNotebook, cr
     updateArrows();
   }
 
-  function activeCoverRect() {
-    let best = tapes[0], bestAbs = Infinity;
-    for (const t of tapes) {
-      const r = Math.abs(t.v - s);
-      if (r < bestAbs) { bestAbs = r; best = t; }
-    }
-    return best ? best.cv.getBoundingClientRect() : {
-      top: window.innerHeight * 0.25, right: window.innerWidth * 0.65,
-      bottom: window.innerHeight * 0.75, left: window.innerWidth * 0.35
-    };
-  }
-
-  function visibleDetailLines() {
-    const activeContainer = activeDetailItem?.isNew ? createView : detailView;
-    return [...activeContainer.querySelectorAll('.ds-line')];
-  }
-
   function cancelDetailAnimations() {
-    cancelAnimationFrame(inkRafId);
-    clearTimeout(inkTimerId);
-    detail.getAnimations().forEach(a => a.cancel());
-    for (const line of detail.querySelectorAll('.ds-line')) line.getAnimations().forEach(a => a.cancel());
-  }
-
-  function setInkCirclesRadius(radius) {
-    for (const c of detailCircles) c.setAttribute('r', String(radius));
-  }
-
-  function startInkBlotReveal() {
-    if (isReduced()) {
-      setInkCirclesRadius(720);
-      return;
-    }
-    setInkCirclesRadius(0);
-    const delayStart = 520;
-    const growDur = 1250;
-    inkTimerId = setTimeout(() => {
-      const t0 = performance.now();
-      const step = now => {
-        const elapsed = now - t0;
-        let allDone = true;
-        for (let i = 0; i < detailCircles.length; i++) {
-          const local = elapsed - INK_CIRCLES[i].delay;
-          if (local <= 0) {
-            detailCircles[i].setAttribute('r', '0');
-            allDone = false;
-          } else {
-            const p = Math.min(1, local / growDur);
-            const eased = 1 - Math.pow(1 - p, 3);
-            detailCircles[i].setAttribute('r', (eased * 720).toFixed(1));
-            if (p < 1) allDone = false;
-          }
-        }
-        if (!allDone && detailOpen) inkRafId = requestAnimationFrame(step);
-      };
-      inkRafId = requestAnimationFrame(step);
-    }, delayStart);
+    detail.getAnimations().forEach(animation => animation.cancel());
   }
 
   function currentTemplateOpts() {
@@ -966,84 +898,33 @@ export function initShelfHero({ openWorkspace, openMcpSettings, openNotebook, cr
 
     detailArt.replaceChildren(buildPosterArtwork(item, true, item.isNew ? currentTemplateOpts() : null));
 
-    const rect = activeCoverRect();
-    const vw = window.innerWidth;
-    const vh = window.innerHeight;
-    const top = Math.max(0, rect.top);
-    const right = Math.max(0, vw - rect.right);
-    const bottom = Math.max(0, vh - rect.bottom);
-    const left = Math.max(0, rect.left);
-
+    root.classList.add('shelf-detail-visible');
     detail.hidden = false;
     detail.scrollTop = 0;
-
-    const reduced = isReduced();
-    const sheetAnim = detail.animate([
-      { clipPath: `inset(${top}px ${right}px ${bottom}px ${left}px round 3px)`, transform: 'rotate(-4.5deg)' },
-      { clipPath: 'inset(0px 0px 0px 0px round 0px)', transform: 'rotate(0deg)' }
-    ], {
-      duration: reduced ? 1 : 1050,
-      easing: EASE_SHEET,
-      fill: 'forwards'
-    });
-
-    visibleDetailLines().forEach((line, i) => {
-      line.animate([
-        { transform: 'translateY(110%)' },
-        { transform: 'translateY(0%)' }
-      ], {
-        duration: reduced ? 1 : 900,
-        delay: reduced ? 0 : 620 + i * 75,
-        easing: EASE_OUT,
-        fill: 'both'
-      });
-    });
-
-    startInkBlotReveal();
-
-    sheetAnim.finished.then(() => {
-      detailBusy = false;
-      if (item.isNew) createTitleInput.focus({ preventScroll: true });
-      else detailClose.focus({ preventScroll: true });
-    }).catch(() => { detailBusy = false; });
+    detailBusy = false;
+    if (!isReduced()) {
+      detail.animate([{ opacity: .88 }, { opacity: 1 }], { duration: 160, easing: EASE_OUT });
+    }
+    const nextFocus = item.isNew ? createTitleInput : detailClose;
+    nextFocus.focus({ preventScroll: true });
   }
 
   function closeDetail(restoreFocus = true) {
     if (!detailOpen || detailBusy) return;
     detailBusy = true;
     detailOpen = false;
-    cancelAnimationFrame(inkRafId);
-    clearTimeout(inkTimerId);
+    cancelDetailAnimations();
 
-    const rect = activeCoverRect();
-    const vw = window.innerWidth;
-    const vh = window.innerHeight;
-    const top = Math.max(0, rect.top);
-    const right = Math.max(0, vw - rect.right);
-    const bottom = Math.max(0, vh - rect.bottom);
-    const left = Math.max(0, rect.left);
-
-    const reduced = isReduced();
-    const closeAnim = detail.animate([
-      { clipPath: 'inset(0px 0px 0px 0px round 0px)', transform: 'rotate(0deg)' },
-      { clipPath: `inset(${top}px ${right}px ${bottom}px ${left}px round 3px)`, transform: 'rotate(-4.5deg)' }
-    ], {
-      duration: reduced ? 1 : 850,
-      easing: EASE_SHEET,
-      fill: 'forwards'
-    });
-
-    closeAnim.finished.then(() => {
-      cancelDetailAnimations();
-      setInkCirclesRadius(0);
+    const finish = () => {
       detail.hidden = true;
+      root.classList.remove('shelf-detail-visible');
       detailBusy = false;
-      if (restoreFocus && lastFocusTrigger?.focus) lastFocusTrigger.focus({ preventScroll: true });
-    }).catch(() => {
-      cancelDetailAnimations();
-      detail.hidden = true;
-      detailBusy = false;
-    });
+      if (mounted && restoreFocus) lastFocusTrigger?.focus({ preventScroll: true });
+    };
+    if (isReduced()) finish();
+    else detail.animate([{ opacity: 1 }, { opacity: .88 }], {
+      duration: 130, easing: EASE_OUT
+    }).finished.then(finish, finish);
   }
 
   function updateCursorState(target) {
@@ -1610,13 +1491,14 @@ export function initShelfHero({ openWorkspace, openMcpSettings, openNotebook, cr
       updateArrows();
     },
     unmount() {
-      if (detailOpen) {
+      mounted = false;
+      if (detailOpen || detailBusy) {
         cancelDetailAnimations();
         detail.hidden = true;
+        root.classList.remove('shelf-detail-visible');
         detailOpen = false;
         detailBusy = false;
       }
-      mounted = false;
       cancelAnimationFrame(rafId);
     }
   };
