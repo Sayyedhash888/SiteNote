@@ -1,6 +1,6 @@
 function createClientReview({ preview, send, storage, saved, onUnavailable, author, capturePreview, composite,
   getRoute, getCanvas, getText, clearText, label, managed, pinFor, notify, attachBefore, stopCapture,
-  pendingChanged = () => {}, trackView, persistent = true }) {
+  pendingChanged = () => {}, draftChanged = () => {}, trackView, persistent = true }) {
   const $ = id => document.getElementById(id);
   const queue = new Map();
   let namespace, draftRoute, stopped, committing, drainPromise, recovered, statusTimer, status, warning = false;
@@ -23,6 +23,7 @@ function createClientReview({ preview, send, storage, saved, onUnavailable, auth
   const beforeunload = event => { event.preventDefault(); event.returnValue = ''; };
   function paint() {
     const active = phase === phaseNames.dirty;
+    draftChanged(active && !stopped);
     const failed = [...queue.values()].find(entry => entry.failed);
     const captured = preview.capturedView?.();
     $('client-batch').hidden = stopped || !(active || status || queue.size || committing || captured);

@@ -423,7 +423,13 @@ const thumbnailObserver = typeof IntersectionObserver === 'function' && new Inte
     pendingThumbnails.delete(target);
   }
 });
+function refreshAiAction(hasDraft = clientReview?.dirty()) {
+  $('send-note-to-ai').hidden = state?.role !== 'owner' ||
+    !(hasDraft || state.notes?.some(note => note.status === 'open'));
+}
+
 function renderNotes() {
+  refreshAiAction();
   const list = $('notes');
   if (thumbnailObserver) thumbnailObserver.disconnect();
   const existingThumbs = new Map([...list.querySelectorAll('.snapshot-thumb')].map(thumb => [thumb.dataset.preview, thumb]));
@@ -858,6 +864,7 @@ async function setupDrawing() {
   clientReview = createClientReview({ preview, getCanvas: () => canvasEditor, getRoute: currentNotebookRoute,
     getText: () => $('note').value, clearText: setDraftText, storage: localSnapshots,
     pendingChanged: () => { if (preview.isDirect()) renderLiveDrafts(); },
+    draftChanged: refreshAiAction,
     trackView: visualMarkup.add,
     persistent: !state.temporary,
     saved: note => {
@@ -1630,7 +1637,7 @@ function render(next) {
       document.querySelector('meta[name="viewport"]').content += ', viewport-fit=cover';
       preview.enableClient();
     }
-    $('send-note-to-ai').hidden = !developer;
+    refreshAiAction();
     if (developer && state.notebookId) {
       for (const [id, label] of [['send-note-to-ai', 'Browse & send to AI'], ['quick-attach', 'Browse & share'], ['review-note', 'Browse & share']]) {
         const button = $(id);
