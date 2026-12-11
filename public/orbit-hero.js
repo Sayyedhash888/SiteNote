@@ -7,6 +7,8 @@ import { loadGroups, getNotebookGroupId, groupNameById } from './notebook-groups
 import { DEMO_BOOKS } from './demo-books.mjs';
 import { el, coverFace } from './orbit-cover.mjs';
 
+const publicExamples = [['Zephyr', 'Clients'], ['Slate', 'Solo'], ['MCP', 'With an agent'], ['UI Audit', 'UI audits']];
+
 const STIFFNESS = { x: 120, y: 120, z: 140, rx: 160, ry: 160, rz: 120, s: 170, o: 90, open: 110 };
 const DAMPING = { x: 17, y: 17, z: 20, rx: 18, ry: 18, rz: 15, s: 21, o: 19, open: 20 };
 const SPRING_KEYS = ['x', 'y', 'z', 'rx', 'ry', 'rz', 's', 'o', 'open'];
@@ -521,6 +523,7 @@ export function initOrbitHero({
       if (activeGroupId && !usedGroups.some(g => g.id === activeGroupId)) activeGroupId = null;
 
       if (filtersContainer) {
+        filtersContainer.setAttribute('aria-label', 'Filter your notebooks');
         filtersContainer.replaceChildren();
         for (const cat of ['Zephyr', 'Slate']) {
           const btn = el('button', {
@@ -549,13 +552,14 @@ export function initOrbitHero({
     } else {
       activeGroupId = null;
       if (filtersContainer) {
+        filtersContainer.setAttribute('aria-label', 'Filter demo examples');
         filtersContainer.replaceChildren();
-        for (const cat of ['Zephyr', 'Slate', 'MCP', 'UI Audit']) {
+        for (const [cat, label] of publicExamples) {
           const btn = el('button', {
             className: 'orbit-chip',
             type: 'button',
             'aria-pressed': String(activeCategory === cat),
-            text: cat,
+            text: label,
             dataset: { orbitCat: cat }
           });
           btn.addEventListener('click', () => toggleFilter({ cat }));
