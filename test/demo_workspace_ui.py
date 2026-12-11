@@ -46,7 +46,12 @@ class DemoWorkspaceTests(unittest.TestCase):
                 hit.tap() if mobile else hit.click()
                 expect(page.locator("#orbit-focus-title")).to_have_text(title)
                 style = "el => ['--cov-bg','--cov-ink','--cov-accent'].map(k => el.style.getPropertyValue(k))"
-                palette = page.locator(f".book[aria-label^='{title}'] .front-face").evaluate(style)
+                front = page.locator(f".book[aria-label^='{title}'] .front-face")
+                palette = front.evaluate(style)
+                art = front.locator(".cov-art path").first.get_attribute("d")
+                drawings = page.locator("#orbit-stage .cov-art path:first-child").evaluate_all(
+                    "paths => paths.map(path => path.getAttribute('d'))")
+                self.assertEqual(len(set(drawings)), 10)
                 link = page.get_by_role("link", name="Try in Workspace")
                 dest = self.origin + "/workspace?demo=" + slug
                 expect(link).to_have_attribute("href", "/workspace?demo=" + slug)
@@ -63,6 +68,7 @@ class DemoWorkspaceTests(unittest.TestCase):
                     "Client requested higher contrast on practice tags and larger mobile tap targets." if mobile else
                     "Increase badge border contrast on dark rows and verify keyboard focus ring.")
                 self.assertEqual(page.locator("#cover .front-face").evaluate(style), palette)
+                self.assertEqual(page.locator("#cover .cov-art path").first.get_attribute("d"), art)
                 self.assertEqual(page.locator("#sample iframe").count(), 0)
                 field = page.locator("#scene " + visual).first
                 initial = field.evaluate("(el,p) => getComputedStyle(el)[p]", prop)

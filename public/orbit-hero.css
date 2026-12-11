@@ -175,6 +175,22 @@ body.orbit-active::before {
   overflow: hidden;
 }
 
+.cov-grid-illustrated {
+  display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  place-items: center;
+}
+.cov-art {
+  width: 100%;
+  height: 100%;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 3;
+  stroke-linecap: square;
+  stroke-linejoin: round;
+}
+.cov-art-accent { stroke: var(--cov-accent, currentColor); stroke-width: 4; }
+
 .cov-grid-cell {
   border-right: 1px solid currentColor;
   border-bottom: 1px solid currentColor;
