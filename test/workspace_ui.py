@@ -68,6 +68,25 @@ class WorkspaceTests(unittest.TestCase):
         expect(self.page.locator("#shelf-root")).to_be_visible()
         expect(self.page.locator("#name")).to_be_hidden()
 
+    def test_setup_leads_with_the_project_and_reveals_source_specific_fields(self):
+        self.page.goto(self.origin + "/workspace?create=1")
+        name = self.page.get_by_role("combobox", name="Project name")
+        audience = self.page.get_by_role("group", name="Who is the review for?")
+        sources = self.page.get_by_role("group", name="Where is the preview?")
+        self.assertLess(name.bounding_box()["y"], audience.bounding_box()["y"])
+        expect(self.page.locator("#url")).to_be_visible()
+        sources.locator("label").filter(has_text="Localhost").tap()
+        expect(self.page.locator("#port")).to_be_visible()
+        expect(self.page.locator("#url")).to_be_hidden()
+        sources.locator("label").filter(has_text="File / folder").tap()
+        expect(self.page.locator("#folder-label")).to_be_visible()
+        expect(self.page.locator("#port")).to_be_hidden()
+        sources.locator("label").filter(has_text="Live URL").tap()
+        name.fill("Setup path test")
+        self.page.locator("#url").fill("https://example.com/")
+        self.page.get_by_role("button", name="Create Zephyr").tap()
+        expect(self.page.locator("#project-title")).to_have_text("Setup path test")
+
     def test_workspace_create_starts_with_the_form_on_a_small_phone(self):
         self.page.set_viewport_size({"width": 320, "height": 568})
         self.page.goto(self.origin + "/workspace?create=1")
