@@ -873,6 +873,31 @@ body.orbit-focused .orbit-hero {
   max-width: 42ch;
 }
 
+.orbit-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: stretch;
+  gap: 9px;
+}
+
+.orbit-actions .orbit-cta { margin: 0; }
+.orbit-sample-cta {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 46px;
+  padding: 0 15px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  text-decoration: none;
+}
+.orbit-sample-cta:hover { border-color: var(--ink); }
+
 .orbit-cta {
   display: inline-flex;
   align-items: center;
