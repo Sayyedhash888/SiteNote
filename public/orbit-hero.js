@@ -177,7 +177,6 @@ export function initOrbitHero({
   let mounted = false;
   let rafId = 0;
   let lastNow = performance.now();
-  let startTime = lastNow;
   let phase = 0;
   let phaseV = 0;
   let mx = W / 2, my = H / 2;
@@ -512,10 +511,6 @@ export function initOrbitHero({
     for (const btn of modeBtns) {
       btn.setAttribute('aria-pressed', String(btn.dataset.orbitMode === mode));
     }
-    for (const b of books) {
-      b.v.rz += (Math.random() - 0.5) * 240;
-      b.v.z += 120;
-    }
   }
 
   function syncOrbitGroupFilters() {
@@ -796,7 +791,7 @@ export function initOrbitHero({
     openDestination(goToWorkspace);
   }
 
-  function computeTarget(i, elapsed, activeList) {
+  function computeTarget(i, activeList) {
     const b = books[i];
     const match = isMatch(b.data);
     const activeSlot = activeList.indexOf(i);
@@ -927,10 +922,10 @@ export function initOrbitHero({
     const u = phase + activeSlot / totalActive;
     const pt = pointAtFrac(u);
     let tx = pt.x + nx * -18;
-    let ty = pt.y + ny * -14 + Math.sin(elapsed * 1.15 + i * 1.37) * 5;
-    let tz = Math.cos(elapsed * 0.8 + i) * 14;
+    let ty = pt.y + ny * -14;
+    let tz = Math.cos(i) * 14;
     let ts = 1;
-    let trz = Math.sin(elapsed * 0.9 + i * 1.9) * 4.5 + ((i % 2 ? 1 : -1) * 4);
+    let trz = (i % 2 ? 1 : -1) * 4;
     let trx = ny * -16;
     let try_ = nx * 22;
     let topen = 0;
@@ -971,11 +966,11 @@ export function initOrbitHero({
 
     const dt = Math.min(0.033, Math.max(0.001, (now - lastNow) / 1000));
     lastNow = now;
-    const elapsed = (now - startTime) / 1000;
 
     if (focusedIdx < 0 && !onboardingOpen && !navigating && layoutMode === 'orbit') {
-      phase += (reducedMotion.matches ? 0 : phoneDeck ? 0.014 : 0.035) * dt + phaseV;
+      phase += phaseV * dt * 60;
       phaseV *= Math.pow(0.93, dt * 60);
+      if (Math.abs(phaseV) < .00001) phaseV = 0;
     }
 
     const activeList = activeBooksList();
@@ -990,7 +985,7 @@ export function initOrbitHero({
 
     for (let i = 0; i < books.length; i++) {
       const b = books[i];
-      const target = computeTarget(i, elapsed, activeList);
+      const target = computeTarget(i, activeList);
       if (firstPaint || snapDeck) {
         for (const key of SPRING_KEYS) {
           if (firstPaint || key !== 'o') b.p[key] = target[key];
@@ -1383,7 +1378,7 @@ export function initOrbitHero({
 
   function startDuringReveal() {
     rafId = requestAnimationFrame(now => {
-      startTime = lastNow = now;
+      lastNow = now;
       tick(now);
     });
   }
@@ -1397,7 +1392,6 @@ export function initOrbitHero({
       if (!mounted) {
         mounted = true;
         lastNow = performance.now();
-        startTime = lastNow;
         const boot = document.querySelector('#sn-boot:not([hidden])');
         if (boot) {
           stage.classList.add('orbit-stage-awaiting-page');
