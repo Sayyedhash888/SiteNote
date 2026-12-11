@@ -120,7 +120,7 @@ export function initOrbitHero({
   const focusOverlay = document.getElementById('orbit-focus');
   const focusClose = document.getElementById('orbit-focus-close');
   const focusPreview = focusOverlay.querySelector('.orbit-focus-preview');
-  const focusPanel = focusOverlay.querySelector('.orbit-focus-panel');
+  const focusCopy = focusOverlay.querySelector('.orbit-focus-copy');
   let focusBox = null;
   const focusKicker = document.getElementById('orbit-focus-kicker');
   const focusTitle = document.getElementById('orbit-focus-title');
@@ -479,7 +479,7 @@ export function initOrbitHero({
     focusTitle.textContent = d.title;
     focusMeta.textContent = `${d.notes} Annotations · ${d.category} · MCP Synced`;
     focusDesc.textContent = d.summary;
-    focusPanel.scrollTop = 0;
+    focusCopy.scrollTop = 0;
     measureFocusPreview();
     if (openingFocus && focusBox) focusClose.focus({ preventScroll: true });
 

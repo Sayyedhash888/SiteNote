@@ -1110,6 +1110,13 @@ body.orbit-focused .orbit-bottom {
   gap: 14px;
 }
 
+.orbit-focus-copy {
+  display: flex;
+  flex-direction: column;
+  gap: inherit;
+  min-width: 0;
+}
+
 .orbit-focus-stagger {
   opacity: 0;
   transform: translateY(16px);
@@ -1125,7 +1132,7 @@ body.orbit-focused .orbit-bottom {
 .orbit-focus.is-open .orbit-focus-stagger:nth-child(2) { transition-delay: .18s; }
 .orbit-focus.is-open .orbit-focus-stagger:nth-child(3) { transition-delay: .24s; }
 .orbit-focus.is-open .orbit-focus-stagger:nth-child(4) { transition-delay: .30s; }
-.orbit-focus.is-open .orbit-focus-stagger:nth-child(5) { transition-delay: .36s; }
+.orbit-focus.is-open .orbit-focus-actions { transition-delay: .36s; }
 
 .orbit-focus-kicker {
   font-size: 12px;
@@ -1317,7 +1324,10 @@ body.orbit-focused .orbit-bottom {
   }
 
   .orbit-focus > .orbit-focus-close { width: 44px; height: 44px; }
-  .orbit-focus-panel { min-width: 0; overflow-y: auto; gap: 10px; padding-bottom: 4px; }
+  .orbit-focus-panel { min-height: 0; min-width: 0; gap: 10px; padding-bottom: 4px; }
+  .orbit-focus-copy { flex: 1 1 auto; min-height: 0; overflow: auto; scrollbar-width: thin; }
+  .orbit-focus-actions { flex: none; margin-top: 0; gap: 8px; }
+  .orbit-focus-actions > :is(button, a) { padding-inline: 11px; font-size: 12px; min-height: 42px; }
   .orbit-focus-title { font-size: clamp(25px, 6.5vw, 36px); }
   .orbit-focus-nav { justify-self: center; align-self: center; }
 }
