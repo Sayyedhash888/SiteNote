@@ -16,7 +16,11 @@ const accountReady = reviewRoute?.[1] === 'r' ? Promise.resolve() : import(resol
   account = module;
   await account.ready;
 }).catch(error => { accountError = error; });
-const reviewFetch = (url, options) => account?.signedIn() && !legacyLibrary ? account.signedFetch(url, options) : fetch(url, options);
+const reviewFetch = (url, options) => reviewRoute?.[1] === 'r'
+  // Guest links authorize their own requests. A leftover Clerk session must
+  // not turn a valid client invitation into a sign-in error.
+  ? fetch(url, { ...options, credentials: 'omit' })
+  : account?.signedIn() && !legacyLibrary ? account.signedFetch(url, options) : fetch(url, options);
 let localSignedOut = false;
 const signedOut = () => localSignedOut || (account && account.mode !== 'local' && !account.signedIn());
 const localSnapshots = import(resolveMod('./local-snapshots.js'));

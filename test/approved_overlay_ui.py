@@ -52,6 +52,15 @@ class ApprovedOverlayTests(unittest.TestCase):
         owner_path, guest_path = origin + "/owner/" + keys["owner"], origin + "/r/" + keys["guest"]
         owner_api, guest_api = (origin + "/api/session/" + keys[role] for role in ["owner", "guest"])
 
+        # Simulate the Worker rejecting an expired Clerk session on browser API
+        # calls; the guest credential in the URL should be enough.
+        guest.context.add_cookies([{"name": "__session", "value": "stale-clerk-session", "url": origin}])
+        def reject_stale_session(route):
+            if "__session=" in route.request.all_headers().get("cookie", ""):
+                return route.fulfill(status=401, json={"code": "INVALID_SESSION", "message": "Sign-in expired."})
+            route.continue_()
+        guest.route("**/__sitenote_notebook/api/**", reject_stale_session)
+
         def open_review(page, url, reload=False):
             page.reload() if reload else page.goto(url)
             expect(page.frame_locator("#preview").get_by_role("heading", name="Local bridge review fixture")).to_be_visible()
