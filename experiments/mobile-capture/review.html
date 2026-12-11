@@ -1,0 +1,21 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SiteNote mobile capture experiment</title>
+<style>
+body{max-width:420px;margin:auto;padding:8px;font:15px system-ui;color:#111;background:#fff}
+nav{display:flex;gap:6px;flex-wrap:wrap}button{background:white;color:black;border:1px solid;padding:8px;border-radius:4px}
+button:focus-visible,canvas:focus-visible{outline:3px solid black;outline-offset:2px}
+#preview{width:100%;height:auto;touch-action:none;border:1px solid #999;box-sizing:border-box}
+figure{margin:8px 0}figure img{display:block;width:100%;height:auto}
+</style>
+<h1>Mobile capture experiment</h1>
+<p>Fixed test page only. Use arrows to scroll. Draw with touch, or add a marker with Enter.</p>
+<nav aria-label="Preview controls">
+<button id="up" type="button">Scroll up</button><button id="down" type="button">Scroll down</button>
+<button id="before" type="button" disabled>Capture before</button>
+<button id="fix" type="button" disabled>Apply demo fix</button>
+<button id="after" type="button" disabled>Capture after</button>
+</nav>
+<p id="status" role="status">Loading preview…</p>
+<canvas id="preview" width="390" height="460" tabindex="0" aria-label="Preview annotation surface"></canvas>
+<section id="evidence" aria-label="Captured evidence"></section>
+<script src="/review.js" defer></script>
