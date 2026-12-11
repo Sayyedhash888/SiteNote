@@ -514,7 +514,7 @@ body.client-review {
   --client-right: max(10px, env(safe-area-inset-right));
   --client-top: max(8px, env(safe-area-inset-top), var(--client-keyboard-top, 0px));
   --client-bottom: max(env(safe-area-inset-bottom), var(--client-keyboard-bottom, 0px));
-  --guest-tools-rail: 60px;
+  --guest-tools-rail: 64px;
   --guest-draft-rail: 60px;
 }
 .client-review :is(.top, .skip-link, .preview-toolbar, .preview-tools, #note-form) { display: none; }
@@ -929,9 +929,13 @@ label.settings-option:not(.button) { display: flex; align-items: center; justify
 .client-review .draft-options-menu { inset-block: auto calc(100% + 4px); }
 .client-review #client-batch .button { padding-inline: 7px; }
 .client-review #client-batch-message { flex: 1 1 76px; min-width: 60px; padding-right: 0; }
-@media (max-width: 350px) {
-  body.client-review { --guest-tools-rail: 104px; --guest-draft-rail: 90px; }
+/* The draft and tool rows wrap at different widths, so reserve them independently. */
+@media (max-width: 380px) {
+  body.client-review { --guest-draft-rail: 90px; }
   .client-review #client-batch-message { flex: 0 0 100%; text-align: center; }
+}
+@media (max-width: 359px) {
+  body.client-review { --guest-tools-rail: 112px; }
 }
 .client-review .client-controls { z-index: 6; }
 .client-review .client-notes-backdrop { z-index: 7; }
