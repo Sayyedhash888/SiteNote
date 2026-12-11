@@ -550,6 +550,13 @@ body.client-review {
 .client-notes-backdrop { position: absolute; z-index: 3; inset: 0; background: #0005; }
 .client-review .text-placement-hint { top: calc(12px + var(--client-top)); left: var(--client-left); }
 .client-review .marker-notice { bottom: calc(120px + var(--client-bottom)); }
+.review-draft-context {
+  padding: 7px 9px;
+  border-inline-start: 2px solid var(--ink);
+  background: var(--desk);
+  color: var(--ink);
+  font-size: .83rem;
+}
 .client-review .review-panel {
   z-index: 4;
   inset: var(--client-top) var(--client-right) calc(66px + var(--client-bottom)) auto;
