@@ -43,6 +43,8 @@ npm install
 npm start
 ```
 
+The homepage defaults to Orbit. Choose **Classic UI** in the Orbit account menu or Workspace footer to use the simpler homepage instead. **Switch to Orbit** changes it back. The choice is saved in the current browser, not in your account.
+
 Open [localhost:3000](http://localhost:3000) for the standalone Express app. It uses SiteNote review links and credentials and stores data in a local SQLite file. To try a local preview, run `node demo.js 3210` in another terminal and enter `3210` under **Localhost** in SiteNote.
 
 Use the Cloudflare Worker at [localhost:8787](http://localhost:8787) to develop against Clerk and the account notebook library. The Worker stores account and review data in SQLite-backed Durable Objects. Follow the setup below to run it with Clerk.

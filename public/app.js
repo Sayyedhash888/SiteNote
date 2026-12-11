@@ -9,7 +9,7 @@ const key = reviewRoute?.[2];
 const search = new URLSearchParams(location.search);
 const legacyLibrary = !reviewRoute && search.get('library') === 'legacy';
 const homePath = location.pathname.replace(/^\/preview\/[\w-]+(?=\/)/, '');
-const isLegacyRoute = !reviewRoute && /^\/legacy\/?$/.test(homePath);
+const classicHomeMode = !reviewRoute && document.documentElement.dataset.homeMode === 'classic';
 const pendingCreateKey = 'sitenote.account.pending-notebook';
 let account, accountError;
 const accountReady = reviewRoute?.[1] === 'r' ? Promise.resolve() : import(resolveMod('./account.js')).then(async module => {
@@ -23,8 +23,9 @@ const localSnapshots = import(resolveMod('./local-snapshots.js'));
 const reviewApi = '/api/session/' + encodeURIComponent(key || '');
 const notebookModules = import(resolveMod('./notebook-library.js'));
 const homeSettingsModule = !key && import(resolveMod('./home-settings.js'));
-const orbitHeroModule = !key && !isLegacyRoute && import(resolveMod('./orbit-hero.js'));
-const shelfHeroModule = !key && !isLegacyRoute && import(resolveMod('./shelf-hero.js'));
+const orbitHeroModule = !key && !classicHomeMode && import(resolveMod('./orbit-hero.js'));
+const isWorkspaceRoute = !key && (/^\/workspace\/?$/.test(homePath) || legacyLibrary || search.has('workspace'));
+const shelfHeroModule = isWorkspaceRoute && import(resolveMod('./shelf-hero.js'));
 const notebookEvidenceModule = key ? import(resolveMod('./notebook-evidence.js')) : undefined;
 let bridgeCommand;
 const notebookNormalization = import(resolveMod('./notebook-normalize.mjs')).then(module => {
@@ -2455,8 +2456,9 @@ async function showHome() {
   } }).show(signedOut() ? 'solo' : 'client');
   $('home').hidden = false;
 
-  const isWorkspaceRoute = !isLegacyRoute && (/^\/workspace\/?$/.test(homePath) || legacyLibrary || search.has('workspace'));
-  if (isLegacyRoute) {
+  const showClassic = classicHomeMode && !isWorkspaceRoute;
+  $('classic-switch-orbit').hidden = !showClassic;
+  if (showClassic) {
     orbitController?.unmount();
     shelfController?.unmount();
     document.body.classList.remove('orbit-active', 'shelf-active', 'workspace-open');
@@ -2589,7 +2591,6 @@ async function startReview() {
       await showHome();
       await notebookInitialization.then(library => library.ready).catch(() => {});
       if (signedOut()) {
-        $('home-sign-in').href = (isLegacyRoute ? '/legacy' : '/') + '?auth=signin';
         $('home-sign-in').hidden = false;
         if (!restorePendingNotebook()) updateCreateButton();
       }

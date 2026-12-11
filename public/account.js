@@ -7,7 +7,6 @@ export let mode;
 const returnKey = 'sitenote.account.return';
 const temporaryIntentKey = 'sitenote.account.temporary-intent';
 const ownerPath = /^\/owner\/[a-f0-9]{32}[\w-]{24}\/?$/;
-const homeRoute = () => /^\/legacy\/?$/.test(location.pathname) ? '/legacy' : '/';
 
 const appearance = {
   variables: {
@@ -75,7 +74,7 @@ async function ensureClerk(skipAutoReload = false) {
     clerk.addListener(({ session }) => {
       if (inlineAuthActive) return;
       const activeId = session?.status === 'active' ? session.id : undefined;
-      if (activeId !== sessionId) location.replace(homeRoute());
+      if (activeId !== sessionId) location.replace('/');
     }, { skipInitialEmit: true });
   }
   if (skipAutoReload) inlineAuthActive = true;
@@ -190,7 +189,7 @@ export function startSignIn(path, temporaryAction) {
       if (temporaryAction) sessionStorage.setItem(temporaryIntentKey, JSON.stringify({ path, action: temporaryAction }));
     } catch { /* Account access still works when tab storage is blocked. */ }
   }
-  location.assign(homeRoute() + '?auth=signin');
+  location.assign('/?auth=signin');
 }
 
 export function takeTemporaryIntent() {
@@ -214,7 +213,7 @@ export function showSignIn(message) {
   screen.hidden = false;
   document.getElementById('account-skip').onclick = event => {
     event.preventDefault();
-    let destination = homeRoute();
+    let destination = '/';
     try {
       const path = sessionStorage.getItem(returnKey) || '';
       const intent = JSON.parse(sessionStorage.getItem(temporaryIntentKey));
@@ -234,7 +233,7 @@ export function showSignIn(message) {
   const host = document.getElementById('account-form');
   if (host.childNodes.length) return;
   const signup = new URLSearchParams(location.search).get('auth') === 'signup';
-  const authBase = homeRoute();
+  const authBase = '/';
   document.getElementById('sign-in-link').href = authBase + '?auth=signin';
   document.getElementById('sign-up-link').href = authBase + '?auth=signup';
   document.getElementById(signup ? 'sign-up-link' : 'sign-in-link').setAttribute('aria-current', 'page');

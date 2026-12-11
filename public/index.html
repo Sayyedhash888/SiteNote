@@ -406,9 +406,38 @@
   <script id="sn-boot-js">
     (() => {
       const overlay = document.getElementById('sn-boot');
-      if (getComputedStyle(overlay).position !== 'fixed') return;
       const query = new URLSearchParams(location.search);
-      const home = ['/', '/index.html'].includes(location.pathname) &&
+      const oldClassicLink = /^\/legacy\/?$/.test(location.pathname);
+      const homePath = ['/', '/index.html'].includes(location.pathname) || oldClassicLink;
+      const modeKey = 'sitenote.home-mode';
+      let homeMode = 'orbit';
+      let choosingHomeMode = false;
+      if (homePath) {
+        const requested = oldClassicLink ? 'classic' : query.get('homeMode');
+        choosingHomeMode = requested === 'classic' || requested === 'orbit';
+        try {
+          if (choosingHomeMode) localStorage.setItem(modeKey, requested);
+          homeMode = localStorage.getItem(modeKey) === 'classic' ? 'classic' : 'orbit';
+        } catch { /* Selecting still works for this load when storage is unavailable. */ }
+        if (choosingHomeMode) {
+          homeMode = requested;
+          const url = new URL(location.href);
+          url.pathname = '/';
+          url.searchParams.delete('homeMode');
+          history.replaceState(history.state, '', url);
+          query.delete('homeMode');
+        }
+        document.documentElement.dataset.homeMode = homeMode;
+        window.addEventListener('pageshow', event => {
+          if (!event.persisted) return;
+          try {
+            const saved = localStorage.getItem(modeKey) === 'classic' ? 'classic' : 'orbit';
+            if (saved !== homeMode) location.reload();
+          } catch { /* Nothing to synchronize. */ }
+        });
+      }
+      if (getComputedStyle(overlay).position !== 'fixed') return;
+      const home = homePath && !choosingHomeMode && homeMode !== 'classic' &&
         !['auth', 'workspace', 'library'].some(key => query.has(key));
       if (!home) {
         overlay.remove();
@@ -843,9 +872,9 @@
                   <span>Settings</span>
                   <span class="orbit-acct-hint">MCP · Key</span>
                 </button>
-                <a class="orbit-acct-item" href="/legacy" role="menuitem">
+                <a class="orbit-acct-item" href="/?homeMode=classic" role="menuitem">
                   <span>Classic UI</span>
-                  <span class="orbit-acct-hint">/legacy</span>
+                  <span class="orbit-acct-hint">This device</span>
                 </a>
                 <button id="orbit-acct-signout" class="orbit-acct-item orbit-acct-signout" type="button" role="menuitem" hidden>
                   <span>Sign out</span>
@@ -1153,7 +1182,7 @@
             <span>/</span>
             <button id="shelf-mcp-btn" class="lbl" type="button">MCP</button>
             <span>/</span>
-            <a href="/legacy">CLASSIC UI</a>
+            <a href="/?homeMode=classic">CLASSIC UI</a>
           </span>
         </footer>
 
@@ -1331,6 +1360,7 @@
       <div class="intro">
         <h1>Website feedback,<br><em>in context.</em></h1>
         <p>Mark up your preview, share feedback with a snapshot, and compare each fix in the same notebook.</p>
+        <a id="classic-switch-orbit" class="button" href="/?homeMode=orbit" hidden>Switch to Orbit</a>
         <div class="review-example">
           <div class="example-browser" aria-hidden="true">
             <div class="example-chrome"><i></i><i></i><i></i><span></span></div>
