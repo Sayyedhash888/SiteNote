@@ -106,7 +106,7 @@ export function initOrbitHero({
   const ctaLink = root.querySelector('.orbit-cta');
   const goToWorkspace = () => location.assign(ctaLink.href);
   const tryWorkspaceLink = root.querySelector('.orbit-pill-cobalt');
-  const miniBookBtn = document.getElementById('orbit-mini-book');
+  const shuffleBtn = document.getElementById('orbit-shuffle');
   const searchInput = document.getElementById('orbit-search');
   const searchResults = document.getElementById('orbit-search-results');
   const filtersContainer = document.getElementById('orbit-filters');
@@ -194,7 +194,6 @@ export function initOrbitHero({
   let focusTimer = 0;
   let toastTimer = 0;
   let throwToastIdx = 0;
-  let miniFlipTimer = 0;
 
   let userRows = [];
   let activeDatasetMode = 'demo'; // 'demo' | 'user'
@@ -592,10 +591,6 @@ export function initOrbitHero({
     for (let i = order.length - 1; i > 0; i--) {
       const j = Math.floor(Math.random() * (i + 1));
       [order[i], order[j]] = [order[j], order[i]];
-    }
-    for (const b of books) {
-      b.v.rz += (Math.random() - 0.5) * 320;
-      b.v.z += 140;
     }
     showToast('Shelf shuffled');
   }
@@ -1150,7 +1145,7 @@ export function initOrbitHero({
   // UI listeners
   for (const chip of filterChips) chip.addEventListener('click', () => toggleFilter({ cat: chip.dataset.orbitCat }));
   for (const btn of modeBtns) btn.addEventListener('click', () => setLayoutMode(btn.dataset.orbitMode));
-  miniBookBtn.addEventListener('click', shuffleBooks);
+  shuffleBtn.addEventListener('click', shuffleBooks);
   focusClose.addEventListener('click', closeFocus);
   focusPrev.addEventListener('click', () => stepFocus(-1));
   focusNext.addEventListener('click', () => stepFocus(1));
@@ -1403,10 +1398,6 @@ export function initOrbitHero({
           stage.classList.add('orbit-stage-awaiting-page');
           window.addEventListener('sitenote:revealing', startDuringReveal, { once: true });
         } else rafId = requestAnimationFrame(tick);
-        clearInterval(miniFlipTimer);
-        miniFlipTimer = setInterval(() => {
-          if (!reducedMotion.matches) miniBookBtn.classList.toggle('is-flipped');
-        }, 2600);
       }
       measure();
     },
@@ -1416,7 +1407,6 @@ export function initOrbitHero({
       cancelAnimationFrame(rafId);
       window.removeEventListener('sitenote:revealing', startDuringReveal);
       stage.classList.remove('orbit-stage-awaiting-page');
-      clearInterval(miniFlipTimer);
       clearTimeout(focusTimer);
       closeFocus();
       closeOnboardingBook(false);
