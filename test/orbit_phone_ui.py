@@ -89,6 +89,24 @@ class OrbitPhoneTests(unittest.TestCase):
         self.assertGreater(result["ctaWidth"], 100)
         self.assertFalse(result["hasBlankZoom"])
 
+    def test_reduced_motion_does_not_flip_the_headline_or_animate_focus(self):
+        page = self.browser.new_page(reduced_motion="reduce")
+        self.addCleanup(page.close)
+        page.route("https://fonts.googleapis.com/**", lambda route: route.abort())
+        page.goto(self.origin)
+        mini = page.locator("#orbit-mini-book")
+        expect(mini).to_be_visible()
+        before = mini.get_attribute("class")
+        page.wait_for_timeout(2800)
+        self.assertEqual(mini.get_attribute("class"), before)
+        page.get_by_role("searchbox").fill("Oakhaven")
+        page.locator("#orbit-search-results button").filter(has_text="Oakhaven").click()
+        expect(page.locator("#orbit-focus-title")).to_have_text("Oakhaven Law")
+        panel = page.locator(".orbit-focus-stagger").first
+        self.assertEqual(panel.evaluate("el => getComputedStyle(el).transitionDuration"), "0s")
+        page.wait_for_function("""() => Number(document.querySelector('.book[aria-label^=Oakhaven]')
+            .style.getPropertyValue('--open')) === .92""", timeout=400)
+
     def test_orbit_holds_still_until_the_visitor_moves_it(self):
         page = self.browser.new_page(viewport={"width": 1440, "height": 900})
         self.addCleanup(page.close)
