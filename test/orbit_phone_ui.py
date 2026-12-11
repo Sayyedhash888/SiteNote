@@ -175,6 +175,26 @@ class OrbitPhoneTests(unittest.TestCase):
         page.wait_for_timeout(360)
         self.assertEqual(book.evaluate("(el) => el.style.transform"), before)
 
+    def test_orbit_exposes_actual_spines_and_page_edges(self):
+        for width, height in ((1440, 900), (390, 780)):
+            with self.subTest(width=width), self.browser.new_context(
+                viewport={"width": width, "height": height}, is_mobile=width < 600, has_touch=width < 600,
+                reduced_motion="reduce",
+            ) as context:
+                page = context.new_page()
+                page.route("https://fonts.googleapis.com/**", lambda route: route.abort())
+                page.goto(self.origin + "/?homeMode=orbit")
+                expect(page.locator("#orbit-stage .book").first).to_be_visible()
+                page.wait_for_function("""() => {
+                  const visible = selector => Array.from(document.querySelectorAll('#orbit-stage ' + selector)).some(edge => {
+                    const r = edge.getBoundingClientRect();
+                    if (r.width < 5 || r.height < 3) return false;
+                    return [.2, .35, .5, .65, .8].some(x => [.2, .35, .5, .65, .8].some(y =>
+                      edge.contains(document.elementFromPoint(r.left + r.width * x, r.top + r.height * y))));
+                  });
+                  return visible('.spine') && (visible('.edge-right') || visible('.edge-top'));
+                }""", timeout=2000)
+
     def test_reveal_places_opaque_covers_before_showing_the_shelf_art(self):
         for width, height in ((1440, 900), (390, 780)):
             with self.subTest(width=width), self.browser.new_context(

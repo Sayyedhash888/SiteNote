@@ -925,7 +925,7 @@ export function initOrbitHero({
         trz *= 0.45;
         topen = 0.06;
       }
-      return { x: tx, y: ty, z: tz, rx: ny * -12, ry: nx * 18, rz: trz, s: ts, o: 1, open: topen };
+      return { x: tx, y: ty, z: tz, rx: -10 + ny * -8, ry: (col % 2 ? 24 : -24) + nx * 12, rz: trz, s: ts, o: 1, open: topen };
     }
 
     // On phones, orbit along a dedicated deck below (or beside) the hero.
@@ -938,7 +938,7 @@ export function initOrbitHero({
         x: x + Math.sin(a) * (width / 2 - BW * scale * .72 - 9),
         y: y + front * BH * scale * .13,
         z: front * 34,
-        rx: 0, ry: -Math.sin(a) * 14, rz: Math.sin(a) * 7,
+        rx: -12 + front * 4, ry: 26 * Math.cos(a + .8), rz: Math.sin(a) * 7,
         s: scale * (.86 + .14 * front),
         o: 1, open: 0
       };
@@ -946,14 +946,16 @@ export function initOrbitHero({
 
     // Orbit Mode (Arc-length parameterized superellipse)
     const u = phase + activeSlot / totalActive;
+    const a = u * Math.PI * 2;
     const pt = pointAtFrac(u);
     let tx = pt.x + nx * -18;
     let ty = pt.y + ny * -14;
     let tz = Math.cos(i) * 14;
     let ts = .90;
     let trz = (i % 2 ? 1 : -1) * 4;
-    let trx = ny * -16;
-    let try_ = nx * 22;
+    // Angle the books around the ring so a real spine or page block is visible.
+    const trx = -9 + Math.sin(a) * 12 - ny * 10;
+    const try_ = Math.cos(a + .32) * 34 + nx * 12;
     let topen = 0;
 
     // Top clearance under wordmark & search bar
