@@ -71,9 +71,21 @@ export function canAccessNotebook({ accountId, registryHash, key }, notebook) {
     (!!registryHash && registryHash === notebook.registryHash) || (!!key && key === notebook.owner);
 }
 
-export async function resolveAuth(request, env, config, { lookupAgent, ownerToken }) {
+// Normalize credentials at the MCP boundary only. Keep an explicitly supplied
+// bad credential from falling back to another header, query token, or cookie.
+export function mcpCredential(request, url) {
   const authorization = request.headers.get('Authorization');
-  const key = bearer(request) || (authorization === null && roomToken.test(ownerToken || '') ? ownerToken : undefined);
+  const token = authorization !== null
+    ? /^Bearer\s+(.+)$/i.exec(authorization.trim())?.[1]
+    : request.headers.get('X-API-Key') ?? url.searchParams.get('token');
+  if (authorization === null && token === null) return null;
+  const trimmed = token?.trim() ?? '';
+  return /^[\w.-]+$/.test(trimmed) ? 'Bearer ' + trimmed : '';
+}
+
+export async function resolveAuth(request, env, config, { lookupAgent }) {
+  const authorization = request.headers.get('Authorization');
+  const key = bearer(request);
   const agent = agentKeyPattern.exec(key || '');
   let actorType = 'anonymous', accountId = null, registryHash = null;
   if (agent) {
@@ -93,7 +105,7 @@ export async function resolveAuth(request, env, config, { lookupAgent, ownerToke
     if (accountId) {
       actorType = 'session';
       registryHash = accountHash(accountId);
-    } else if (authorization !== null || ownerToken) {
+    } else if (authorization !== null) {
       if (/^Bearer sn_agent_/i.test(authorization || '')) {
         throw authError(401, 'INVALID_AGENT_TOKEN', 'This SiteNote personal API token is malformed.',
           'Copy your current personal API token from Home Settings and send it in Authorization: Bearer <token>.');
