@@ -171,6 +171,8 @@ main:has(> :is(#home, #account-screen):not([hidden])) + .entry-footer {
 .header-status:not(:has(> :not([hidden]))) { display: none; }
 .header-status:has(> :not([hidden])) + .header-actions { margin-inline-start: 0; }
 .connection, .preview-label { display: inline-flex; align-items: center; gap: 7px; color: var(--muted); font-size: .79rem; }
+.preview-label-text { min-width: 0; }
+#preview-capture-status:not([hidden]) { display: block; margin-top: 2px; font-size: .71rem; line-height: 1.15; color: var(--muted); }
 .connection::before, .state-dot { content: ""; flex: none; width: 8px; height: 8px; border: 1px solid currentColor; border-radius: 50%; }
 .connection[data-online="true"]::before, .state-dot[data-online="true"] { background: var(--ink); border-color: var(--ink); }
 .temporary-review-note {
@@ -912,6 +914,17 @@ label.settings-option:not(.button) { display: flex; align-items: center; justify
   width: max-content;
   max-width: calc(100% - var(--client-left) - var(--client-right));
 }
+.client-review #client-capture-status {
+  position: absolute;
+  inset: auto var(--client-right) calc(var(--client-bottom) + var(--guest-tools-rail) + (var(--guest-draft-rail) - 24px) / 2) var(--client-left);
+  margin: 0;
+  color: var(--muted);
+  font-size: .78rem;
+  line-height: 24px;
+  text-align: center;
+  pointer-events: none;
+}
+.client-review .preview-panel:has(#client-batch:not([hidden])) #client-capture-status { display: none; }
 .client-review .draft-options-menu { inset-block: auto calc(100% + 4px); }
 .client-review #client-batch .button { padding-inline: 7px; }
 .client-review #client-batch-message { flex: 1 1 76px; min-width: 60px; padding-right: 0; }

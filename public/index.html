@@ -1438,7 +1438,7 @@
       <div id="folder-resume" class="notebook-notice" hidden><span id="folder-resume-text">Reconnect the folder to resume the live preview.</span> <button class="button" id="reconnect-folder" type="button">Reconnect folder</button></div>
       <section class="preview-panel" aria-label="Website preview">
         <div class="preview-toolbar">
-          <div class="preview-label"><span class="state-dot" id="preview-dot"></span><span id="preview-status" role="status">Waiting for preview</span></div>
+          <div class="preview-label"><span class="state-dot" id="preview-dot"></span><span class="preview-label-text"><span id="preview-status" role="status">Waiting for preview</span><small id="preview-capture-status" role="status" hidden></small></span></div>
           <div class="preview-actions">
             <div class="preview-viewport-tools" role="group" aria-label="Preview navigation">
               <label class="sr-only" for="viewport-size">Preview width</label>
@@ -1558,6 +1558,7 @@
             <button class="button icon-button" id="exit-fullscreen" type="button" aria-label="Exit fullscreen" title="Exit fullscreen (press F three times)" hidden><svg aria-hidden="true"><use href="#i-exit-fullscreen"/></svg></button>
           </div>
         </div>
+        <p class="client-only" id="client-capture-status" role="status" hidden></p>
         <div class="client-batch" id="client-batch" hidden>
           <span id="client-batch-message" role="status"></span>
           <button class="button dark" id="client-batch-share" type="button" hidden>Share note</button>

@@ -314,7 +314,7 @@ function snapshotFigure(label, snapshot, { id, strokes = [], text, textPosition,
   figure.append(node('figcaption', '', snapshot ? `${label} · ${snapshot.viewport.width} × ${snapshot.viewport.height}` : label));
   const notice = node('p', 'hint snapshot-notice', snapshot ? 'Loading snapshot…' : 'No snapshot was saved for this view.');
   figure.append(notice);
-  notice.hidden = snapshot ? thumbnail : !!hasCanvasSketch;
+  notice.hidden = thumbnail && (!!snapshot || !!hasCanvasSketch);
   const container = node('div', 'snapshot-image');
   const { width, height } = snapshot || viewport || { width: 900, height: 550 };
   const imageHeight = thumbnail ? '90px' : snapshot?.blob || snapshot?.url ? '44dvh' : 'var(--snapshot-height, 55dvh)';
@@ -882,6 +882,7 @@ async function setupDrawing() {
       return result.note;
     },
     capturePreview: captureReviewViewport,
+    canRetryCapture: () => preview.isReady() && (preview.canSnapshot() || screenshots.canCapturePreview()),
     composite: (image, canvas, legacy, managed, transparent) => compositeEvidence(image, canvas.view, canvas.shapes, canvas.pins, legacy, managed,
       (image || transparent) && new Set(canvas.ops?.map(op => op.id)), transparent),
     pinFor: pinPosition, send: sendReviewNote });
@@ -912,8 +913,10 @@ async function setupDrawing() {
       return (await response.json()).shapes;
     } });
 }
-async function captureReviewViewport(viewport, point, tabOnly = false) {
-  if (!tabOnly && (state.local || preview.canSnapshot())) {
+async function captureReviewViewport(viewport, point, retry = false) {
+  // Prefer tab capture immediately on retry to preserve the click. Without it,
+  // a connected page helper can still retry the same held view.
+  if ((!retry || !screenshots.canCapturePreview()) && (state.local || preview.canSnapshot())) {
     try {
       const image = await preview.takeSnapshot({ point });
       if (image && screenshots.matches(image.width, image.height, viewport)) return image;
@@ -1472,9 +1475,23 @@ function renderPreviewStatus() {
   $('send-snapshot-hint').hidden = !available || !state.local;
   $('local-preview-hint').hidden = !state?.local;
   $('direct-preview-hint').hidden = !available || state.local;
-  $('live-capture-hint').hidden = !available || state.local;
+  const live = available && !state.local;
+  const ready = live && preview.isReady() && !localIssue;
+  const directCapture = ready && preview.canSnapshot();
+  const tabCapture = ready && screenshots.canCapturePreview();
+  const captureStatus = ready && !directCapture ?
+    (tabCapture ? 'Snapshots need tab sharing' : 'Sketch only · No page snapshots') : '';
+  for (const id of ['preview-capture-status', 'client-capture-status']) {
+    const status = $(id);
+    status.hidden = !captureStatus;
+    changeText(status, captureStatus);
+  }
+  $('live-capture-hint').hidden = !live;
   changeText($('live-capture-hint'),
-    'Share this tab to keep marks visible when SiteNote recognizes the same content. You can always open the marked view from Notes.');
+    !ready ? 'Opening the preview…' : directCapture ?
+      'Page capture is connected. Share a note to save a snapshot of this view.' : tabCapture ?
+        'Share this tab to capture the marked view.' :
+        'This browser can save marks, but cannot take a page snapshot of this Live URL.');
   if ($('owner-settings-dialog').open) updateSettingsContext();
 }
 
