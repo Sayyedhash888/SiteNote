@@ -103,23 +103,51 @@ class OrbitPhoneTests(unittest.TestCase):
         page.wait_for_function("""() => Number(document.querySelector('.book[aria-label^=Oakhaven]')
             .style.getPropertyValue('--open')) === .92""", timeout=400)
 
-    def test_orbit_holds_still_until_the_visitor_moves_it(self):
-        page = self.browser.new_page(viewport={"width": 1440, "height": 900})
+    def test_orbit_moves_on_desktop_and_phone_and_can_be_paused(self):
+        signature = """() => [...document.querySelectorAll('#orbit-stage .book')]
+            .map(book => {
+              const matrix = new DOMMatrix(getComputedStyle(book).transform);
+              return [matrix.m41, matrix.m42];
+            })"""
+        for width, height in ((1440, 900), (390, 780)):
+            with self.subTest(width=width), self.browser.new_context(
+                viewport={"width": width, "height": height}, is_mobile=width < 600, has_touch=width < 600,
+                reduced_motion="no-preference",
+            ) as context:
+                page = context.new_page()
+                page.route("https://fonts.googleapis.com/**", lambda route: route.abort())
+                page.goto(self.origin + "/?homeMode=orbit")
+                expect(page.locator("#sn-boot")).to_have_count(0)
+                expect(page.locator("#orbit-stage .book").first).to_be_visible()
+                page.wait_for_function("(sample) => document.querySelector('.book').style.transform !== sample",
+                                       arg=page.locator(".book").first.evaluate("(el) => el.style.transform"), timeout=1200)
+                page.get_by_role("button", name="Pause book motion").click()
+                expect(page.get_by_role("button", name="Resume book motion")).to_be_visible()
+                page.wait_for_timeout(500)
+                stationary = page.evaluate(signature)
+                page.wait_for_timeout(260)
+                drift = max(abs(a - b) for start, end in zip(stationary, page.evaluate(signature))
+                            for a, b in zip(start, end))
+                self.assertLess(drift, .75, "Only subpixel spring settling is expected after pausing.")
+                page.reload(wait_until="domcontentloaded")
+                expect(page.get_by_role("button", name="Resume book motion")).to_be_visible()
+                page.get_by_role("button", name="Resume book motion").click()
+                page.wait_for_function("(sample) => document.querySelector('.book').style.transform !== sample",
+                                       arg=page.locator(".book").first.evaluate("(el) => el.style.transform"), timeout=1200)
+
+    def test_reduced_motion_has_no_idle_book_animation(self):
+        page = self.browser.new_page(viewport={"width": 390, "height": 780}, has_touch=True,
+                                     is_mobile=True, reduced_motion="reduce")
         self.addCleanup(page.close)
         page.route("https://fonts.googleapis.com/**", lambda route: route.abort())
         page.goto(self.origin + "/?homeMode=orbit")
-        expect(page.locator("#orbit-stage .book").first).to_be_visible()
-        signature = """() => [...document.querySelectorAll('#orbit-stage .book')]
-            .map(book => book.style.transform).join('|')"""
-        before = page.evaluate(signature)
-        page.wait_for_timeout(320)
-        self.assertEqual(page.evaluate(signature), before)
-        page.mouse.move(25, 320)
-        page.wait_for_timeout(320)
-        stationary = page.evaluate(signature)
-        page.mouse.wheel(0, 180)
-        page.wait_for_timeout(220)
-        self.assertNotEqual(page.evaluate(signature), stationary)
+        expect(page.locator("#sn-boot")).to_have_count(0)
+        expect(page.locator("#orbit-motion")).to_be_hidden()
+        book = page.locator("#orbit-stage .book").first
+        expect(book).to_be_visible()
+        before = book.evaluate("(el) => el.style.transform")
+        page.wait_for_timeout(360)
+        self.assertEqual(book.evaluate("(el) => el.style.transform"), before)
 
     def test_reveal_places_opaque_covers_before_showing_the_shelf_art(self):
         for width, height in ((1440, 900), (390, 780)):

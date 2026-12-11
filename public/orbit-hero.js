@@ -109,6 +109,7 @@ export function initOrbitHero({
   const goToWorkspace = () => location.assign(ctaLink.href);
   const tryWorkspaceLink = root.querySelector('.orbit-pill-cobalt');
   const shuffleBtn = document.getElementById('orbit-shuffle');
+  const motionBtn = document.getElementById('orbit-motion');
   const searchInput = document.getElementById('orbit-search');
   const searchResults = document.getElementById('orbit-search-results');
   const browseTitles = document.getElementById('orbit-browse-titles');
@@ -184,6 +185,8 @@ export function initOrbitHero({
   let lastNow = performance.now();
   let phase = 0;
   let phaseV = 0;
+  let motionPaused = false;
+  try { motionPaused = localStorage.getItem('sitenote.orbit.motion-paused') === '1'; } catch {}
   let mx = W / 2, my = H / 2;
   let activeCategory = null;
   let activeGroupId = null;
@@ -522,10 +525,17 @@ export function initOrbitHero({
     if (layoutMode === mode) return;
     layoutMode = mode;
     document.body.classList.toggle('orbit-grid', mode === 'grid');
+    syncMotionButton();
     measure();
     for (const btn of modeBtns) {
       btn.setAttribute('aria-pressed', String(btn.dataset.orbitMode === mode));
     }
+  }
+
+  function syncMotionButton() {
+    motionBtn.hidden = reducedMotion.matches || layoutMode !== 'orbit';
+    motionBtn.classList.toggle('is-paused', motionPaused);
+    motionBtn.setAttribute('aria-label', motionPaused ? 'Resume book motion' : 'Pause book motion');
   }
 
   function syncOrbitGroupFilters() {
@@ -986,6 +996,12 @@ export function initOrbitHero({
 
     if (focusedIdx < 0 && !onboardingOpen && !navigating && layoutMode === 'orbit') {
       if (reduce) phaseV = 0;
+      const keyboardBook = document.activeElement?.matches('.book:focus-visible');
+      if (!reduce && !motionPaused && activePointerId === null && hoveredIdx < 0 &&
+          !keyboardBook && searchResults.hidden && acctMenu.hidden && !document.hidden) {
+        // Keep the same continuous path, with no independent bobbing or fades.
+        phase += (phoneDeck ? 0.020 : 0.012) * dt;
+      }
       phase += phaseV * dt * 60;
       phaseV *= Math.pow(0.93, dt * 60);
       if (Math.abs(phaseV) < .00001) phaseV = 0;
@@ -1173,6 +1189,12 @@ export function initOrbitHero({
   for (const chip of filterChips) chip.addEventListener('click', () => toggleFilter({ cat: chip.dataset.orbitCat }));
   for (const btn of modeBtns) btn.addEventListener('click', () => setLayoutMode(btn.dataset.orbitMode));
   shuffleBtn.addEventListener('click', shuffleBooks);
+  motionBtn.addEventListener('click', () => {
+    motionPaused = !motionPaused;
+    try { localStorage.setItem('sitenote.orbit.motion-paused', motionPaused ? '1' : '0'); } catch {}
+    syncMotionButton();
+  });
+  reducedMotion.addEventListener('change', syncMotionButton);
   focusClose.addEventListener('click', closeFocus);
   focusOverlay.addEventListener('cancel', event => {
     event.preventDefault();
@@ -1424,6 +1446,7 @@ export function initOrbitHero({
   });
 
   buildBooksDom(DEMO_BOOKS, false);
+  syncMotionButton();
   syncOrbitGroupFilters();
   syncAccountUi();
   measure();
