@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { ReviewError } from '../review-model.js';
+import { publicNote, ReviewError } from '../review-model.js';
 import { detachBindings, normalizeStyle, routePath, shapeId, shapeKinds, shapeTypes, validRoute } from '../public/canvas-engine.mjs';
 
 const fail = (status, message) => { throw new ReviewError(status, message); };
@@ -169,10 +169,12 @@ export function createCanvasStore(storage) {
       }
       detach(removed, before, after, pins, now, scope);
       sql.exec('INSERT INTO canvas_commits VALUES (?, ?, ?)', receiptId, actor, signature);
-      const sketch = body.snapshot === undefined ? [...touched].map(id => after.get(id)).filter(Boolean) : [];
+      const marks = [...touched].map(id => after.get(id)).filter(Boolean);
+      const sketch = body.snapshot === undefined ? marks : [];
       if (sketch.length) sql.exec('INSERT INTO canvas_note_sketches VALUES (?, ?)', receiptId, JSON.stringify(sketch));
+      // Keep a stable reference even when the uploaded image serves as this note's evidence.
       // The existing note writer commits under the same synchronous SQLite transaction.
-      const result = save(sketch.length > 0);
+      const result = save(sketch.length > 0, marks.map(({ id, version }) => ({ id, version })));
       if (result.replayed) fail(409, 'This note request ID was already used.');
       return result;
     });
@@ -182,6 +184,16 @@ export function createCanvasStore(storage) {
     const row = sql.exec('SELECT shapes FROM canvas_note_sketches WHERE commit_id = ?', storedId(scope, note.operation.id)).toArray()[0];
     return row && JSON.parse(row.shapes);
   }
+  function reviewNote(note, scope = '') {
+    const result = publicNote(note);
+    // Older notes with a stored sketch still carry exact shape IDs and versions.
+    // Screenshot-only history has no reliable link; never guess by text or placement.
+    if (!result.canvasMarks && note.hasCanvasSketch) {
+      const shapes = noteSketch(note, scope);
+      if (shapes?.length) result.canvasMarks = shapes.map(({ id, version }) => ({ id, version }));
+    }
+    return result;
+  }
   function removeNote(note, notes, scope = '') {
     if (note?.hasCanvasSketch) sql.exec('DELETE FROM canvas_note_sketches WHERE commit_id = ?', storedId(scope, note.operation.id));
     const pin = note?.livePin || note?.pin;
@@ -190,5 +202,5 @@ export function createCanvasStore(storage) {
     const shapes = new Map(list(route, scope).map(shape => [shape.id, shape]));
     detach(new Set([note.id]), shapes, shapes, pinLocation(notes, route), Date.now(), scope);
   }
-  return { list, commit, noteSketch, removeNote };
+  return { list, commit, noteSketch, reviewNote, removeNote };
 }

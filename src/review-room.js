@@ -369,7 +369,7 @@ export class ReviewRoomDO extends DurableObject {
         ((role === 'guest' && session.guestPreviewId) || session.previewAccessId || session.previewId) + '/' : '') : session.url,
       local: session.local,
       mode: session.mode,
-      notes: session.notes.map(publicNote),
+      notes: session.notes.map(note => this.canvas.reviewNote(note)),
       role,
       ...(this.temporary ? { temporary: true } : {}),
       draftId: digest(session[role]),
@@ -791,7 +791,7 @@ export class ReviewRoomDO extends DurableObject {
       if (resource !== 'notes') throw invalidLink();
       if (method === 'POST' && !noteId) {
         const reviewSessionId = this.trackSession(request, role, body.author, body.pin);
-        const save = hasCanvasSketch => this.store.add(session, role, body, { reviewSessionId, hasCanvasSketch });
+        const save = (hasCanvasSketch, canvasMarks) => this.store.add(session, role, body, { reviewSessionId, hasCanvasSketch, canvasMarks });
         if (body.canvas_ops !== undefined && !session.notebook) throw new ReviewError(400, 'This review does not support canvas shapes.');
         const result = body.canvas_ops === undefined ? save() : this.canvas.commit(body, session, role, reviewSessionId, save);
         if (role === 'guest' && result.session) this.clearGuestDrafts();

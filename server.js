@@ -146,7 +146,7 @@ function view(session, role) {
       ((role === 'guest' && session.guestPreviewId) || session.previewAccessId || session.previewId) + '/' : '') : session.url,
     local: session.local,
     mode: session.mode ?? 'client',
-    notes: session.notes.map(publicNote),
+    notes: session.notes.map(note => store.canvas.reviewNote(note, roomId(session))),
     role,
     draftId: createHash('sha256').update(session[role]).digest('hex').slice(0, 32),
     ...(role === 'owner' ? { siteNoteVersion, guestOnline: !!presence.get(session.owner)?.clients, guest: session.guest ?? null, guestExpiresAt: session.guestExpiresAt,
@@ -348,7 +348,7 @@ async function respondAi(req, res, result) {
 app.post('/api/session/:key/notes', review, (req, res) => {
   const sessionId = req.get('X-Review-Session');
   const reviewSessionId = /^[a-f0-9-]{36}$/i.test(sessionId || '') ? sessionId : undefined;
-  const save = hasCanvasSketch => store.add(req.review, req.role, req.body, { reviewSessionId, hasCanvasSketch });
+  const save = (hasCanvasSketch, canvasMarks) => store.add(req.review, req.role, req.body, { reviewSessionId, hasCanvasSketch, canvasMarks });
   if (req.body.canvas_ops !== undefined && req.get('Origin') && !sameHost(req.get('Origin'), req)) {
     throw new ReviewError(403, 'Open the notebook directly to make changes.');
   }

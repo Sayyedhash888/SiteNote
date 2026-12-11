@@ -49,6 +49,7 @@ if (key) {
 }
 let draftKey, clientReview;
 let canvasEditor, canvasModules, visualMarkup;
+let approvedCanvasMarks = new Map();
 let state, filter = 'all', toastTimer, createRequest;
 let temporaryNoticeDismissed = false;
 let guestName = '';
@@ -881,6 +882,7 @@ async function setupDrawing() {
   const guest = state.role === 'guest';
   canvasEditor = createCanvasEditor({ wrap: $('preview-wrap'), dock: $(guest ? 'client-drawing-tools' : 'owner-drawing-tools'),
     preview, getRoute: currentNotebookRoute, visualOffsets: visualMarkup.offsets,
+    hideInBrowse: shape => approvedCanvasMarks.get(shape.id) === shape.version,
     primary: { browse: $(guest ? 'client-browse' : 'browse'), draw: $(guest ? 'client-mark' : 'marker'),
       text: $(guest ? 'client-text' : 'text-mode') },
     simpleOnPhone: state.role === 'guest',
@@ -1560,6 +1562,18 @@ window.addEventListener('storage', event => {
 function render(next) {
   const previous = state;
   state = next;
+  approvedCanvasMarks = new Map();
+  for (const note of state.notes) {
+    if (note.status !== 'approved') continue;
+    for (const { id, version } of note.canvasMarks || []) {
+      approvedCanvasMarks.set(id, Math.max(approvedCanvasMarks.get(id) || 0, version));
+    }
+  }
+  // An open or fixed note may still refer to a drawing edited in another note.
+  for (const note of state.notes) {
+    if (note.status === 'approved') continue;
+    for (const { id } of note.canvasMarks || []) approvedCanvasMarks.delete(id);
+  }
   if (previous && state.role === 'guest') {
     const changed = state.notes.filter(note => (note.replies || []).some(reply => reply.role === 'owner' && !(previous.notes.find(item => item.id === note.id)?.replies || []).some(old => old.id === reply.id)));
     if (changed.length) {
@@ -1926,6 +1940,8 @@ function renderLiveDrafts() {
           ? { point: pin.point, match_state: 'reanchored', confidence: 1 } : undefined);
       if (!match?.point.every(n => n >= 0 && n <= 100)) continue;
       pinMatches.set(item.id, match);
+      // Approved pins remain available from Review notes, not the live overlay.
+      if (item.status === 'approved') continue;
       const control = node('button', 'markup-badge', '#' + (state.notes.indexOf(item) + 1));
       control.type = 'button';
       control.dataset.livePin = item.id;
