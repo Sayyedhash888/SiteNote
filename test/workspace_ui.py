@@ -67,6 +67,21 @@ class WorkspaceTests(unittest.TestCase):
         expect(self.page.locator("#shelf-root")).to_be_visible()
         expect(self.page.locator("#name")).to_be_hidden()
 
+    def test_saved_shelf_controls_are_touch_sized(self):
+        self.seed_shelf()
+        for width, height in ((390, 780), (320, 568)):
+            with self.subTest(width=width):
+                self.page.set_viewport_size({"width": width, "height": height})
+                for control in (
+                    self.page.locator("#shelf-workspace-btn"),
+                    self.page.locator("#shelf-add-group"),
+                    self.page.get_by_role("tab", name="SLATE"),
+                    self.page.locator("#shelf-next"),
+                ):
+                    rect = control.bounding_box()
+                    self.assertGreaterEqual(rect["height"], 44, rect)
+                    self.assertLessEqual(rect["x"] + rect["width"], width + 1, rect)
+
     def test_empty_shelf_has_one_clear_creation_action(self):
         self.page.goto(self.origin + "/workspace")
         expect(self.page.get_by_role("heading", name="Start your first review")).to_be_visible()
