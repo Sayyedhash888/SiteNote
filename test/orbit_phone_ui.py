@@ -358,6 +358,52 @@ class OrbitPhoneTests(unittest.TestCase):
                     expect(close).to_be_visible()
                     expect(page.locator("#orbit-focus-title")).to_have_text("Oakhaven Law")
 
+    def test_focus_view_contains_the_keyboard_and_returns_to_its_launcher(self):
+        for entry, width in (("search", 768), ("cover", 1440), ("titles", 390)):
+            with self.subTest(entry=entry), self.browser.new_context(
+                viewport={"width": width, "height": 780}, reduced_motion="reduce"
+            ) as context:
+                page = context.new_page()
+                page.route("https://fonts.googleapis.com/**", lambda route: route.abort())
+                page.goto(self.origin + "/?homeMode=orbit")
+                book = page.locator(".book[aria-label^='Oakhaven Law']")
+                if entry == "cover":
+                    launcher = book
+                else:
+                    if entry == "search":
+                        page.keyboard.press("/")
+                        page.get_by_role("searchbox").fill("Oakhaven")
+                    else:
+                        page.get_by_role("button", name="Browse notebook titles").click()
+                    launcher = page.locator("#orbit-search-results button").filter(has_text="Oakhaven Law")
+                launcher.press("Enter")
+                dialog = page.get_by_role("dialog", name="Oakhaven Law")
+                close = dialog.get_by_role("button", name="Close focus view")
+                first = dialog.get_by_role("region", name="Notebook details")
+                toggle = dialog.get_by_role("button", name="Toggle Cover")
+                sample = dialog.get_by_role("link", name="Try in Workspace")
+                prev = dialog.get_by_role("button", name="Previous notebook")
+                last = dialog.get_by_role("button", name="Next notebook")
+                expect(close).to_be_focused()
+                book.focus()  # The visibly rendered cover is outside the modal.
+                page.keyboard.press("/")
+                expect(close).to_be_focused()
+                for control in (first, toggle, sample, prev, last, close):
+                    page.keyboard.press("Tab")
+                    expect(control).to_be_focused()
+                for control in (last, prev, sample, toggle, first, close):
+                    page.keyboard.press("Shift+Tab")
+                    expect(control).to_be_focused()
+                page.keyboard.press("ArrowRight")
+                expect(page.get_by_role("dialog", name="Meridian Studio")).to_be_visible()
+                page.keyboard.press("Escape")
+                expect(launcher).to_be_focused()
+                if entry == "search":
+                    expect(page.get_by_role("searchbox")).to_have_value("Oakhaven")
+                launcher.press("Enter")
+                sample.press("Enter")
+                expect(page.get_by_role("heading", name="Oakhaven Law")).to_be_visible()
+
     def test_tablet_open_spread_has_a_real_gutter_before_details(self):
         page = self.browser.new_page(viewport={"width": 768, "height": 1024}, is_mobile=True,
                                      has_touch=True, reduced_motion="reduce")

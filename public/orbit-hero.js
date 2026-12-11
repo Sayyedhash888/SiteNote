@@ -196,6 +196,7 @@ export function initOrbitHero({
   let bgDragging = false, bgLastX = 0;
   let focusedIdx = -1;
   let focusOrder = [];
+  let focusLauncher = null;
   let focusCoverOpen = false;
   let focusTimer = 0;
   let toastTimer = 0;
@@ -440,7 +441,7 @@ export function initOrbitHero({
     return order.filter(idx => isMatch(books[idx].data));
   }
 
-  function activateBook(idx) {
+  function activateBook(idx, launcher = books[idx]?.el) {
     const b = books[idx];
     if (!b) return;
     if (activeDatasetMode === 'user' && b.data.isUser) {
@@ -454,7 +455,7 @@ export function initOrbitHero({
       });
       return;
     }
-    openFocus(idx);
+    openFocus(idx, launcher);
   }
 
   function measureFocusPreview() {
@@ -462,10 +463,11 @@ export function initOrbitHero({
     focusBox = rect.width && rect.height ? rect : null;
   }
 
-  function openFocus(idx) {
+  function openFocus(idx, launcher) {
     if (idx < 0 || idx >= books.length || onboardingOpen || navigating) return;
     const openingFocus = focusedIdx < 0;
     if (openingFocus) {
+      focusLauncher = launcher;
       const visibleBooks = activeBooksList();
       focusOrder = visibleBooks.includes(idx) ? visibleBooks : order.slice();
     }
@@ -477,8 +479,6 @@ export function initOrbitHero({
     hoveredIdx = -1;
     tooltip.classList.remove('is-visible');
     document.body.classList.add('orbit-focused');
-    focusOverlay.classList.add('is-open');
-    focusOverlay.setAttribute('aria-hidden', 'false');
 
     const d = books[idx].data;
     // Only public catalogue IDs belong in sample URLs, never an owner key.
@@ -487,9 +487,9 @@ export function initOrbitHero({
     focusTitle.textContent = d.title;
     focusMeta.textContent = `${d.notes} Annotations · ${d.category} · MCP Synced`;
     focusDesc.textContent = d.summary;
+    if (openingFocus) focusOverlay.showModal();
     focusCopy.scrollTop = 0;
     measureFocusPreview();
-    if (openingFocus && focusBox) focusClose.focus({ preventScroll: true });
 
     if (!reducedMotion.matches) {
       focusTimer = setTimeout(() => {
@@ -501,15 +501,13 @@ export function initOrbitHero({
   function closeFocus() {
     if (focusedIdx < 0) return;
     clearTimeout(focusTimer);
-    const previousBook = books[focusedIdx]?.el;
-    const restoreFocus = focusOverlay.contains(document.activeElement);
     focusedIdx = -1;
     focusOrder = [];
     focusCoverOpen = false;
     document.body.classList.remove('orbit-focused');
-    focusOverlay.classList.remove('is-open');
-    focusOverlay.setAttribute('aria-hidden', 'true');
-    if (mounted && restoreFocus) previousBook?.focus({ preventScroll: true });
+    focusOverlay.close();
+    if (mounted) (focusLauncher?.isConnected ? focusLauncher : searchInput).focus({ preventScroll: true });
+    focusLauncher = null;
   }
 
   function stepFocus(delta) {
@@ -1091,9 +1089,11 @@ export function initOrbitHero({
         el('small', { text: `${b.data.category} · ${b.data.domain}` })
       ]);
       btn.addEventListener('click', () => {
-        closeSearchResults();
-        searchInput.value = '';
-        activateBook(b.index);
+        activateBook(b.index, btn);
+        if (!focusOverlay.open) {
+          closeSearchResults();
+          searchInput.value = '';
+        }
       });
       searchResults.append(btn);
     }
@@ -1174,6 +1174,25 @@ export function initOrbitHero({
   for (const btn of modeBtns) btn.addEventListener('click', () => setLayoutMode(btn.dataset.orbitMode));
   shuffleBtn.addEventListener('click', shuffleBooks);
   focusClose.addEventListener('click', closeFocus);
+  focusOverlay.addEventListener('cancel', event => {
+    event.preventDefault();
+    closeFocus();
+  });
+  focusOverlay.addEventListener('keydown', event => {
+    if (event.key === 'Tab') {
+      const last = focusNext.disabled ? tryWorkspaceLink : focusNext;
+      if (event.shiftKey && event.target === focusClose) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && event.target === last) {
+        event.preventDefault();
+        focusClose.focus();
+      }
+    } else if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+      event.preventDefault();
+      stepFocus(event.key === 'ArrowLeft' ? -1 : 1);
+    }
+  });
   focusPrev.addEventListener('click', () => stepFocus(-1));
   focusNext.addEventListener('click', () => stepFocus(1));
   focusToggleCover.addEventListener('click', () => { if (focusedIdx >= 0) focusCoverOpen = !focusCoverOpen; });
@@ -1323,6 +1342,7 @@ export function initOrbitHero({
   });
   searchInput.addEventListener('input', () => renderSearchDropdown(searchInput.value));
   document.addEventListener('pointerdown', event => {
+    if (focusOverlay.open) return;
     if (!event.target.closest('.orbit-search-wrap')) closeSearchResults();
     if (!acctMenu.hidden && !event.target.closest('.orbit-acct-wrap')) {
       setAcctMenuOpen(false);
@@ -1333,7 +1353,7 @@ export function initOrbitHero({
   }, { capture: true });
 
   window.addEventListener('keydown', event => {
-    if (!mounted || !document.body.classList.contains('orbit-active')) return;
+    if (!mounted || focusOverlay.open || !document.body.classList.contains('orbit-active')) return;
     const activeTag = document.activeElement?.tagName;
     if (event.key === '/' && !onboardingOpen && activeTag !== 'INPUT' && activeTag !== 'TEXTAREA') {
       event.preventDefault();
@@ -1350,16 +1370,10 @@ export function initOrbitHero({
       if (!searchResults.hidden) {
         const fromTitleList = browseTitles.getAttribute('aria-expanded') === 'true';
         closeSearchResults();
-        if (fromTitleList) browseTitles.focus();
-        else searchInput.blur();
+        (fromTitleList ? browseTitles : searchInput).focus();
         return;
       }
       if (onboardingOpen) { closeOnboardingBook(false); return; }
-      if (focusedIdx >= 0) { closeFocus(); return; }
-    }
-    if (focusedIdx >= 0 && !onboardingOpen) {
-      if (event.key === 'ArrowLeft') { event.preventDefault(); stepFocus(-1); }
-      else if (event.key === 'ArrowRight') { event.preventDefault(); stepFocus(1); }
     }
   });
 
