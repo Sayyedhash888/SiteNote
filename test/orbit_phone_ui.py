@@ -153,6 +153,23 @@ class OrbitPhoneTests(unittest.TestCase):
                 self.assertTrue(all(count == 10 and not translucent and not crossed
                                     for count, translucent, crossed in frames), frames)
 
+    def test_touch_hides_the_keyboard_hint_but_desktop_slash_still_works(self):
+        for touch in (True, False):
+            with self.subTest(touch=touch), self.browser.new_context(
+                viewport={"width": 390 if touch else 1280, "height": 780},
+                is_mobile=touch, has_touch=touch,
+            ) as context:
+                page = context.new_page()
+                page.route("https://fonts.googleapis.com/**", lambda route: route.abort())
+                page.goto(self.origin + "/?homeMode=orbit")
+                hint = page.locator(".orbit-kbd")
+                if touch:
+                    expect(hint).to_be_hidden()
+                else:
+                    expect(hint).to_be_visible()
+                    page.keyboard.press("/")
+                    expect(page.get_by_role("searchbox")).to_be_focused()
+
     def test_phone_can_browse_all_titles_without_reading_the_small_covers(self):
         page = self.browser.new_page(viewport={"width": 390, "height": 780}, is_mobile=True, has_touch=True)
         self.addCleanup(page.close)

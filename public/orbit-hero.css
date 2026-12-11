@@ -520,6 +520,10 @@ body.orbit-active::before {
   line-height: 1.2;
 }
 
+@media (pointer: coarse) {
+  .orbit-kbd { display: none; }
+}
+
 .orbit-search-results {
   position: absolute;
   top: calc(100% + 6px);
