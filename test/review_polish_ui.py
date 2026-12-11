@@ -76,6 +76,19 @@ class ReviewPolishTests(unittest.TestCase):
                 notes = page.locator("#client-notes").bounding_box()
                 self.assertLess(batch.bounding_box()["y"] + batch.bounding_box()["height"], notes["y"] + 2)
 
+    def test_owner_preview_groups_navigation_separately_from_review_notes(self):
+        for phone in (False, True):
+            with self.subTest(phone=phone):
+                page = self.enter_review(mode="solo", phone=phone, width=320)
+                tools = page.get_by_role("group", name="Preview navigation")
+                for name in ("Reload preview", "Fullscreen preview"):
+                    expect(tools.get_by_role("button", name=name)).to_be_visible()
+                expect(tools.get_by_role("combobox", name="Preview width")).to_be_visible()
+                expect(tools.get_by_role("button", name="Notes")).to_have_count(0)
+                notes = page.get_by_role("group", name="Review notes controls").get_by_role("button", name="Notes")
+                notes.click()
+                expect(page.locator("#review-panel")).to_be_visible()
+
     def test_owner_and_guest_use_the_same_mark_label_and_active_treatment(self):
         for actor, selector in (("owner", "#marker"), ("guest", "#client-mark")):
             with self.subTest(actor=actor):

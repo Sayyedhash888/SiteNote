@@ -283,6 +283,18 @@ main:has(> :is(#home, #account-screen):not([hidden])) + .entry-footer {
 .preview-tools > :last-child { margin-left: auto; }
 .preview-note-actions { min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .preview-actions, .marker-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.preview-viewport-tools, .preview-review-tools {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.preview-review-tools { margin-inline-start: 4px; padding-inline-start: 10px; border-inline-start: 1px solid var(--rule); }
+.preview-review-tools > .button { background: var(--desk); }
+@media (max-width: 640px) {
+  .preview-viewport-tools { flex: 1 1 auto; gap: 4px; }
+  .preview-review-tools { margin-inline-start: 0; padding-inline-start: 5px; }
+}
 .preview-actions select, .marker-tools select { width: auto; min-height: 42px; font-size: .8rem; padding: 6px 3px; max-width: 130px; }
 .preview-stage { position: relative; background: #e9e9e9; flex: 1; display: grid; justify-items: center; min-height: 0; overflow: hidden; }
 .preview-wrap { position: relative; width: 100%; height: 100%; min-width: 0; }
