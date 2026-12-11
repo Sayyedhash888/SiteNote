@@ -45,6 +45,37 @@ class ReviewPolishTests(unittest.TestCase):
         expect(page.locator("#workspace")).to_be_visible()
         return page
 
+    def draw_guest_mark(self, page):
+        mark = page.locator("#client-mark")
+        expect(mark).to_be_enabled()
+        mark.tap()
+        viewport = page.locator(".preview-stage").bounding_box()
+        x, y = int(viewport["x"] + 26), int(viewport["y"] + 140)
+        input_device = page.context.new_cdp_session(page)
+        self.addCleanup(input_device.detach)
+        for event, points in (
+            ("touchStart", [{"x": x, "y": y}]),
+            ("touchMove", [{"x": x + 80, "y": y + 3}]),
+            ("touchMove", [{"x": x + 130, "y": y + 5}]),
+            ("touchEnd", []),
+        ):
+            input_device.send("Input.dispatchTouchEvent", {"type": event, "touchPoints": points})
+
+    def test_guest_draft_is_below_the_preview_without_resizing_the_marked_view(self):
+        for width in (390, 320):
+            with self.subTest(width=width):
+                page = self.enter_review(actor="guest", width=width)
+                viewport = page.locator(".preview-stage")
+                before = viewport.bounding_box()
+                self.draw_guest_mark(page)
+                batch = page.locator("#client-batch")
+                expect(batch).to_be_visible()
+                expect(batch.get_by_role("button", name="Share note")).to_be_visible()
+                self.assertEqual(viewport.bounding_box(), before)
+                self.assertGreaterEqual(batch.bounding_box()["y"], before["y"] + before["height"])
+                notes = page.locator("#client-notes").bounding_box()
+                self.assertLess(batch.bounding_box()["y"] + batch.bounding_box()["height"], notes["y"] + 2)
+
     def test_phone_slate_settings_are_in_line_without_losing_preview_height(self):
         for width in (390, 320):
             with self.subTest(width=width):
