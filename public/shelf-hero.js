@@ -423,6 +423,9 @@ export function initShelfHero({ openWorkspace, openMcpSettings, openNotebook, cr
   const prevBtn = document.getElementById('shelf-prev');
   const nextBtn = document.getElementById('shelf-next');
   const workspaceBtn = document.getElementById('shelf-workspace-btn');
+  const workspaceAction = workspaceBtn.parentElement;
+  const emptyState = document.getElementById('shelf-empty-state');
+  const emptyAction = document.getElementById('shelf-empty-action');
   const mcpBtn = document.getElementById('shelf-mcp-btn');
 
   // Detail sheet elements
@@ -1521,6 +1524,12 @@ export function initShelfHero({ openWorkspace, openMcpSettings, openNotebook, cr
       const prevCount = storedNotebooks.length;
       const groups = loadGroups();
       storedNotebooks = Array.isArray(rows) ? rows.map((r, idx) => mapNotebookRow(r, idx, groups)) : [];
+      const isEmpty = storedNotebooks.length === 0;
+      root.classList.toggle('shelf-is-empty', isEmpty);
+      emptyState.hidden = !isEmpty;
+      const actionSlot = isEmpty ? emptyAction : workspaceAction;
+      if (workspaceBtn.parentElement !== actionSlot) actionSlot.append(workspaceBtn);
+      workspaceBtn.textContent = isEmpty ? 'Create notebook' : 'WORKSPACE';
       if (detailOpen && activeDetailItem?.isNew) return;
       renderGroupTabs();
       const prevActiveId = items[activeItemIndex()]?.id;
