@@ -76,6 +76,13 @@ class ReviewPolishTests(unittest.TestCase):
                 notes = page.locator("#client-notes").bounding_box()
                 self.assertLess(batch.bounding_box()["y"] + batch.bounding_box()["height"], notes["y"] + 2)
 
+    def test_header_distinguishes_sync_connection_from_client_presence(self):
+        page = self.enter_review(actor="owner", phone=False)
+        expect(page.locator("#connection")).to_have_text("Sync live")
+        expect(page.locator("#connection")).to_have_attribute("title", "Review sync connection")
+        expect(page.locator("#client-presence")).to_have_text("Client offline")
+        expect(page.locator("#preview-status")).to_have_text("Live URL preview")
+
     def test_owner_preview_groups_navigation_separately_from_review_notes(self):
         for phone in (False, True):
             with self.subTest(phone=phone):
