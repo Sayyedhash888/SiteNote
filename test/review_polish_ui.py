@@ -81,6 +81,30 @@ class ReviewPolishTests(unittest.TestCase):
                 notes = page.locator("#client-notes").bounding_box()
                 self.assertLess(batch.bounding_box()["y"] + batch.bounding_box()["height"], notes["y"] + 2)
 
+    def test_guest_draft_and_tool_docks_fit_on_compact_screens(self):
+        for width, height in ((320, 568), (351, 640), (360, 640), (375, 667), (390, 780), (568, 320)):
+            with self.subTest(width=width, height=height):
+                page = self.enter_review(actor="guest", width=width, no_capture=True)
+                page.set_viewport_size({"width": width, "height": height})
+                stage = page.locator(".preview-stage")
+                before = stage.bounding_box()
+                self.draw_guest_mark(page)
+                share = page.locator("#client-batch-share")
+                expect(share).to_be_visible()
+                self.assertEqual(stage.bounding_box(), before)
+                batch = page.locator("#client-batch").bounding_box()
+                tools = page.locator(".client-tools").bounding_box()
+                self.assertGreaterEqual(batch["y"], before["y"] + before["height"])
+                self.assertLessEqual(batch["y"] + batch["height"], tools["y"])
+                for selector in ("#client-batch-share", "#client-batch-undo", "#client-batch-options summary"):
+                    button = page.locator(selector)
+                    expect(button).to_be_in_viewport()
+                    self.assertGreaterEqual(button.bounding_box()["height"], 44)
+                    self.assertTrue(button.evaluate("""el => {
+                      const r = el.getBoundingClientRect();
+                      return el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+                    }"""))
+
     def test_plain_mobile_url_declares_snapshot_limit_before_marking(self):
         owner = self.enter_review(mode="solo", width=320, no_capture=True)
         owner_status = owner.locator("#preview-capture-status")
