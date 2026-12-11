@@ -1167,17 +1167,16 @@
           <div id="shelf-track" class="shelf-track"></div>
         </div>
 
-        <button id="shelf-play-ring" class="shelf-play-ring" type="button" aria-label="Inspect selected notebook">
-          <svg viewBox="0 0 16 16" aria-hidden="true"><polygon points="4,2 14,8 4,14"/></svg>
-        </button>
-
         <button id="shelf-prev" class="shelf-arrow shelf-arrow-prev" type="button" aria-label="Previous notebook">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>
         </button>
-        <div class="shelf-caption" aria-live="polite">
-          <div id="shelf-cap-title" class="cap-line cap-line-title"></div>
-          <div id="shelf-cap-sub" class="cap-line cap-line-sub"></div>
-          <div id="shelf-cap-meta" class="cap-line cap-line-meta"></div>
+        <div class="shelf-caption">
+          <div class="shelf-caption-copy" aria-live="polite">
+            <div id="shelf-cap-title" class="cap-line cap-line-title"></div>
+            <div id="shelf-cap-sub" class="cap-line cap-line-sub"></div>
+            <div id="shelf-cap-meta" class="cap-line cap-line-meta"></div>
+          </div>
+          <button id="shelf-play-ring" class="shelf-play-ring" type="button">Inspect notebook</button>
         </div>
         <button id="shelf-next" class="shelf-arrow shelf-arrow-next" type="button" aria-label="Next notebook">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg>

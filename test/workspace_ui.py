@@ -68,6 +68,16 @@ class WorkspaceTests(unittest.TestCase):
         expect(self.page.locator("#shelf-root")).to_be_visible()
         expect(self.page.locator("#name")).to_be_hidden()
 
+    def test_inspect_action_is_named_for_the_selected_book_and_next_to_its_title(self):
+        self.seed_shelf()
+        caption = self.page.locator(".shelf-caption")
+        expect(caption.get_by_role("button", name="Inspect Alpha")).to_be_visible()
+        self.page.get_by_role("button", name="Next notebook").tap()
+        inspect = caption.get_by_role("button", name="Inspect Beta")
+        expect(inspect).to_be_visible()
+        inspect.tap()
+        expect(self.page.get_by_role("dialog", name="Beta")).to_be_visible()
+
     def test_detail_opens_with_controls_and_no_clipped_overlay(self):
         self.seed_shelf()
         trigger = self.page.locator("#shelf-play-ring")
