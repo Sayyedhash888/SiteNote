@@ -1,0 +1,120 @@
+"""Public sample handoff, using temporary browser data and a disposable localhost server."""
+import os
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+from urllib.parse import urlsplit
+
+from playwright.sync_api import expect, sync_playwright
+
+
+class DemoWorkspaceTests(unittest.TestCase):
+    def setUp(self):
+        self.origin = os.getenv("SITENOTE_TEST_ORIGIN")
+        if not self.origin:
+            temp = self.enterContext(tempfile.TemporaryDirectory())
+            server = subprocess.Popen(["node", "server.js"], cwd=Path(__file__).resolve().parents[1],
+                                      env={**os.environ, "PORT": "0", "DATA_FILE": str(Path(temp) / "review.json")},
+                                      stdout=subprocess.PIPE, text=True)
+            self.addCleanup(server.stdout.close)
+            self.addCleanup(server.wait, 10)
+            self.addCleanup(server.terminate)
+            self.origin = "http://127.0.0.1:" + server.stdout.readline().split()[-1]
+        pw = self.enterContext(sync_playwright())
+        self.browser = pw.chromium.launch(executable_path=os.getenv("SITENOTE_TEST_CHROMIUM"))
+        self.addCleanup(self.browser.close)
+
+    def test_selected_demos_keep_their_cover_note_and_illustrated_change(self):
+        for mobile, slug, title, category, note, visual, prop in (
+            (True, "oakhaven-law", "Oakhaven Law", "Zephyr", "Partner Bio Grid", ".practice-tag", "minHeight"),
+            (False, "kestrel-cloud", "Kestrel Cloud", "Slate", "Latency Badge Contrast", ".latency", "borderTopWidth"),
+        ):
+            with self.subTest(slug=slug), self.browser.new_context(
+                is_mobile=mobile, has_touch=mobile, reduced_motion="reduce",
+                viewport={"width": 390 if mobile else 1280, "height": 780},
+            ) as context:
+                page = context.new_page()
+                page.route("https://fonts.googleapis.com/**", lambda r: r.abort())
+                if mobile:  # Real sign-in stays available on Home; no sign-in is needed to try a sample.
+                    page.route("**/api/auth/config", lambda r: r.fulfill(json={"mode": "unconfigured"}))
+                page.goto(self.origin + "/?homeMode=orbit")
+                if mobile:
+                    expect(page.locator("#orbit-acct-label")).to_have_text("Sign in")
+                page.get_by_role("searchbox").fill(title)
+                hit = page.locator("#orbit-search-results button").filter(has_text=title)
+                hit.tap() if mobile else hit.click()
+                expect(page.locator("#orbit-focus-title")).to_have_text(title)
+                style = "el => ['--cov-bg','--cov-ink','--cov-accent'].map(k => el.style.getPropertyValue(k))"
+                palette = page.locator(f".book[aria-label^='{title}'] .front-face").evaluate(style)
+                link = page.get_by_role("link", name="Try in Workspace")
+                dest = self.origin + "/workspace?demo=" + slug
+                expect(link).to_have_attribute("href", "/workspace?demo=" + slug)
+                saved = page.evaluate("JSON.stringify(localStorage)")
+                requests = []
+                page.on("request", lambda request: requests.append((request.method, request.url)))
+                link.tap() if mobile else link.click()
+                expect(page).to_have_url(dest)
+                expect(page.get_by_role("heading", name=title, exact=True)).to_be_visible()
+                expect(page.get_by_text("Workspace / Sample review")).to_be_visible()
+                expect(page.locator("#mode")).to_contain_text(category)
+                expect(page.locator("#note-title")).to_have_text(note)
+                expect(page.locator("#note-body")).to_have_text(
+                    "Client requested higher contrast on practice tags and larger mobile tap targets." if mobile else
+                    "Increase badge border contrast on dark rows and verify keyboard focus ring.")
+                self.assertEqual(page.locator("#cover .front-face").evaluate(style), palette)
+                self.assertEqual(page.locator("#sample iframe").count(), 0)
+                field = page.locator("#scene " + visual).first
+                initial = field.evaluate("(el,p) => getComputedStyle(el)[p]", prop)
+                compare = page.get_by_role("button", name="Show suggested change")
+                if mobile:
+                    compare.tap()
+                else:
+                    compare.focus()
+                    page.keyboard.press("Enter")
+                expect(page.locator("#version")).to_have_text("Suggested")
+                expect(page.locator("#change-status")).not_to_be_empty()
+                self.assertNotEqual(field.evaluate("(el,p) => getComputedStyle(el)[p]", prop), initial)
+                page.get_by_role("button", name="Show original").click()
+                self.assertEqual(field.evaluate("(el,p) => getComputedStyle(el)[p]", prop), initial)
+                page.reload()
+                expect(page).to_have_url(dest)
+                expect(page.locator("#title")).to_have_text(title)
+                expect(page.locator("#version")).to_have_text("Original")
+                self.assertEqual(page.evaluate("JSON.stringify(localStorage)"), saved)
+                self.assertTrue(requests)
+                for method, url in requests:
+                    self.assertIn(method, ("GET", "HEAD"))
+                    self.assertTrue(url.startswith(self.origin + "/"), url)
+                    self.assertNotIn("/api/", urlsplit(url).path)
+                page.get_by_role("link", name="Back to Workspace").click()
+                expect(page).to_have_url(self.origin + "/workspace")
+                expect(page.locator("#shelf-root")).to_be_visible()
+                expect(page.locator("#sample")).to_have_count(0)
+
+    def test_sample_does_not_replace_other_routes_or_genuine_notebooks(self):
+        page = self.browser.new_page(reduced_motion="reduce")
+        self.addCleanup(page.close)
+        page.route("https://fonts.googleapis.com/**", lambda r: r.abort())
+        for query in ("?demo=not-a-demo", "?demo=oakhaven-law&create=1", "?demo=oakhaven-law&auth=signin"):
+            resp = page.request.get(self.origin + "/workspace" + query)
+            self.assertTrue(resp.ok)
+            self.assertIn('id="shelf-root"', resp.text())
+            self.assertNotIn('id="change-status"', resp.text())
+
+        # Three local entries switch the Home carousel from demos to actual owner links.
+        rows = [{"notebook_id": str(i), "project_name": "Local notebook " + str(i), "owner_key": str(i) * 32,
+                 "last_opened_at": 100 + i, "mode": "client_review", "preview_source": "live_url",
+                 "raw_source": "https://example.com", "total_count": 0} for i in range(1, 4)]
+        page.goto(self.origin + "/?homeMode=orbit")
+        page.evaluate("""rows => rows.forEach(r => localStorage.setItem(
+            'sitenote.local-notebook:' + r.notebook_id, JSON.stringify(r)))""", rows)
+        page.reload()
+        expect(page.locator("#orbit-myshelf-count")).to_have_text("3")
+        page.get_by_role("searchbox").fill("Local notebook 2")
+        page.locator("#orbit-search-results button").filter(has_text="Local notebook 2").click()
+        expect(page).to_have_url(self.origin + "/owner/" + "2" * 32)
+
+
+if __name__ == "__main__":
+    unittest.main()

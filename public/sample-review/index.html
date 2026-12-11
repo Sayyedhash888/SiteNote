@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>Sample review · SiteNote</title>
+  <link rel="icon" href="/favicon.svg">
+  <link rel="stylesheet" href="/orbit-hero.css">
+  <link rel="stylesheet" href="/sample-review/sample.css">
+  <script type="module" src="/sample-review/sample.mjs"></script>
+</head>
+<body>
+  <header class="sample-nav">
+    <a class="brand" href="/"><img src="/sitenote-mark.svg" alt="" width="27" height="27"> SiteNote</a>
+    <a class="sample-back" href="/workspace">← Back to Workspace</a>
+  </header>
+  <main>
+    <p id="fallback" role="status">Opening sample review…</p>
+    <noscript><p>Enable JavaScript to compare this sample, or return to Workspace.</p></noscript>
+    <article id="sample" hidden>
+      <header class="identity">
+        <div id="cover" aria-hidden="true"></div>
+        <div><p class="eyebrow">Workspace / Sample review</p><h1 id="title"></h1><p id="mode"></p></div>
+      </header>
+      <div class="review-layout">
+        <aside class="review-note" aria-labelledby="note-title">
+          <p class="eyebrow"><span class="pin-no">01</span> Example note</p>
+          <h2 id="note-title"></h2>
+          <p id="note-body"></p>
+          <button type="button" id="compare" aria-controls="example">Show suggested change</button>
+          <p id="change-status" role="status"></p>
+        </aside>
+        <figure class="plate">
+          <div class="plate-bar"><span class="eyebrow">Page study / <span id="version">Original</span></span><span id="domain"></span></div>
+          <div id="example"><span class="page-brand" id="page-brand"></span><div id="scene"></div></div>
+          <figcaption>Illustrated example, not a live site or snapshot. Nothing is saved to your notebooks.</figcaption>
+        </figure>
+      </div>
+    </article>
+  </main>
+  <template id="oakhaven-law" data-change="The practice tags now use darker text and larger tap targets.">
+    <p class="site-kicker">People / Partners</p><h3>Partner directory</h3>
+    <div class="partner-row"><b class="monogram">AM</b><div><strong>Avery Morgan</strong><small>Partner</small><span class="practice-tag">Employment</span></div></div>
+    <div class="partner-row"><b class="monogram">JL</b><div><strong>Jordan Lane</strong><small>Partner</small><span class="practice-tag">Corporate advisory</span></div></div>
+  </template>
+  <template id="meridian-studio" data-change="The headline tracking is tighter and the caption is aligned to the image edge.">
+    <p class="site-kicker">Independent design studio / Selected work</p>
+    <h3 class="studio-title">Form.<br>Meet feeling.</h3><div class="studio-image art" aria-hidden="true"></div><p class="studio-cap">01 / Fold study, print on paper</p>
+  </template>
+  <template id="kestrel-cloud" data-change="The latency badge has a higher-contrast border and a clear illustrated focus ring.">
+    <p class="site-kicker">Observability / Last five minutes</p><h3>Service health</h3>
+    <div class="service"><span>Gateway</span><strong class="latency">p95 · 84 ms</strong></div><div class="service"><span>Event stream</span><strong>126 / min</strong></div>
+  </template>
+  <template id="vespera-docs" data-change="The long parameter wraps within the narrow code panel, with the reference rail still in view.">
+    <p class="site-kicker">API reference / Requests</p><h3>Query parameters</h3>
+    <div class="code-layout"><span class="ref-rail">Fields<br>Limits<br>Examples</span><div class="param"><code>response.fields = ["annotation_context", "viewport_dimensions"]</code></div></div>
+  </template>
+  <template id="atelier-nord" data-change="The project plates share an even gutter.">
+    <p class="site-kicker">Architecture / Index</p><h3>Selected projects</h3>
+    <div class="projects"><div class="art"></div><div class="art"></div><div class="art"></div></div><p class="site-footer">01 — Courtyard study</p>
+  </template>
+  <template id="cairn-journal" data-change="The opening quotation mark hangs 18 pixels into the margin.">
+    <p class="site-kicker">Field notes / Essay no. 8</p><h3>At the waterline</h3>
+    <blockquote class="pullquote">“We learned the river by the marks it left.”</blockquote><p class="site-footer">From the editor’s notebook</p>
+  </template>
+  <template id="solstice-pay" data-change="The revised currency selector puts the currency code beside the amount in a larger control.">
+    <p class="site-kicker">Checkout / Order 025</p><h3>Order summary</h3><div class="service"><span>Studio membership</span><strong>24.00</strong></div>
+    <div class="receipt"><span>Currency</span><span class="currency"><span class="old-currency">$</span><span class="new-currency">USD · US dollar</span> ▾</span></div>
+  </template>
+  <template id="looma-archive" data-change="The plate keeps its 4:5 frame, and the title sits outside the crop.">
+    <p class="site-kicker">Exhibitions / Plate series</p><h3>Paper studies</h3><div class="gallery-plate"><div class="art"></div><span>Plate 04 — Negative space</span></div>
+  </template>
+  <template id="monolith-type" data-change="The specimen fits the measure at the revised optical size.">
+    <p class="site-kicker">Specimen / Variable type</p><h3>Optical size</h3><div class="type-window"><strong class="type-spec">Measure</strong></div><p class="site-footer">Optical axis / display specimen</p>
+  </template>
+  <template id="tarmac-ci" data-change="Wrapped log messages align in their own column, leaving timestamps readable.">
+    <p class="site-kicker">Build 107 / Pipeline output</p><h3>Build log</h3>
+    <div class="log"><p><time>12:03:24</time> <span>Build assets and prepare preview bundle</span></p><p><time>12:03:25</time> <span>Compile browser modules and write checksum manifest</span></p></div>
+  </template>
+</body>
+</html>

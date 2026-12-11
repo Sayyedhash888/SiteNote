@@ -4,138 +4,8 @@
 import { notebookPalette } from './archival-palette.mjs';
 import { loadGroups, getNotebookGroupId, groupNameById } from './notebook-groups.mjs';
 
-const DEMO_BOOKS = [
-  {
-    id: 'meridian-studio',
-    title: 'Meridian Studio',
-    domain: 'meridian.studio',
-    category: 'Zephyr',
-    modeLabel: 'Zephyr · Client',
-    notes: 14,
-    pinTitle: 'Hero Type Scale',
-    pinBody: 'Tighten display tracking at 1280px and align caption baseline to image edge.',
-    summary: 'Flagship creative studio site undergoing live client review with pinned typography marks and responsive breakpoint snapshots.',
-    covBg: '#1F3FB0', covInk: '#f4f1ea', covAccent: '#f5e72d',
-    spBg: '#173291', spInk: '#f4f1ea', endBg: '#ecebe6', endInk: '#141414'
-  },
-  {
-    id: 'kestrel-cloud',
-    title: 'Kestrel Cloud',
-    domain: 'kestrel.cloud',
-    category: 'Slate',
-    modeLabel: 'Slate · Solo',
-    notes: 9,
-    pinTitle: 'Latency Badge Contrast',
-    pinBody: 'Increase badge border contrast on dark rows and verify keyboard focus ring.',
-    summary: 'Private developer telemetry console review tracking high-density table contrast and interactive stream drawer states.',
-    covBg: '#141414', covInk: '#f4f1ea', covAccent: '#1F3FB0',
-    spBg: '#141414', spInk: '#f4f1ea', endBg: '#c9b8ee', endInk: '#141414'
-  },
-  {
-    id: 'vespera-docs',
-    title: 'Vespera Docs',
-    domain: 'docs.vespera.dev',
-    category: 'MCP',
-    modeLabel: 'MCP · AI-Synced',
-    notes: 7,
-    pinTitle: 'Sticky Param Rail',
-    pinBody: 'Agent lease claimed #04: prevent code snippet horizontal overflow on 390px.',
-    summary: 'API documentation notebook synced directly to a coding agent via SiteNote MCP with automated before-and-after verification.',
-    covBg: '#1f4a3a', covInk: '#f4f1ea', covAccent: '#f5e72d',
-    spBg: '#183b2e', spInk: '#f4f1ea', endBg: '#ecebe6', endInk: '#141414'
-  },
-  {
-    id: 'atelier-nord',
-    title: 'Atelier Nord',
-    domain: 'atelier-nord.design',
-    category: 'UI Audit',
-    modeLabel: 'UI Audit',
-    notes: 22,
-    pinTitle: 'Masonry Gutter Rhythm',
-    pinBody: 'Equalize vertical gaps between project plates and soften hover scale curve.',
-    summary: 'Architectural portfolio audit calibrating multi-column spacing, image aspect ratios, and editorial caption legibility.',
-    covBg: '#ecebe6', covInk: '#141414', covAccent: '#1F3FB0',
-    spBg: '#b9b7b2', spInk: '#141414', endBg: '#1F3FB0', endInk: '#f4f1ea'
-  },
-  {
-    id: 'cairn-journal',
-    title: 'Cairn Journal',
-    domain: 'cairn.press',
-    category: 'Slate',
-    modeLabel: 'Slate · Solo',
-    notes: 11,
-    pinTitle: 'Pull-Quote Margin',
-    pinBody: 'Restore 18px hanging punctuation offset on longform essay viewports.',
-    summary: 'Independent publishing template annotated privately for typographic rhythm, footnote popovers, and print-grade margins.',
-    covBg: '#c9b8ee', covInk: '#141414', covAccent: '#141414',
-    spBg: '#b39fe0', spInk: '#141414', endBg: '#ecebe6', endInk: '#141414'
-  },
-  {
-    id: 'solstice-pay',
-    title: 'Solstice Pay',
-    domain: 'solsticepay.com',
-    category: 'Zephyr',
-    modeLabel: 'Zephyr · Client',
-    notes: 18,
-    pinTitle: 'Checkout Summary Pin',
-    pinBody: 'Stakeholder approved revised currency selector; awaiting mobile QA sign-off.',
-    summary: 'Collaborative checkout flow review comparing desktop and 390px mobile states with instant client approval tracking.',
-    covBg: '#b9b7b2', covInk: '#141414', covAccent: '#1F3FB0',
-    spBg: '#9a9893', spInk: '#141414', endBg: '#1f4a3a', endInk: '#f4f1ea'
-  },
-  {
-    id: 'looma-archive',
-    title: 'Looma Archive',
-    domain: 'looma.gallery',
-    category: 'UI Audit',
-    modeLabel: 'UI Audit',
-    notes: 15,
-    pinTitle: 'Exhibition Plate Crop',
-    pinBody: 'Preserve 4:5 portrait framing across tablet breakpoints without clipping titles.',
-    summary: 'Curated exhibition microsite undergoing systematic visual QA across gallery cards, index filters, and modal transitions.',
-    covBg: '#141414', covInk: '#f4f1ea', covAccent: '#c9b8ee',
-    spBg: '#232323', spInk: '#f4f1ea', endBg: '#ecebe6', endInk: '#141414'
-  },
-  {
-    id: 'monolith-type',
-    title: 'Monolith Type',
-    domain: 'monolithtype.com',
-    category: 'MCP',
-    modeLabel: 'MCP · AI-Synced',
-    notes: 13,
-    pinTitle: 'Optical Size Slider',
-    pinBody: 'MCP patch applied: clamp variable axis range and update specimen preview.',
-    summary: 'Foundry type specimen wired to SiteNote MCP so visual feedback on glyph tables lands directly in the editor.',
-    covBg: '#1F3FB0', covInk: '#f4f1ea', covAccent: '#c9b8ee',
-    spBg: '#16318f', spInk: '#f4f1ea', endBg: '#f5e72d', endInk: '#141414'
-  },
-  {
-    id: 'tarmac-ci',
-    title: 'Tarmac CI',
-    domain: 'tarmac.build',
-    category: 'Slate',
-    modeLabel: 'Slate · Solo',
-    notes: 8,
-    pinTitle: 'Log Stream Wrapping',
-    pinBody: 'Keep ANSI timestamps aligned in narrow split-pane viewports.',
-    summary: 'Solo engineering notebook capturing pipeline viewer spacing issues, trace filters, and build status badge clarity.',
-    covBg: '#1f4a3a', covInk: '#f4f1ea', covAccent: '#b9b7b2',
-    spBg: '#17382b', spInk: '#f4f1ea', endBg: '#c9b8ee', endInk: '#141414'
-  },
-  {
-    id: 'oakhaven-law',
-    title: 'Oakhaven Law',
-    domain: 'oakhaven.law',
-    category: 'Zephyr',
-    modeLabel: 'Zephyr · Client',
-    notes: 19,
-    pinTitle: 'Partner Bio Grid',
-    pinBody: 'Client requested higher contrast on practice tags and larger mobile tap targets.',
-    summary: 'Client review notebook coordinating accessibility polish, directory filtering, and stakeholder sign-off before launch.',
-    covBg: '#f5e72d', covInk: '#141414', covAccent: '#141414',
-    spBg: '#ddd024', spInk: '#141414', endBg: '#ecebe6', endInk: '#141414'
-  }
-];
+import { DEMO_BOOKS } from './demo-books.mjs';
+import { el, coverFace } from './orbit-cover.mjs';
 
 const STIFFNESS = { x: 120, y: 120, z: 140, rx: 160, ry: 160, rz: 120, s: 170, o: 90, open: 110 };
 const DAMPING = { x: 17, y: 17, z: 20, rx: 18, ry: 18, rz: 15, s: 21, o: 19, open: 20 };
@@ -201,18 +71,6 @@ function sampleTen(list) {
     [copy[i], copy[j]] = [copy[j], copy[i]];
   }
   return copy.slice(0, 10);
-}
-
-function el(tag, attrs = {}, children = []) {
-  const node = document.createElement(tag);
-  for (const [k, v] of Object.entries(attrs)) {
-    if (k === 'className') node.className = v;
-    else if (k === 'text') node.textContent = v;
-    else if (k === 'dataset') Object.assign(node.dataset, v);
-    else node.setAttribute(k, v);
-  }
-  for (const c of children) node.append(c);
-  return node;
 }
 
 export function initOrbitHero({
@@ -443,29 +301,7 @@ export function initOrbitHero({
     activeDataList.forEach((data, i) => {
       const shadowEl = el('div', { className: 'bshadow', 'aria-hidden': 'true' });
 
-      const frontFace = el('div', { className: 'front-face' }, [
-        el('div', { className: 'cov-top' }, [
-          el('span', { text: data.category }),
-          el('span', { text: String(i + 1).padStart(2, '0') })
-        ]),
-        el('div', { className: 'cov-grid' }, [
-          el('div', { className: 'cov-grid-cell' }),
-          el('div', { className: 'cov-grid-cell is-accent' }),
-          el('div', { className: 'cov-grid-cell' }),
-          el('div', { className: 'cov-grid-cell' }),
-          el('span', { className: 'cov-pin' })
-        ]),
-        el('div', {}, [
-          el('h3', { className: 'cov-title', text: data.title }),
-          el('div', { className: 'cov-foot' }, [
-            el('span', { text: data.domain }),
-            el('span', { text: data.notes + 'p' })
-          ])
-        ])
-      ]);
-      frontFace.style.setProperty('--cov-bg', data.covBg);
-      frontFace.style.setProperty('--cov-ink', data.covInk);
-      frontFace.style.setProperty('--cov-accent', data.covAccent);
+      const frontFace = coverFace(data, i);
 
       const insideFace = el('div', { className: 'inside' }, [
         el('div', { className: 'inside-plate' }, [
@@ -630,6 +466,8 @@ export function initOrbitHero({
     focusOverlay.setAttribute('aria-hidden', 'false');
 
     const d = books[idx].data;
+    // Only public catalogue IDs belong in sample URLs, never an owner key.
+    tryWorkspaceLink.href = DEMO_BOOKS.includes(d) ? '/workspace?demo=' + encodeURIComponent(d.id) : '/workspace';
     focusKicker.textContent = `${d.modeLabel} · ${d.domain}`;
     focusTitle.textContent = d.title;
     focusMeta.textContent = `${d.notes} Annotations · ${d.category} · MCP Synced`;
@@ -1322,7 +1160,6 @@ export function initOrbitHero({
   focusToggleCover.addEventListener('click', () => { if (focusedIdx >= 0) focusCoverOpen = !focusCoverOpen; });
 
   ctaLink.addEventListener('click', handleEnterWorkspace);
-  tryWorkspaceLink.addEventListener('click', handleEnterWorkspace);
 
   acctBtn.addEventListener('click', event => {
     event.stopPropagation();
