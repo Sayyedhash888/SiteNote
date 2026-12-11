@@ -261,6 +261,14 @@
     @keyframes sn-caption-in { from { opacity: 0; transform: translateY(5px); } to { opacity: 1; transform: translateY(0); } }
     .sn-retry { margin: .75em 0 0; font-size: 13px; color: var(--sn-muted); }
     .sn-retry a { color: var(--sn-cobalt); }
+    #workspace-boot:not([hidden]) {
+      position: fixed; inset: 0; z-index: 1000;
+      display: grid; place-content: center; justify-items: center; gap: .8rem;
+      padding: 1.5rem; text-align: center; background: #edebe6; color: #141414;
+      font: 15px/1.5 system-ui, sans-serif;
+    }
+    #workspace-boot p { margin: 0; }
+    #workspace-boot a { color: #1f3fb0; padding: .5rem; }
     #app { display: contents; }
     #app[inert]:not(.sn-reveal), #app[inert]:not(.sn-reveal) dialog, #app[inert]:not(.sn-reveal) dialog::backdrop { visibility: hidden; }
     @media (prefers-reduced-motion: reduce) { .sn-caption-mask p { animation: none; } }
@@ -390,6 +398,10 @@
       <p class="sn-retry" hidden>SiteNote is taking longer to open. <a href="">Reload to try again</a></p>
     </div>
   </div>
+  <div id="workspace-boot" hidden>
+    <p role="status">Opening Workspace…</p>
+    <a href="" hidden>Try again</a>
+  </div>
   <noscript><p>Enable JavaScript and reload to open SiteNote.</p></noscript>
   <script id="sn-boot-js">
     (() => {
@@ -403,6 +415,35 @@
         document.addEventListener('DOMContentLoaded', () => {
           document.getElementById('app')?.removeAttribute('inert');
         }, { once: true });
+        if (/^\/workspace\/?$/.test(location.pathname) ||
+            (['/', '/index.html'].includes(location.pathname) && query.has('workspace'))) {
+          const status = document.getElementById('workspace-boot');
+          const message = status.querySelector('[role="status"]');
+          const retry = status.querySelector('a');
+          const show = () => { status.hidden = false; };
+          const showTimer = setTimeout(show, 450);
+          const slowTimer = setTimeout(() => {
+            message.textContent = 'Workspace is taking longer to open.';
+            retry.hidden = false;
+            show();
+          }, 12000);
+          function showError() {
+            clearTimeout(showTimer);
+            clearTimeout(slowTimer);
+            message.textContent = 'Could not open Workspace.';
+            retry.hidden = false;
+            show();
+          }
+          function finish() {
+            clearTimeout(showTimer);
+            clearTimeout(slowTimer);
+            removeEventListener('sitenote:boot-error', showError);
+            delete window.__sitenoteReady;
+            status.remove();
+          }
+          window.__sitenoteReady = finish;
+          addEventListener('sitenote:boot-error', showError);
+        }
         return;
       }
       overlay.hidden = false;

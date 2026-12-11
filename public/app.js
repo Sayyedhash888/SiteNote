@@ -2496,6 +2496,8 @@ async function showHome() {
       });
     }
     if (!openCreateForm) shelfController?.mount();
+    // The Workspace shell is usable before the notebook request finishes.
+    window.__sitenoteReady?.();
   } else {
     const { initOrbitHero } = await orbitHeroModule;
     shelfController?.unmount();
