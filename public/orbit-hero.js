@@ -838,7 +838,9 @@ export function initOrbitHero({
           const x = focusBox.left + focusBox.width / 2 + (focusCoverOpen ? BW * fs * .44 : 0);
           return { x, y: focusBox.top + focusBox.height / 2, z: 32, rx: 0, ry: 0, rz: 0, s: fs, o: 1, open: focusCoverOpen ? .92 : .06 };
         }
-        const fs = Math.min(1.6, (0.56 * H) / BH);
+        // Leave a real gutter before the details, even just above the phone breakpoint.
+        const spreadRoom = (0.57 * W - 45) / (2.15 * BW);
+        const fs = Math.min(1.6, (0.56 * H) / BH, spreadRoom);
         const fx = Math.max(BW * fs * 1.5 + 30, 0.53 * W - (BW * fs) / 2 - 24);
         return { x: fx, y: 0.5 * H, z: 120, rx: 2, ry: -12, rz: 0, s: fs, o: 1, open: focusCoverOpen ? 0.92 : 0.06 };
       }
