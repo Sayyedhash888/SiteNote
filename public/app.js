@@ -2489,8 +2489,18 @@ async function showHome() {
       const backBtn = $('workspace-back-shelf');
       if (backBtn) {
         backBtn.onclick = () => {
+          if (legacyLibrary) {
+            location.assign('/workspace');
+            return;
+          }
+          const url = new URL(location.href);
+          if (url.searchParams.has('create')) {
+            url.searchParams.delete('create');
+            history.replaceState(history.state, '', url);
+          }
           document.body.classList.remove('workspace-open');
           shelfController?.mount();
+          $('shelf-workspace-btn').focus({ preventScroll: true });
         };
       }
       void notebookInitialization.then(library => {

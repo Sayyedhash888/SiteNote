@@ -56,6 +56,17 @@ class WorkspaceTests(unittest.TestCase):
         self.page.locator("#shelf-workspace-btn").tap()
         expect(self.page.locator("#name")).to_be_focused()
 
+    def test_back_from_create_returns_to_the_workspace_and_stays_there(self):
+        self.page.goto(self.origin + "/workspace?create=1")
+        expect(self.page.locator("#name")).to_be_visible()
+        self.page.get_by_role("button", name="Back to Workspace").tap()
+        expect(self.page).to_have_url(self.origin + "/workspace")
+        expect(self.page.locator("#shelf-root")).to_be_visible()
+        expect(self.page.locator("#shelf-workspace-btn")).to_be_focused()
+        self.page.reload()
+        expect(self.page.locator("#shelf-root")).to_be_visible()
+        expect(self.page.locator("#name")).to_be_hidden()
+
     def test_auth_delay_shows_workspace_feedback(self):
         self.check_slow_workspace("**/api/auth/config")
 
