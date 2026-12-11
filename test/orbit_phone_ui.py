@@ -157,6 +157,21 @@ class OrbitPhoneTests(unittest.TestCase):
                 self.assertTrue(all(count == 10 and not translucent and not crossed
                                     for count, translucent, crossed in frames), frames)
 
+    def test_home_above_fold_explains_and_opens_a_sample_review(self):
+        page = self.browser.new_page(viewport={"width": 320, "height": 568}, is_mobile=True, has_touch=True)
+        self.addCleanup(page.close)
+        page.route("https://fonts.googleapis.com/**", lambda route: route.abort())
+        page.goto(self.origin + "/?homeMode=orbit")
+        expect(page.get_by_text("Mark a page, compare the fix, and approve it in the same notebook.")).to_be_visible()
+        demo = page.get_by_role("link", name="See a demo")
+        enter = page.get_by_role("link", name="Enter Workspace")
+        for link in (demo, enter):
+            rect = link.bounding_box()
+            self.assertLess(rect["y"] + rect["height"], 568)
+        demo.tap()
+        expect(page).to_have_url(self.origin + "/workspace?demo=oakhaven-law")
+        expect(page.get_by_role("heading", name="Oakhaven Law")).to_be_visible()
+
     def test_primary_surfaces_keep_the_same_left_aligned_brand(self):
         page = self.browser.new_page(viewport={"width": 390, "height": 780}, is_mobile=True, has_touch=True)
         self.addCleanup(page.close)
