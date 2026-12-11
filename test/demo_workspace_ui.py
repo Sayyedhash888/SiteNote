@@ -98,6 +98,22 @@ class DemoWorkspaceTests(unittest.TestCase):
                 expect(page.locator("#shelf-root")).to_be_visible()
                 expect(page.locator("#sample")).to_have_count(0)
 
+    def test_demo_filters_describe_the_examples_not_product_modes(self):
+        page = self.browser.new_page(reduced_motion="reduce")
+        self.addCleanup(page.close)
+        page.route("https://fonts.googleapis.com/**", lambda route: route.abort())
+        page.goto(self.origin + "/?homeMode=orbit")
+        filters = page.get_by_role("group", name="Filter demo examples")
+        self.assertEqual(filters.get_by_role("button").all_text_contents(),
+                         ["Clients", "Solo", "With an agent", "UI audits"])
+        agent = filters.get_by_role("button", name="With an agent")
+        agent.click()
+        expect(agent).to_have_attribute("aria-pressed", "true")
+        expect(page.locator("#orbit-stage .book[aria-label^=Vespera]")).to_have_css("opacity", "1")
+        expect(page.locator("#orbit-stage .book[aria-label^=Oakhaven]")).to_have_css("opacity", "0")
+        agent.click()
+        expect(page.locator("#orbit-stage .book[aria-label^=Oakhaven]")).to_have_css("opacity", "1")
+
     def test_sample_does_not_replace_other_routes_or_genuine_notebooks(self):
         page = self.browser.new_page(reduced_motion="reduce")
         self.addCleanup(page.close)
