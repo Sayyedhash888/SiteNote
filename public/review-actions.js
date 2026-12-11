@@ -10,6 +10,21 @@ function resetFile() {
   $('crop-image').removeAttribute('src');
   $('crop-panel').hidden = true;
 }
+function syncActionCapture() {
+  if (!action || !captureAction(action.type)) return;
+  const readiness = !preview.isReady() ? 'opening' : preview.canSnapshot() ? 'connected' :
+    screenshots.canCapturePreview() ? 'tab' : 'unavailable';
+  $('capture-preview-button').hidden = readiness === 'opening' || readiness === 'unavailable';
+  if (action.captureReadiness === readiness) return;
+  action.captureReadiness = readiness;
+  // Do not replace crop or confirmed-retry instructions when the preview reconnects.
+  if (action.capturing || action.restoring || action.retryDraft || candidate || fileUrl || saving) return;
+  changeText($('capture-hint'), readiness === 'opening' ? 'The preview is not ready to capture.' :
+    readiness === 'connected' ? 'Capture the visible preview without sharing your screen.' :
+    readiness === 'tab' ? 'For Capture preview, choose This Tab when your browser asks.' :
+    action.type === 'fixed' ? 'This browser cannot capture this preview. An after snapshot is required to save the fix.' :
+    'This browser cannot capture this preview.');
+}
 function closeDialog() {
   if (!saving) noteDialog.close();
 }
@@ -62,17 +77,12 @@ async function openAction(type, note, opener, { onDecision } = {}) {
   $('feedback').value = fromDraft?.feedback || '';
   $('feedback').removeAttribute('aria-invalid');
   showActionError('');
-  const captureButton = $('capture-preview-button');
-  captureButton.hidden = !preview.isReady() || (!preview.canSnapshot() && !screenshots.canCapturePreview());
-  captureButton.disabled = false;
-  $('capture-hint').textContent = !preview.isReady() ? 'The preview is not ready to capture.' :
-    captureButton.hidden ? (type === 'fixed' ? 'This browser cannot capture this preview. An after snapshot is required to save the fix.' :
-      'This browser cannot capture this preview.') : preview.canSnapshot() ?
-      'Capture the visible preview without sharing your screen.' : 'For Capture preview, choose This Tab when your browser asks.';
+  $('capture-preview-button').disabled = false;
   $('confirm-crop').checked = false;
   resetFile();
   candidate = null;
   $('capture-result').hidden = true;
+  syncActionCapture();
   const current = action;
   if (type === 'fixed' && fromDraft?.snapshot && fromDraft.version === note.version) {
     current.restoring = true;

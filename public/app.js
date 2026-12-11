@@ -1493,6 +1493,7 @@ function renderPreviewStatus() {
         'Share this tab to capture the marked view.' :
         'This browser can save marks, but cannot take a page snapshot of this Live URL.');
   if ($('owner-settings-dialog').open) updateSettingsContext();
+  if ($('action-dialog').open) syncActionCapture();
 }
 
 

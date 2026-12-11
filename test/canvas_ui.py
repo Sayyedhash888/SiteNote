@@ -505,6 +505,49 @@ class CanvasReviewTest(unittest.TestCase):
         self.assertGreater(confirmed["after"]["bytes"], 0)
         self.assertNotEqual(confirmed["after"]["id"], before["id"])
 
+    def test_mark_fixed_dialog_updates_when_supported_preview_connects(self):
+        self.notebook("live_url", "flight_deck")
+        phone = self.browser.new_page(viewport={"width":390,"height":780}, is_mobile=True, has_touch=True)
+        self.addCleanup(phone.close)
+        phone.add_init_script("Object.defineProperty(navigator.mediaDevices,'getDisplayMedia',{value:undefined})")
+        widget = self.origin + "/sitenote-widget.js"
+        bundle = phone.request.get(widget).body()
+        phone.route(widget, lambda route: route.fulfill(content_type="text/javascript", body=bundle))
+        held = []
+        stage = 'plain'
+        def serve(route):
+            if stage == 'delayed':
+                held.append(route)
+                return
+            route.fulfill(content_type="text/html", body="<h1>Canvas preview fixture</h1>")
+        phone.route("https://example.com/example", serve)
+        self.open_party("owner", phone)
+        self.tool(phone, "draw")
+        self.drag(phone, 60, 90, 145, 130)
+        phone.locator("#client-batch-share").tap()
+        expect(phone.locator("#notes-count")).to_have_text("1")
+        phone.locator("#browse").tap()
+        stage = 'delayed'
+        with phone.expect_request("https://example.com/example"):
+            phone.get_by_role("button", name="Reload preview").tap()
+        phone.locator("#toggle-notes").tap()
+        phone.get_by_role("button",name="Mark fixed").tap()
+        expect(phone.locator("#capture-preview-button")).to_be_hidden()
+        expect(phone.locator("#confirm-action")).to_be_disabled()
+        expect(phone.locator("#capture-hint")).to_contain_text("not ready")
+        held.pop().fulfill(content_type="text/html", body=f'<body style="background:#daf2dc"><h1>Canvas preview fixture</h1><script src="{widget}" data-preview-capture></script>')
+        expect(phone.locator("#live-capture-hint")).to_contain_text("Page capture is connected")
+        expect(phone.locator("#action-dialog")).to_be_visible()
+        expect(phone.locator("#capture-preview-button")).to_be_visible(timeout=2500)
+        phone.locator("#capture-preview-button").tap()
+        expect(phone.locator("#capture-result")).to_be_visible()
+        phone.locator("#confirm-crop").check()
+        phone.locator("#confirm-action").tap()
+        expect(phone.locator("#action-dialog")).to_be_hidden()
+        note,=self.notes()
+        self.assertEqual(note["status"],"fixed")
+        self.assertGreater(note["after"]["bytes"],0)
+
     def test_mobile_developer_dock_and_automatic_staging_snapshot(self):
         self.notebook("live_url")
         owner = self.browser.new_page(viewport={"width": 390, "height": 780}, has_touch=True, is_mobile=True)
