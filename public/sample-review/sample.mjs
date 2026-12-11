@@ -14,11 +14,28 @@ if (book) {
   byId('scene').append(fixture.content.cloneNode(true));
   const plate = byId('example');
   plate.dataset.book = book.id;
-  byId('compare').addEventListener('click', () => {
+  const compare = byId('compare');
+  const back = byId('back-to-compare');
+  const detail = plate.querySelector('[data-comparison-detail]');
+  detail.tabIndex = -1;
+  detail.setAttribute('aria-describedby', 'note-title change-status');
+
+  function focusInView(target, block) {
+    target.focus({ preventScroll: true });
+    target.scrollIntoView({ block, behavior: 'instant' });
+  }
+
+  back.addEventListener('click', () => focusInView(compare, 'center'));
+  compare.addEventListener('click', () => {
     const changed = plate.classList.toggle('suggested');
-    byId('compare').textContent = changed ? 'Show original' : 'Show suggested change';
+    compare.textContent = changed ? 'Show original' : 'Show suggested change';
     byId('version').textContent = changed ? 'Suggested' : 'Original';
     byId('change-status').textContent = changed ? fixture.dataset.change : 'Showing the original example.';
+    const { top, bottom } = detail.getBoundingClientRect();
+    if (top < 0 || bottom > document.documentElement.clientHeight) {
+      back.hidden = false;
+      focusInView(detail, 'start');
+    }
   });
   byId('sample').hidden = false;
   byId('fallback').hidden = true;
