@@ -220,7 +220,7 @@ export function initOrbitHero({
   function measure() {
     W = window.innerWidth;
     H = window.innerHeight;
-    const probe = books[0]?.el;
+    const probe = books.find(book => !book.el.hidden)?.el;
     if (probe) {
       // Transforms vary by cover, orbit phase and focus; they are not layout measurements.
       if (probe.offsetWidth > 0) BW = probe.offsetWidth;
@@ -442,6 +442,15 @@ export function initOrbitHero({
 
   function activeBooksList() {
     return order.filter(idx => isMatch(books[idx].data));
+  }
+
+  function displayedBooksList() {
+    const matches = activeBooksList();
+    const phoneLimit = 6;
+    if (!phoneDeck || matches.length <= phoneLimit) return matches;
+    // Sample the whole matching order, while keeping every title searchable.
+    return Array.from({ length: phoneLimit }, (_, slot) =>
+      matches[Math.round(slot * (matches.length - 1) / (phoneLimit - 1))]);
   }
 
   function activateBook(idx, launcher = books[idx]?.el) {
@@ -816,7 +825,6 @@ export function initOrbitHero({
 
   function computeTarget(i, activeList) {
     const b = books[i];
-    const match = isMatch(b.data);
     const activeSlot = activeList.indexOf(i);
     const totalActive = Math.max(1, activeList.length);
 
@@ -884,7 +892,7 @@ export function initOrbitHero({
     }
 
     // Filtered out
-    if (!match) {
+    if (activeSlot < 0) {
       return {
         x: b.p.x,
         y: H + BH * 1.4,
@@ -1009,7 +1017,7 @@ export function initOrbitHero({
       if (Math.abs(phaseV) < .00001) phaseV = 0;
     }
 
-    const activeList = activeBooksList();
+    const activeList = displayedBooksList();
     // A phone rotation moves the entire rail. Re-anchor it before the next paint
     // rather than animating the old rail through the newly laid out hero.
     const snapDeck = phoneDeckDirty && focusedIdx < 0 && grabbedIdx < 0 && !onboardingOpen && !navigating;
@@ -1021,10 +1029,20 @@ export function initOrbitHero({
 
     for (let i = 0; i < books.length; i++) {
       const b = books[i];
+      const hidden = !!phoneDeck && !activeList.includes(i) && i !== focusedIdx && i !== grabbedIdx;
+      const newlyVisible = b.el.hidden && !hidden;
+      if (b.el.hidden !== hidden) b.el.hidden = b.shadow.hidden = hidden;
+      if (hidden) {
+        if (hoveredIdx === i) {
+          hoveredIdx = -1;
+          tooltip.classList.remove('is-visible');
+        }
+        continue;
+      }
       const target = computeTarget(i, activeList);
-      if (reduce || firstPaint || snapDeck) {
+      if (reduce || firstPaint || snapDeck || newlyVisible) {
         for (const key of SPRING_KEYS) {
-          if (reduce || firstPaint || key !== 'o') b.p[key] = target[key];
+          if (reduce || firstPaint || newlyVisible || key !== 'o') b.p[key] = target[key];
           b.v[key] = 0;
         }
       }

@@ -207,7 +207,7 @@ class OrbitPhoneTests(unittest.TestCase):
                   window.coverFrames = [];
                   function sample() {
                     const hero = document.querySelector('.orbit-hero-inner').getBoundingClientRect();
-                    const books = [...document.querySelectorAll('#orbit-stage .book')]
+                    const books = [...document.querySelectorAll('#orbit-stage .book:not([hidden])')]
                       .filter(book => getComputedStyle(book).visibility === 'visible');
                     const crossHero = books.some(book => {
                       const r = book.getBoundingClientRect();
@@ -224,7 +224,8 @@ class OrbitPhoneTests(unittest.TestCase):
                 page.wait_for_function("() => window.coverFrames?.length === 12")
                 frames = [f for f in page.evaluate("window.coverFrames") if f[0]]
                 self.assertTrue(frames)
-                self.assertTrue(all(count == 10 and not translucent and not crossed
+                expected = 6 if width < 600 else 10
+                self.assertTrue(all(count == expected and not translucent and not crossed
                                     for count, translucent, crossed in frames), frames)
 
     def test_touch_hides_the_keyboard_hint_but_desktop_slash_still_works(self):
@@ -243,6 +244,31 @@ class OrbitPhoneTests(unittest.TestCase):
                     expect(hint).to_be_visible()
                     page.keyboard.press("/")
                     expect(page.get_by_role("searchbox")).to_be_focused()
+
+    def test_phone_deck_shows_six_without_losing_the_other_titles(self):
+        page = self.browser.new_page(viewport={"width": 390, "height": 780}, is_mobile=True, has_touch=True,
+                                     reduced_motion="reduce")
+        self.addCleanup(page.close)
+        page.route("https://fonts.googleapis.com/**", lambda route: route.abort())
+        page.goto(self.origin + "/?homeMode=orbit")
+        display = page.locator("#orbit-stage .book:not([hidden])")
+        for width, height in ((390, 780), (844, 390), (390, 780)):
+            page.set_viewport_size({"width": width, "height": height})
+            expect(display).to_have_count(6)
+        page.get_by_role("button", name="Grid", exact=True).tap()
+        expect(display).to_have_count(6)
+        page.get_by_role("button", name="Orbit", exact=True).tap()
+        omitted = page.locator("#orbit-stage .book[hidden]").first.get_attribute("aria-label").split(" (")[0]
+        page.get_by_role("button", name="Browse notebook titles").tap()
+        choices = page.locator("#orbit-search-results button")
+        expect(choices).to_have_count(10)
+        choices.filter(has_text=omitted).tap()
+        expect(page.get_by_role("dialog", name=omitted)).to_be_visible()
+        expect(display.filter(has=page.get_by_role("heading", name=omitted, exact=True)).first).to_be_visible()
+        page.get_by_role("button", name="Close focus view").tap()
+        expect(display).to_have_count(6)
+        page.set_viewport_size({"width": 1280, "height": 900})
+        expect(display).to_have_count(10)
 
     def test_phone_can_browse_all_titles_without_reading_the_small_covers(self):
         page = self.browser.new_page(viewport={"width": 390, "height": 780}, is_mobile=True, has_touch=True)
@@ -617,7 +643,7 @@ class OrbitPhoneTests(unittest.TestCase):
         # Convey depth without showing one cover through another.
         expect(page.locator("#orbit-stage .book")).not_to_have_count(0)
         page.wait_for_function(
-            "() => [...document.querySelectorAll('#orbit-stage .book')]"
+            "() => [...document.querySelectorAll('#orbit-stage .book:not([hidden])')]"
             ".every(book => getComputedStyle(book).opacity === '1')"
         )
 
@@ -642,7 +668,7 @@ class OrbitPhoneTests(unittest.TestCase):
 
     def assert_deck_clear(self, page):
         result = page.evaluate("""async () => {
-          const books = [...document.querySelectorAll('#orbit-stage .book')];
+          const books = [...document.querySelectorAll('#orbit-stage .book:not([hidden])')];
           const controls = ['.orbit-wordmark', '.orbit-search-pill', '.orbit-acct-btn',
             '.orbit-headline', '.orbit-cta', '.orbit-filters', '.orbit-layout-actions'];
           const overlap = (a, b) => Math.min(a.right, b.right) - Math.max(a.left, b.left) > 3 &&
