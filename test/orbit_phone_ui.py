@@ -311,6 +311,26 @@ class OrbitPhoneTests(unittest.TestCase):
         page.locator("#sn-boot").wait_for(state="hidden")
         expect(page.get_by_role("link", name="Enter Workspace")).to_be_visible()
 
+    def test_small_phone_keeps_open_book_actions_outside_the_scroll_area(self):
+        page = self.browser.new_page(viewport={"width": 320, "height": 568}, is_mobile=True,
+                                     has_touch=True, reduced_motion="reduce")
+        self.addCleanup(page.close)
+        page.route("https://fonts.googleapis.com/**", lambda route: route.abort())
+        page.goto(self.origin + "/?homeMode=orbit")
+        page.get_by_role("searchbox").fill("Oakhaven")
+        page.locator("#orbit-search-results button").filter(has_text="Oakhaven Law").tap()
+        details = page.get_by_role("region", name="Notebook details")
+        toggle = page.get_by_role("button", name="Toggle Cover")
+        sample = page.get_by_role("link", name="Try in Workspace")
+        for action in (toggle, sample):
+            rect = action.bounding_box()
+            self.assertGreaterEqual(rect["y"], details.bounding_box()["y"] + details.bounding_box()["height"] - 1)
+            self.assertLess(rect["y"] + rect["height"], page.locator(".orbit-focus-nav").bounding_box()["y"])
+        toggle.tap()
+        expect(sample).to_be_visible()
+        sample.tap()
+        expect(page.get_by_role("heading", name="Oakhaven Law")).to_be_visible()
+
     def test_opened_book_fits_narrow_preview_without_covering_controls(self):
         page = self.browser.new_page(viewport={"width": 390, "height": 780}, is_mobile=True, has_touch=True)
         page.route("https://fonts.googleapis.com/**", lambda route: route.abort())
