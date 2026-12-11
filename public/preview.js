@@ -340,7 +340,10 @@ function createPreview({ changed, moved, resized, notify, health, editingText, l
     if (!url || event.source !== frame.contentWindow || !event.data) return;
     if (!relayed) {
       if (event.origin !== stagingOrigin) return;
-      if (event.data.type === 'sitenote:preview-capture-ready') stagingCapture = true;
+      if (event.data.type === 'sitenote:preview-capture-ready' && !stagingCapture) {
+        stagingCapture = true;
+        health();
+      }
       if (event.data.type === 'sitenote:preview-view' && event.data.generation === watchGeneration) {
         const { page: route, x, y, nestedScroll } = event.data;
         if (typeof route !== 'string' || route.length > 1024 || !/^\/(?![\/\\])[^\s?\\]*$/.test(route) ||

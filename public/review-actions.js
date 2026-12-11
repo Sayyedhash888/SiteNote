@@ -65,8 +65,10 @@ async function openAction(type, note, opener, { onDecision } = {}) {
   const captureButton = $('capture-preview-button');
   captureButton.hidden = !preview.isReady() || (!preview.canSnapshot() && !screenshots.canCapturePreview());
   captureButton.disabled = false;
-  $('capture-hint').textContent = captureButton.hidden ? 'Choose an existing screenshot and crop it here.' : state.local ?
-    'Capture the visible preview or choose an existing screenshot.' : 'For Capture preview, choose This Tab when your browser asks.';
+  $('capture-hint').textContent = !preview.isReady() ? 'The preview is not ready to capture.' :
+    captureButton.hidden ? (type === 'fixed' ? 'This browser cannot capture this preview. An after snapshot is required to save the fix.' :
+      'This browser cannot capture this preview.') : preview.canSnapshot() ?
+      'Capture the visible preview without sharing your screen.' : 'For Capture preview, choose This Tab when your browser asks.';
   $('confirm-crop').checked = false;
   resetFile();
   candidate = null;

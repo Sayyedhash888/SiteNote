@@ -13,7 +13,7 @@ from playwright.sync_api import expect, sync_playwright
 class CanvasReviewTest(unittest.TestCase):
     def setUp(self):
         self.origin = os.getenv("SITENOTE_TEST_ORIGIN", "http://127.0.0.1:8787")
-        self.browser = self.enterContext(sync_playwright()).chromium.launch()
+        self.browser = self.enterContext(sync_playwright()).chromium.launch(executable_path=os.getenv("SITENOTE_TEST_CHROMIUM"))
         self.addCleanup(self.browser.close)
         self.owner = self.browser.new_page(viewport={"width": 1340, "height": 900})
         self.client = self.browser.new_page(viewport={"width": 1060, "height": 820})
@@ -419,6 +419,91 @@ class CanvasReviewTest(unittest.TestCase):
         expect(self.owner.get_by_role("dialog", name="Saved markup")
                .get_by_role("img", name="Drawing saved with this note")).to_be_visible()
         self.assertEqual(self.errors, [])
+
+    def test_mobile_slate_plain_url_keeps_sketch_without_offering_impossible_capture(self):
+        self.notebook("live_url", "flight_deck")
+        phone = self.browser.new_page(viewport={"width": 390, "height": 780}, has_touch=True, is_mobile=True)
+        self.addCleanup(phone.close)
+        phone.add_init_script("Object.defineProperty(navigator.mediaDevices,'getDisplayMedia',{value:undefined})")
+        phone.route("https://example.com/example", lambda route: route.fulfill(
+            content_type="text/html", body="<h1>Canvas preview fixture</h1>"))
+        self.open_party("owner", phone)
+        expect(phone.locator("#role-label")).to_have_text("Slate")
+        self.tool(phone, "draw")
+        box = phone.locator(".shape-canvas").bounding_box()
+        cdp = phone.context.new_cdp_session(phone)
+        for kind, points in (("touchStart", [(60, 90)]), ("touchMove", [(110, 120)]),
+                             ("touchMove", [(145, 130)]), ("touchEnd", [])):
+            cdp.send("Input.dispatchTouchEvent", {"type": kind, "touchPoints": [
+                {"x": box["x"] + x, "y": box["y"] + y} for x, y in points]})
+        with phone.expect_response(lambda r: r.request.method == "POST" and r.url.endswith("/notes")) as saved:
+            phone.locator("#client-batch-share").tap()
+        self.assertTrue(saved.value.ok, saved.value.status)
+        expect(phone.locator("#client-batch-message")).to_contain_text("without a page snapshot")
+        expect(phone.get_by_role("button", name="Retry capture")).to_be_hidden()
+        note, = self.notes()
+        self.assertTrue(note["hasCanvasSketch"])
+        self.assertIsNone(note.get("before"))
+        phone.reload(wait_until="networkidle")
+        phone.locator("#toggle-notes").tap()
+        phone.get_by_role("button", name="View markup").tap()
+        dialog = phone.get_by_role("dialog", name="Saved markup")
+        expect(dialog.get_by_role("img", name="Drawing saved with this note")).to_be_visible()
+        expect(dialog.get_by_text("No snapshot was saved for this view.")).to_be_visible()
+        phone.keyboard.press("Escape")
+        phone.get_by_role("button", name="Mark fixed").tap()
+        expect(phone.locator("#capture-hint")).to_contain_text("cannot capture this preview")
+        expect(phone.locator("#capture-preview-button")).to_be_hidden()
+        expect(phone.locator("#confirm-action")).to_be_disabled()
+        self.assertEqual(self.notes()[0]["status"], "open")
+
+    def test_mobile_slate_retry_uses_ready_page_capture_without_tab_sharing(self):
+        self.notebook("live_url", "flight_deck")
+        phone = self.browser.new_page(viewport={"width": 390, "height": 780}, has_touch=True, is_mobile=True)
+        self.addCleanup(phone.close)
+        phone.add_init_script("Object.defineProperty(navigator.mediaDevices,'getDisplayMedia',{value:undefined})")
+        widget = self.origin + "/sitenote-widget.js"
+        bundle = phone.request.get(widget).body()
+        phone.route(widget, lambda route: route.fulfill(content_type="text/javascript", body=bundle))
+        # Fail the first render at the helper boundary; subsequent requests use the actual widget.
+        fixture = """<!doctype html><body style="background:#daf2dc"><h1>Canvas preview fixture</h1>
+            <script>let failOnce = true; addEventListener('message', e => {
+              if (failOnce && e.source === parent && e.data?.type === 'sitenote:preview-snapshot') {
+                failOnce = false; e.stopImmediatePropagation();
+                parent.postMessage({type:'sitenote:preview-snapshot-result',id:e.data.id}, e.origin);
+              }
+            }, true);</script>""" + f'<script src="{widget}" data-preview-capture></script>'
+        phone.route("https://example.com/example", lambda route: route.fulfill(content_type="text/html", body=fixture))
+        self.open_party("owner", phone)
+        self.tool(phone, "draw")
+        self.drag(phone, 60, 90, 145, 130)
+        phone.locator("#client-batch-share").tap()
+        retry = phone.get_by_role("button", name="Retry capture")
+        expect(retry).to_be_visible()
+        before_retry, = self.notes()
+        self.assertIsNone(before_retry.get("before"))
+        with phone.expect_response(lambda r: r.request.method == "POST" and r.url.endswith("/before"), timeout=10000) as saved:
+            retry.tap()
+        self.assertTrue(saved.value.ok, saved.value.status)
+        expect(retry).to_be_hidden()
+        note, = self.notes()
+        self.assertEqual(note["id"], before_retry["id"])
+        expect(phone.locator("#live-capture-hint")).to_contain_text("Page capture is connected")
+        before = note["before"]
+        self.assertGreater(before["bytes"], 0)
+        phone.locator("#browse").tap()
+        phone.frame_locator("#preview").locator("body").evaluate("el => el.style.background = '#f2cccd'")
+        phone.locator("#toggle-notes").tap()
+        phone.get_by_role("button", name="Mark fixed").tap()
+        phone.locator("#capture-preview-button").tap()
+        phone.locator("#confirm-crop").check()
+        phone.locator("#confirm-action").tap()
+        expect(phone.locator("#action-dialog")).to_be_hidden()
+        confirmed, = self.notes()
+        self.assertEqual(confirmed["status"], "fixed")
+        self.assertEqual(confirmed["before"]["id"], before["id"])
+        self.assertGreater(confirmed["after"]["bytes"], 0)
+        self.assertNotEqual(confirmed["after"]["id"], before["id"])
 
     def test_mobile_developer_dock_and_automatic_staging_snapshot(self):
         self.notebook("live_url")

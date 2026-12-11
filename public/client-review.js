@@ -1,6 +1,6 @@
 function createClientReview({ preview, send, storage, saved, onUnavailable, author, capturePreview, composite,
   getRoute, getCanvas, getText, clearText, label, managed, pinFor, notify, attachBefore, stopCapture,
-  pendingChanged = () => {}, draftChanged = () => {}, trackView, persistent = true }) {
+  pendingChanged = () => {}, draftChanged = () => {}, trackView, canRetryCapture = () => false, persistent = true }) {
   const $ = id => document.getElementById(id);
   const queue = new Map();
   let namespace, draftRoute, stopped, committing, drainPromise, recovered, statusTimer, status, warning = false;
@@ -26,18 +26,20 @@ function createClientReview({ preview, send, storage, saved, onUnavailable, auth
     draftChanged(active && !stopped);
     const failed = [...queue.values()].find(entry => entry.failed);
     const captured = preview.capturedView?.();
+    const retryable = !!captureRetry?.note && captureRetry.key === preview.clientView().key && canRetryCapture();
     $('client-batch').hidden = stopped || !(active || status || queue.size || committing || captured);
     $('client-batch').dataset.phase = phase;
     const message = committing ? 'Preparing note…' : failed ? failed.blocked || 'Couldn’t share note. Retry when connected.' :
       active ? (recovered ? 'Recovered unsaved draft' : 'Draft · Only you can see this') :
-        queue.size ? 'Saving note…' : captureRetry?.note ? 'Note saved with its markup. You can retry capture.' :
+        queue.size ? 'Saving note…' : captureRetry?.note ? (retryable ?
+          'Note saved without a page snapshot. You can retry capture.' : 'Note saved without a page snapshot.') :
           captured ? 'Choose Browse to return to the live page.' : status || '';
     if (message !== lastMessage) {
       $('client-batch-message').textContent = message;
       lastMessage = message;
     }
     retry.hidden = !failed || !!failed.blocked;
-    retryCapture.hidden = !captureRetry?.note;
+    retryCapture.hidden = !retryable;
     retryCapture.disabled = !!committing;
     recover.hidden = dismiss.hidden = !failed?.blocked;
     recover.disabled = active || !!committing || restoring;
@@ -126,8 +128,8 @@ function createClientReview({ preview, send, storage, saved, onUnavailable, auth
     } catch {}
     try { await (await storage).storePendingCommit(namespace, entry, remove); } catch {}
   }
-  function savedStatus() {
-    status = label();
+  function savedStatus(withSnapshot = true) {
+    status = withSnapshot ? label() : label() + ' without a page snapshot.';
     clearTimeout(statusTimer);
     statusTimer = setTimeout(() => { status = undefined; paint(); }, 2500);
   }
@@ -151,7 +153,7 @@ function createClientReview({ preview, send, storage, saved, onUnavailable, auth
             if (captureRetry?.id === entry.id) captureRetry.note = result.note;
             saved(result.note);
             pendingChanged();
-            savedStatus();
+            savedStatus(!!entry.body.snapshot);
             break;
           } catch (error) {
             entry.failed = true;
@@ -207,19 +209,19 @@ function createClientReview({ preview, send, storage, saved, onUnavailable, auth
       (firstShape ? [firstShape.x, firstShape.y].map(n => Math.max(0, Math.min(100, n))) : [50, 50]);
     committing = (async () => {
       let tracked = false;
-      async function prepareEvidence(tabOnly = false) {
-        const source = (!tabOnly && chosen) || (viewport.width && viewport.height && await capturePreview(viewport, position, tabOnly));
+      async function prepareEvidence(isRetry = false) {
+        const source = (!isRetry && chosen) || (viewport.width && viewport.height && await capturePreview(viewport, position, isRetry));
         try {
           const live = preview.clientView();
           const tabCapture = typeof source?.close === 'function' && preview.isDirect?.() && !current.scroll && !live.scroll;
           const sameView = live.key === current.key || (tabCapture && live.generation === current.generation && getRoute() === route &&
             Math.abs(live.viewport.width - viewport.width) <= viewport.width * .03 &&
             Math.abs(live.viewport.height - viewport.height) <= viewport.height * .1);
-          if (!source || ((!chosen || tabOnly) && !sameView)) return;
-          if (!chosen && !tabOnly && hasMarks) {
+          if (!source || ((!chosen || isRetry) && !sameView)) return;
+          if (!chosen && !isRetry && hasMarks) {
             try { tracked = await trackView?.(source, body, canvas.ops, live, position); } catch { /* Evidence can still be saved. */ }
           }
-          const cropped = !tabOnly && chosen && !hasMarks && imageViewport;
+          const cropped = !isRetry && chosen && !hasMarks && imageViewport;
           const image = cropped ? source : await composite(source, canvas, data, managed());
           return { image, snapshot: await (await storage).prepareSnapshot(image, managed(), persistent),
             viewport: cropped ? imageViewport : tabCapture ? live.viewport : viewport, patch: image.visual_patch };
@@ -388,7 +390,7 @@ function createClientReview({ preview, send, storage, saved, onUnavailable, auth
   retry.onclick = () => void drain();
   retryCapture.onclick = async () => {
     const retry = captureRetry;
-    if (!retry?.note || committing || retry.key !== preview.clientView().key) {
+    if (!retry?.note || committing || !canRetryCapture() || retry.key !== preview.clientView().key) {
       notify('Return to the original view to capture this note.');
       return;
     }

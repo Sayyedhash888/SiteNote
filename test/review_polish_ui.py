@@ -24,10 +24,15 @@ class ReviewPolishTests(unittest.TestCase):
         self.browser = playwright.chromium.launch(executable_path=os.getenv("SITENOTE_TEST_CHROMIUM"))
         self.addCleanup(self.browser.close)
 
-    def enter_review(self, *, mode="client", actor="owner", phone=True, width=390):
+    def enter_review(self, *, mode="client", actor="owner", phone=True, width=390, no_capture=False):
         page = self.browser.new_page(is_mobile=phone, has_touch=phone,
             viewport={"width": width if phone else 1440, "height": 780 if phone else 900})
         self.addCleanup(page.close)
+        if no_capture:
+            page.add_init_script("""if (navigator.mediaDevices) {
+                Object.defineProperty(navigator.mediaDevices, 'getDisplayMedia',
+                    { configurable: true, value: undefined });
+            }""")
         page.route("https://fonts.googleapis.com/**", lambda route: route.abort())
         page.route("https://example.com/**", lambda route: route.fulfill(
             content_type="text/html",
@@ -75,6 +80,30 @@ class ReviewPolishTests(unittest.TestCase):
                 self.assertGreaterEqual(batch.bounding_box()["y"], before["y"] + before["height"])
                 notes = page.locator("#client-notes").bounding_box()
                 self.assertLess(batch.bounding_box()["y"] + batch.bounding_box()["height"], notes["y"] + 2)
+
+    def test_plain_mobile_url_declares_snapshot_limit_before_marking(self):
+        owner = self.enter_review(mode="solo", width=320, no_capture=True)
+        owner_status = owner.locator("#preview-capture-status")
+        expect(owner_status).to_have_text("Sketch only · No page snapshots")
+        expect(owner_status).to_be_visible()
+        expect(owner.locator("#marker")).to_be_enabled()
+        self.assertLessEqual(owner.locator(".preview-toolbar").evaluate("e => e.scrollWidth"), 320)
+
+        guest = self.enter_review(actor="guest", width=320, no_capture=True)
+        guest_status = guest.locator("#client-capture-status")
+        expect(guest_status).to_have_text("Sketch only · No page snapshots")
+        expect(guest_status).to_be_visible()
+        stage = guest.locator(".preview-stage")
+        before = stage.bounding_box()
+        self.assertGreaterEqual(guest_status.bounding_box()["y"], before["y"] + before["height"])
+        self.draw_guest_mark(guest)
+        expect(guest_status).to_be_hidden()
+        expect(guest.locator("#client-batch-share")).to_be_visible()
+        self.assertEqual(stage.bounding_box(), before)
+        guest.wait_for_timeout(500)
+        guest.locator("#client-batch-share").tap()
+        expect(guest.locator("#client-batch-message")).to_contain_text("without a page snapshot")
+        expect(guest.locator("#client-batch-retry-capture")).to_be_hidden()
 
     def test_send_to_ai_appears_when_there_is_something_to_send(self):
         page = self.enter_review(mode="solo", phone=False)
