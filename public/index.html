@@ -1187,7 +1187,7 @@
           <span class="shelf-footer-links">
             <a href="https://github.com/Sayyedhash888/SiteNote" target="_blank" rel="noopener noreferrer">GitHub</a>
             <span>/</span>
-            <button id="shelf-mcp-btn" class="lbl" type="button">MCP setup</button>
+            <button id="shelf-mcp-btn" class="lbl" type="button">Settings</button>
             <span>/</span>
             <a href="/?homeMode=classic">CLASSIC UI</a>
           </span>
@@ -1597,6 +1597,7 @@
       <div class="settings-nav" role="tablist" aria-label="Home settings">
         <button type="button" id="home-mcp-tab" role="tab" aria-controls="home-mcp-panel" aria-selected="true">MCP setup</button>
         <button type="button" id="home-defaults-tab" role="tab" aria-controls="home-defaults-panel" aria-selected="false" tabindex="-1">Notebook defaults</button>
+        <button type="button" id="home-appearance-tab" role="tab" aria-controls="home-appearance-panel" aria-selected="false" tabindex="-1">Appearance</button>
       </div>
       <div class="settings-content">
         <section id="home-mcp-panel" role="tabpanel" aria-labelledby="home-mcp-tab" class="home-settings-fields">
@@ -1619,6 +1620,16 @@
               <button type="button" class="button" id="home-generate-mcp-token">Generate token</button>
               <button type="button" class="button" id="home-copy-mcp-token" hidden>Copy token</button>
             </div><p class="hint" id="home-mcp-token-help">Keep your token and copied config private.</p></div>
+          </div>
+        </section>
+        <section id="home-appearance-panel" role="tabpanel" aria-labelledby="home-appearance-tab" class="home-settings-fields" hidden>
+          <div>
+            <h3>Homepage view</h3>
+            <p class="hint">This preference is saved in this browser, not your account.</p>
+          </div>
+          <div class="settings-actions">
+            <a class="button" data-home-mode="orbit" href="/?homeMode=orbit">Use Orbit</a>
+            <a class="button" data-home-mode="classic" href="/?homeMode=classic">Use Classic UI</a>
           </div>
         </section>
         <form id="home-defaults-panel" role="tabpanel" aria-labelledby="home-defaults-tab" class="home-settings-fields" hidden>

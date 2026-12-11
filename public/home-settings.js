@@ -3,7 +3,7 @@ const defaultsKey = 'sitenote.notebook-defaults';
 
 export function setupHomeSettings({ getToken, copy, update }) {
   const dialog = $('home-settings-dialog');
-  const tabs = [$('home-mcp-tab'), $('home-defaults-tab')];
+  const tabs = [$('home-mcp-tab'), $('home-defaults-tab'), $('home-appearance-tab')];
   const mode = $('home-default-mode'), source = $('home-default-source'), port = $('home-default-port');
   const endpoint = $('home-mcp-endpoint'), token = $('home-mcp-token'), config = $('home-mcp-config');
   const generate = $('home-generate-mcp-token'), copyConfig = $('home-copy-mcp-config');
@@ -22,7 +22,9 @@ export function setupHomeSettings({ getToken, copy, update }) {
     tab.onclick = () => select(tab);
     tab.onkeydown = event => {
       if (!['ArrowRight', 'ArrowLeft', 'ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) return;
-      const target = event.key === 'Home' ? tabs[0] : event.key === 'End' ? tabs.at(-1) : tabs.find(button => button !== tab);
+      const direction = ['ArrowLeft', 'ArrowUp'].includes(event.key) ? -1 : 1;
+      const target = event.key === 'Home' ? tabs[0] : event.key === 'End' ? tabs.at(-1) :
+        tabs[(tabs.indexOf(tab) + direction + tabs.length) % tabs.length];
       event.preventDefault();
       select(target);
       target.focus();
@@ -76,6 +78,12 @@ export function setupHomeSettings({ getToken, copy, update }) {
   }
   $('home-settings-open').onclick = () => {
     select(tabs[0]);
+    let current = 'orbit';
+    try { current = localStorage.getItem('sitenote.home-mode') === 'classic' ? 'classic' : 'orbit'; } catch {}
+    for (const link of $('home-appearance-panel').querySelectorAll('[data-home-mode]')) {
+      if (link.dataset.homeMode === current) link.setAttribute('aria-current', 'true');
+      else link.removeAttribute('aria-current');
+    }
     loadDefaults();
     endpoint.value = new URL('/mcp', location.origin).href;
     status.textContent = defaultsStatus.textContent = '';

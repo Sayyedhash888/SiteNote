@@ -271,6 +271,24 @@ class OrbitPhoneTests(unittest.TestCase):
                 expect(mark.locator("img")).to_have_attribute("src", re.compile(r"/sitenote-logo\.svg$"))
                 self.assertLess(mark.bounding_box()["x"], 37)
 
+    def test_appearance_preference_has_the_same_settings_entry_on_workspace_and_classic(self):
+        page = self.browser.new_page(viewport={"width": 380, "height": 780}, is_mobile=True, has_touch=True)
+        self.addCleanup(page.close)
+        page.route("https://fonts.googleapis.com/**", lambda route: route.abort())
+        page.goto(self.origin + "/workspace")
+        page.locator(".shelf-footer").get_by_role("button", name="Settings").tap()
+        dialog = page.get_by_role("dialog", name="Settings")
+        dialog.get_by_role("tab", name="Appearance").tap()
+        expect(dialog.get_by_role("link", name="Use Orbit")).to_have_attribute("aria-current", "true")
+        dialog.get_by_role("link", name="Use Classic UI").tap()
+        expect(page).to_have_url(self.origin + "/")
+        expect(page.get_by_role("link", name="Switch to Orbit")).to_be_visible()
+        page.locator("#home-settings-open").tap()
+        dialog.get_by_role("tab", name="Appearance").tap()
+        expect(dialog.get_by_role("link", name="Use Classic UI")).to_have_attribute("aria-current", "true")
+        dialog.get_by_role("link", name="Use Orbit").tap()
+        expect(page.get_by_role("link", name="Enter Workspace")).to_be_visible()
+
     def test_classic_mode_is_remembered_without_a_separate_page(self):
         context = self.enterContext(self.browser.new_context())
         page = context.new_page()
