@@ -20,7 +20,8 @@ test('Clerk sessions own Worker notebooks while guest, bridge and agent credenti
   const publishable = 'pk_test_' + Buffer.from(new URL(issuer).hostname + '$').toString('base64');
   const worker = await unstable_dev('src/worker.js', {
     config: 'wrangler.jsonc', local: true, persist: false, port: 0, inspect: false, logLevel: 'error',
-    vars: { CLERK_PUBLISHABLE_KEY: publishable, CLERK_JWT_KEY: publicKey, DISABLE_AUTH: 'false' },
+    vars: { CLERK_PUBLISHABLE_KEY: publishable, CLERK_JWT_KEY: publicKey, DISABLE_AUTH: 'false',
+      MCP_ALLOWED_ORIGINS: 'https://mcp-client.example' },
     experimental: { disableExperimentalWarning: true, watch: false }
   });
   t.after(() => worker.stop());
@@ -117,6 +118,63 @@ test('Clerk sessions own Worker notebooks while guest, bridge and agent credenti
   const remote = new Client({ name: 'sitenote-test', version: '1.0.0' });
   t.after(() => remote.close());
   const endpoint = new URL('/mcp', origin);
+  const browserOrigin = 'https://mcp-client.example';
+  const preflight = await call('/mcp', { method: 'OPTIONS', headers: { Origin: browserOrigin,
+    'Access-Control-Request-Method': 'POST',
+    'Access-Control-Request-Headers': 'authorization, content-type, mcp-session-id, x-api-key, mcp-protocol-version' } });
+  assert.equal(preflight.status, 204);
+  assert.equal(preflight.headers.get('Access-Control-Allow-Origin'), browserOrigin);
+  assert.match(preflight.headers.get('Vary'), /\bOrigin\b/i);
+  assert.match(preflight.headers.get('Access-Control-Allow-Methods'), /\bPOST\b/);
+  for (const header of ['authorization', 'content-type', 'mcp-session-id', 'x-api-key', 'mcp-protocol-version']) {
+    assert.ok(preflight.headers.get('Access-Control-Allow-Headers').toLowerCase().split(/,\s*/).includes(header), header);
+  }
+  const denied = await call('/mcp', { method: 'OPTIONS', headers: { Origin: 'https://unconfigured.example' } });
+  assert.equal(denied.status, 403);
+  assert.equal(denied.headers.get('Access-Control-Allow-Origin'), null);
+
+  const badAgent = agent.slice(0, -1) + (agent.endsWith('x') ? 'y' : 'x');
+  for (const [path, headers] of [
+    ['/mcp', cookie], // An external browser must authenticate explicitly.
+    ['/mcp', { 'X-API-Key': badAgent, ...cookie }],
+    ['/mcp', { 'X-API-Key': board.guest }],
+    ['/mcp?token=' + encodeURIComponent(' \t '), {}],
+    ['/mcp?token=' + agent, { Authorization: 'Basic ignored', 'X-API-Key': agent }]
+  ]) {
+    const response = await call(path, { headers: { ...headers, Origin: browserOrigin, Accept: 'text/html' } });
+    assert.equal(response.status, 401);
+    assert.equal(response.headers.get('Location'), null);
+    assert.match(response.headers.get('Content-Type'), /^application\/json\b/);
+    assert.equal(response.headers.get('WWW-Authenticate'), 'Bearer');
+    assert.equal(response.headers.get('Access-Control-Allow-Origin'), browserOrigin);
+    assert.match(response.headers.get('Access-Control-Expose-Headers'), /WWW-Authenticate/i);
+    assert.equal(response.headers.get('Access-Control-Allow-Credentials'), null);
+    assert.ok((await response.json()).error);
+  }
+  for (const [name, credential, operation, args] of [
+    ['personal/agent token', agent, 'get_notes', { notebook_id: board.notebook_id }],
+    ['notebook owner key', board.owner, 'list_notes', {}],
+    ['developer key', 'sn_dev_' + 'a'.repeat(43), 'list_notebooks', {}]
+  ]) {
+    for (const carrier of ['bearer', 'api key', 'query']) {
+      const url = new URL(endpoint);
+      const headers = { Origin: browserOrigin };
+      if (carrier === 'bearer') headers.Authorization = 'bEaReR     ' + credential + '  ';
+      if (carrier === 'api key') headers['X-API-Key'] = '  ' + credential + '  ';
+      if (carrier === 'query') url.searchParams.set('token', ' \t' + credential + ' ');
+      const client = new Client({ name: 'mcp-auth-test', version: '1' });
+      try {
+        await client.connect(new StreamableHTTPClientTransport(url, { requestInit: { headers } }));
+        const result = await client.callTool({ name: operation, arguments: args });
+        assert.equal(!!result.isError, false, name + ' using ' + carrier);
+        if (operation === 'list_notebooks') assert.deepEqual(result.structuredContent.notebooks, []);
+        else assert.equal(result.structuredContent.notes[0].id, note.note.id);
+      } finally { await client.close(); }
+    }
+  }
+  const sameOrigin = await call('/mcp', { headers: { ...cookie, Origin: origin } });
+  assert.equal(sameOrigin.status, 405); // Valid Clerk cookie, unsupported stateless GET.
+  assert.equal(sameOrigin.headers.get('Access-Control-Allow-Origin'), origin);
   await remote.connect(new StreamableHTTPClientTransport(endpoint, { requestInit: { headers: { Authorization: 'Bearer ' + agent } } }));
   const listed = await remote.listTools();
   assert.deepEqual(Object.fromEntries(listed.tools.map(({ name, annotations }) =>

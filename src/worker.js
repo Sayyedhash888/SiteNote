@@ -11,23 +11,61 @@ import { notebookLinks } from '../notebook-serializer.mjs';
 import { version } from '../package.json';
 import { workspaceDemo } from '../public/demo-books.mjs';
 import { developerRegistry, notebookFields } from './developer-registry.js';
-import { accountRequired, agentHeader, authConfig, clerkCsp, clerkUser, legacyCreateHeader, ownerRequired, requireUser, resolveAuth, scopeHeader, userHeader } from './auth.js';
+import { accountRequired, agentHeader, authConfig, clerkCsp, clerkUser, legacyCreateHeader, mcpCredential, ownerRequired, requireUser, resolveAuth, scopeHeader, userHeader } from './auth.js';
 import { apiError, failure, json, livePath, operationId, previewRequestLimit, previewSizeError, privateHeaders, readJson, reply, requireSameHost, roomToken, widgetHeaders } from './worker-http.js';
 export { ReviewRoomDO } from './review-room.js';
 export { DeveloperRegistryDO } from './developer-registry.js';
 
 const notFound = () => apiError(404, 'This review link is invalid or is no longer available.');
 const javascript = { 'Content-Type': 'text/javascript; charset=utf-8' };
+const workerPath = url => url.pathname.replace(/^\/__(?:sitenote|scopeshield)_notebook(?=\/)/, '');
+
+async function fetchMcp(request, env, url) {
+  const origin = request.headers.get('Origin');
+  const external = origin !== null && origin !== url.origin;
+  // Trust exact configured origins, not all origins. Browser calls from an
+  // allowed external origin must send a token rather than use a Clerk cookie.
+  const allowed = (env.MCP_ALLOWED_ORIGINS || '').split(',').map(value => value.trim()).filter(Boolean);
+  if (external && !allowed.includes(origin)) return apiError(403, 'Origin is not allowed.',
+    { hint: 'Connect from the SiteNote origin, a configured MCP client origin, or a native MCP client.' }, { Vary: 'Origin' });
+  const cors = {
+    ...(origin === null ? {} : { 'Access-Control-Allow-Origin': origin }),
+    'Access-Control-Allow-Methods': 'GET, POST, DELETE, OPTIONS',
+    'Access-Control-Allow-Headers': 'Authorization, X-API-Key, Content-Type, Mcp-Session-Id, MCP-Protocol-Version, Last-Event-ID',
+    'Access-Control-Expose-Headers': 'Mcp-Session-Id, MCP-Protocol-Version, WWW-Authenticate',
+    Vary: 'Origin'
+  };
+  if (request.method === 'OPTIONS') return reply(null, 204, cors);
+
+  const headers = new Headers(request.headers);
+  const credential = mcpCredential(request, url);
+  if (credential !== null) headers.set('Authorization', credential);
+  headers.delete('X-API-Key');
+  if (external) headers.delete('Cookie');
+  url.searchParams.delete('token');
+  let response;
+  try {
+    response = await fetchWorker(new Request(new Request(url, request), { headers }), env);
+  } catch (error) {
+    response = failure(error);
+  }
+  const responseHeaders = new Headers(response.headers);
+  for (const [name, value] of Object.entries(cors)) {
+    if (name === 'Vary') responseHeaders.append(name, value);
+    else responseHeaders.set(name, value);
+  }
+  if (response.status === 401) responseHeaders.set('WWW-Authenticate', 'Bearer');
+  return new Response(response.body, { status: response.status, headers: responseHeaders });
+}
 
 async function fetchWorker(request, env) {
   const url = new URL(request.url);
-  const path = url.pathname.replace(/^\/__(?:sitenote|scopeshield)_notebook(?=\/)/, '');
+  const path = workerPath(url);
   const room = name => env.REVIEW_ROOM.get(env.REVIEW_ROOM.idFromName(name));
   const config = authConfig(env, url);
   const registry = hash => developerRegistry(env, hash);
   if (path === '/api/auth/config' && request.method === 'GET') return json(config);
   const auth = /^\/(?:api(?:\/|$)|mcp$)/.test(path) ? await resolveAuth(request, env, config, {
-    ownerToken: path === '/mcp' ? url.searchParams.get('token') : undefined,
     async lookupAgent(hash, token) {
       const response = await registry(hash).fetch('https://notebook.internal/_agent', {
         headers: { Authorization: 'Bearer ' + token }
@@ -120,9 +158,6 @@ async function fetchWorker(request, env) {
   }
 
   if (path === '/mcp') {
-    const origin = request.headers.get('Origin');
-    if (origin !== null && origin !== url.origin) return apiError(403, 'Origin is not allowed.',
-      { hint: 'Connect to /mcp from the SiteNote origin or use a native MCP client.' });
     if (auth.registryHash) {
       const api = async (path, body, method = body ? 'POST' : 'GET') => {
         const headers = new Headers();
@@ -148,7 +183,7 @@ async function fetchWorker(request, env) {
       url.search = '';
       return forward(auth.scopedNotebookId);
     }
-    return failure(accountRequired(), { 'WWW-Authenticate': 'Bearer' });
+    throw accountRequired();
   }
 
   if (path === '/api/sessions' && request.method === 'POST') {
@@ -268,7 +303,12 @@ async function fetchWorker(request, env) {
 
 export default {
   async fetch(request, env) {
-    try { return await fetchWorker(request, env); }
+    try {
+      const url = new URL(request.url);
+      // Route machine clients before the app shell and any browser sign-in UI.
+      if (workerPath(url) === '/mcp') return await fetchMcp(request, env, url);
+      return await fetchWorker(request, env);
+    }
     catch (error) { return failure(error); }
   }
 };
