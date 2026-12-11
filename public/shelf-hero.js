@@ -485,6 +485,7 @@ export function initShelfHero({ openWorkspace, openMcpSettings, openNotebook, cr
   let lastCaptionId = '';
   let lastNow = performance.now();
   let rafId = 0;
+  let lastPose, lastCursor, settlingLift = false;
   let inkRafId = 0;
   let inkTimerId = 0;
   let detailOpen = false;
@@ -586,6 +587,7 @@ export function initShelfHero({ openWorkspace, openMcpSettings, openNotebook, cr
   }
 
   function measure() {
+    lastPose = undefined;
     W = window.innerWidth;
     const measured = probe.getBoundingClientRect().height;
     H = measured > 40 ? measured : Math.min(window.innerHeight * 0.46, W * 0.31);
@@ -1051,7 +1053,26 @@ export function initShelfHero({ openWorkspace, openMcpSettings, openNotebook, cr
     const tiltFactor = reduced ? 1 : 1 - Math.exp(-7 * dt);
     tiltX += (targetTiltX - tiltX) * tiltFactor;
     tiltY += (targetTiltY - tiltY) * tiltFactor;
+    if (Math.abs(targetTiltX - tiltX) < .001) tiltX = targetTiltX;
+    if (Math.abs(targetTiltY - tiltY) < .001) tiltY = targetTiltY;
 
+    // The cursor can move without changing the shelf pose.
+    if (fineQuery.matches && window.innerWidth > 767 && mouseSeen) {
+      const curFactor = reduced ? 1 : 1 - Math.exp(-16 * dt);
+      cx += (mx - cx) * curFactor;
+      cyCur += (my - cyCur) * curFactor;
+      const transform = `translate3d(${cx.toFixed(2)}px, ${cyCur.toFixed(2)}px, 0)`;
+      if (lastCursor !== transform) {
+        cursorEl.style.transform = transform;
+        lastCursor = transform;
+      }
+    }
+
+    // Keep the animation loop responsive, but don't rewrite a settled track.
+    const pose = [s, T, tiltX, tiltY, hoveredV, detailOpen].join(',');
+    if (lastPose === pose && !settlingLift) return;
+    lastPose = pose;
+    settlingLift = false;
     const cullLimit = W / 2 + 1.5 * d;
     const liftFactor = reduced ? 1 : 1 - Math.exp(-12 * dt);
 
@@ -1071,6 +1092,8 @@ export function initShelfHero({ openWorkspace, openMcpSettings, openNotebook, cr
       const o = smoothstep(Math.max(0, 1 - absR));
       const wantLift = hoveredV === t.v && absR > 0.5 ? 1 : 0;
       t.lift += (wantLift - t.lift) * liftFactor;
+      if (Math.abs(wantLift - t.lift) < .001) t.lift = wantLift;
+      else settlingLift = true;
 
       const z = o * 0.2 * H;
       const y = -o * 0.025 * H - t.lift * 0.045 * H;
@@ -1092,17 +1115,10 @@ export function initShelfHero({ openWorkspace, openMcpSettings, openNotebook, cr
     playRing.style.transform = `translate(-50%, -50%) scale(${ringScale.toFixed(4)})`;
     playRing.style.pointerEvents = ringScale > 0.2 && !detailOpen ? 'auto' : 'none';
     playRing.style.visibility = ringScale > 0.01 ? 'visible' : 'hidden';
-
-    // Custom cursor follow
-    if (fineQuery.matches && window.innerWidth > 767 && mouseSeen) {
-      const curFactor = reduced ? 1 : 1 - Math.exp(-16 * dt);
-      cx += (mx - cx) * curFactor;
-      cyCur += (my - cyCur) * curFactor;
-      cursorEl.style.transform = `translate3d(${cx.toFixed(2)}px, ${cyCur.toFixed(2)}px, 0)`;
-    }
   }
 
   function layoutTapesImmediate() {
+    lastPose = undefined;
     const cullLimit = W / 2 + 1.5 * d;
     for (let i = 0; i < tapes.length; i++) {
       const t = tapes[i];
@@ -1398,9 +1414,9 @@ export function initShelfHero({ openWorkspace, openMcpSettings, openNotebook, cr
       }
     }
     if (dragMoved && items.length > 1) {
+      // A fractional target can cross the same midpoint repeatedly. Update
+      // the caption and navigation when the drag commits to a notebook.
       T = clampT(dragStartT - dx / Math.max(40, ws + gap));
-      syncCaptionToTarget();
-      updateArrows();
     }
   });
 

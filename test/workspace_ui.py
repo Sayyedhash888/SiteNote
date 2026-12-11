@@ -1,6 +1,7 @@
 """Mobile Workspace regressions. Run with python test/workspace_ui.py."""
 
 import os
+import re
 import subprocess
 import tempfile
 import unittest
@@ -69,6 +70,62 @@ class WorkspaceTests(unittest.TestCase):
         self.page.get_by_role("link", name="Try again", exact=True).tap()
         expect(self.page.locator("#workspace-boot")).to_have_count(0)
         expect(self.page.locator("#shelf-root")).to_be_visible()
+
+    def seed_shelf(self):
+        self.page.add_init_script("""(() => {
+          ['Alpha', 'Beta'].forEach((name, index) => localStorage.setItem('sitenote.local-notebook:' + name,
+            JSON.stringify({notebook_id: name, project_name: name, owner_key: 'a'.repeat(32),
+              last_opened_at: Date.now() - index, mode: 'client_review', preview_source: 'live_url',
+              raw_source: 'https://example.com', total_count: 0})));
+        })()""")
+        self.page.goto(self.origin + "/workspace")
+        title = self.page.locator("#shelf-cap-title")
+        expect(title).to_have_text("Alpha")
+        return title
+
+    def test_idle_shelf_does_not_rewrite_book_attributes(self):
+        self.seed_shelf()
+        mutations = self.page.locator("#shelf-track").evaluate("""track => new Promise(resolve => {
+          let frames = 0;
+          let mutations = 0;
+          const observer = new MutationObserver(records => { mutations += records.length; });
+          observer.observe(track, {subtree: true, attributes: true, attributeFilter: ['data-active']});
+          function step() {
+            if (++frames < 30) requestAnimationFrame(step);
+            else {
+              mutations += observer.takeRecords().length;
+              observer.disconnect();
+              resolve(mutations);
+            }
+          }
+          requestAnimationFrame(step);
+        })""")
+        self.assertEqual(mutations, 0)
+
+    def test_shelf_drag_keeps_caption_stable_until_selection(self):
+        title = self.seed_shelf()
+        stage = self.page.locator("#shelf-stage")
+        geometry = stage.evaluate("""stage => {
+          const box = stage.getBoundingClientRect();
+          const root = getComputedStyle(stage.closest('#shelf-root'));
+          const pitch = parseFloat(root.getPropertyValue('--ws')) + .03 * parseFloat(root.getPropertyValue('--H-px'));
+          return {x: box.x + box.width / 2, y: box.y + box.height / 2, pitch: Math.max(40, pitch)};
+        }""")
+        touch = self.page.context.new_cdp_session(self.page)
+
+        def point(delta):
+            return {"x": geometry["x"] - geometry["pitch"] * delta, "y": geometry["y"]}
+
+        touch.send("Input.dispatchTouchEvent", {"type": "touchStart", "touchPoints": [point(0)]})
+        for delta in [.30, .85, .30, .85]:
+            touch.send("Input.dispatchTouchEvent", {"type": "touchMove", "touchPoints": [point(delta)]})
+            expect(stage).to_have_class(re.compile(r"\bis-dragging\b"))
+            self.page.evaluate("() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))")
+            self.assertEqual(title.locator(".cap-span").last.text_content(), "Alpha")
+        touch.send("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
+        expect(title).to_have_text("Beta")
+        self.page.get_by_role("button", name="Previous notebook").tap()
+        expect(title).to_have_text("Alpha")
 
 
 if __name__ == "__main__":
