@@ -115,6 +115,42 @@ test('local canvases commit with notes, survive restart and isolate identical ID
   assert.equal((await save(first.guest, commit)).replayed, true);
 });
 
+test('detaching an arrow preserves the drawing revision linked to its review note', async t => {
+  const { get, post, restart } = await notebook(t);
+  const { owner, guest } = await post('/api/sessions', { name: 'Bound review arrow', port: 3210 }).then(json);
+  const room = '/api/session/';
+  const canvas = () => get(room + owner + '/canvas?route=/').then(json);
+  const target = { id: randomUUID(), type: 'geo', geo_kind: 'rect', x: 20, y: 25, w: 30, h: 15,
+    rotation: 0, seed: 1, z_index: 0, props: {}, anchor: { ...viewport, scrollX: 0, scrollY: 0 } };
+  const arrow = { ...target, id: randomUUID(), type: 'arrow', seed: 2, z_index: 1,
+    props: { endBinding: { kind: 'shape', id: target.id, x: .5, y: .5 } } };
+  const share = (operation, text) => {
+    const operationId = randomUUID();
+    return post(room + guest + '/notes', { operationId, commit_id: operationId, route_path: '/', canvas_ops: [operation],
+      viewport, strokes: [], text }).then(json);
+  };
+  const add = shape => share({ id: shape.id, version: 0, type: 'shape:upsert', shape }, 'Add drawing');
+  await add(target);
+  const { note } = await add(arrow);
+  assert.deepEqual(note.canvasMarks, [{ id: arrow.id, version: 1 }]);
+
+  await share({ id: target.id, version: 1, type: 'shape:delete' }, 'Erase target');
+  await restart();
+  const [detached] = (await canvas()).shapes;
+  assert.equal(detached.id, arrow.id);
+  assert.equal(detached.props.endBinding, undefined);
+  assert.equal(detached.version, 2);
+  assert.equal(detached.review_version, note.canvasMarks[0].version);
+
+  // A deliberate edit produces a new reviewed drawing revision; the old note must not hide it.
+  const { note: updated } = await share({ id: arrow.id, version: detached.version,
+    type: 'shape:patch', shape: { ...detached, x: 40, props: { ...detached.props, review_version: 1 } } }, 'Move arrow');
+  const [moved] = (await canvas()).shapes;
+  assert.deepEqual(updated.canvasMarks, [{ id: arrow.id, version: 3 }]);
+  assert.equal(moved.review_version, 3);
+  assert.notEqual(moved.review_version, detached.review_version);
+});
+
 test('concurrent AI retries share the in-flight OpenCode handoff', { timeout: 10000 }, async t => {
   let handoffs = 0;
   const opencode = http.createServer((req, res) => {

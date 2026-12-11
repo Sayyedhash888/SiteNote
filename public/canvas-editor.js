@@ -141,7 +141,7 @@ export function createCanvasEditor({ wrap, dock, primary, preview, getRoute, get
       const actual = visible.get(id) || null;
       const equivalent = (a, b) => {
         if (!a || !b) return a === b;
-        const fields = ({ version, updated_at, created_at, author_role, author_id, deleted_at, ...rest }) => rest;
+        const fields = ({ version, review_version, updated_at, created_at, author_role, author_id, deleted_at, ...rest }) => rest;
         return same(fields(a), fields(b));
       };
       if (equivalent(actual, expected)) set(id, redo ? after : before);
