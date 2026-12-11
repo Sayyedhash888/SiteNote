@@ -49,7 +49,7 @@ class OrbitPhoneTests(unittest.TestCase):
                 expect(enter).to_be_visible()
                 expect(enter).to_have_attribute("href", "/workspace")
 
-    def test_warm_home_skips_intro_and_workspace_click_does_not_wait_for_a_long_scene(self):
+    def test_home_reload_shows_intro_but_workspace_round_trip_does_not(self):
         page = self.browser.new_page()
         self.addCleanup(page.close)
         page.route("https://fonts.googleapis.com/**", lambda route: route.abort())
@@ -58,12 +58,38 @@ class OrbitPhoneTests(unittest.TestCase):
         expect(page.locator("#sn-boot")).to_have_count(0)
         self.assertEqual(page.evaluate("sessionStorage.getItem('sitenote.home-intro-seen')"), "1")
 
-        page.reload(wait_until="domcontentloaded")
+        pending = []
+        hold_auth = lambda route: pending.append(route)
+        page.route("**/api/auth/config", hold_auth)
+        with page.expect_request("**/api/auth/config"):
+            page.reload(wait_until="domcontentloaded")
+        try:
+            expect(page.locator("#sn-boot").get_by_role("status")).to_have_text("Opening SiteNote Home…")
+            expect(page.locator("#sn-boot")).to_be_visible()
+        finally:
+            for route in pending:
+                route.continue_()
+            page.unroute("**/api/auth/config", hold_auth)
         expect(page.locator("#sn-boot")).to_have_count(0)
         with page.expect_request(lambda request: request.is_navigation_request() and
                                  request.url == self.origin + "/workspace", timeout=650):
             page.get_by_role("link", name="Enter Workspace").click(no_wait_after=True)
         expect(page.locator("#shelf-root")).to_be_visible()
+        expect(page.locator("#sn-boot")).to_have_count(0)
+        page.locator(".shelf-topbar").get_by_role("link", name="SiteNote home").click()
+        expect(page.get_by_role("link", name="Enter Workspace")).to_be_visible()
+        expect(page.locator("#sn-boot")).to_have_count(0)
+
+    def test_direct_workspace_entry_does_not_play_an_intro_when_opening_home(self):
+        page = self.browser.new_page()
+        self.addCleanup(page.close)
+        page.route("https://fonts.googleapis.com/**", lambda route: route.abort())
+        page.goto(self.origin + "/workspace")
+        expect(page.locator("#shelf-root")).to_be_visible()
+        expect(page.locator("#sn-boot")).to_have_count(0)
+        page.locator(".shelf-topbar").get_by_role("link", name="SiteNote home").click()
+        expect(page.get_by_role("link", name="Enter Workspace")).to_be_visible()
+        expect(page.locator("#sn-boot")).to_have_count(0)
 
     def test_workspace_handoff_keeps_the_existing_screen_visible(self):
         page = self.browser.new_page()

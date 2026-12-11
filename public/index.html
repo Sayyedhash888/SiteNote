@@ -440,7 +440,9 @@
       const introKey = 'sitenote.home-intro-seen';
       let alreadyOpened = false;
       try { alreadyOpened = sessionStorage.getItem(introKey) === '1'; } catch {}
-      const home = homePath && !alreadyOpened && !choosingHomeMode && homeMode !== 'classic' &&
+      const navigationType = performance.getEntriesByType('navigation')[0]?.type;
+      const showIntro = navigationType === 'reload' || (!alreadyOpened && navigationType !== 'back_forward');
+      const home = homePath && showIntro && !choosingHomeMode && homeMode !== 'classic' &&
         !['auth', 'workspace', 'library'].some(key => query.has(key));
       if (!home) {
         overlay.remove();
@@ -449,6 +451,8 @@
         }, { once: true });
         if (/^\/workspace\/?$/.test(location.pathname) ||
             (['/', '/index.html'].includes(location.pathname) && query.has('workspace'))) {
+          // Landing directly in Workspace also starts an in-site session.
+          try { sessionStorage.setItem(introKey, '1'); } catch {}
           const status = document.getElementById('workspace-boot');
           const message = status.querySelector('[role="status"]');
           const retry = status.querySelector('a');
