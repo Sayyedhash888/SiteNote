@@ -1370,13 +1370,6 @@
         <p id="temporary-home-note" class="hint" hidden></p>
         <p id="legacy-notebooks-help" class="hint" hidden>Choose a saved notebook below, or use <strong>Developer Key / Sync</strong> to restore one from an older key.</p>
         <form id="create" novalidate>
-          <fieldset class="source-field">
-            <legend>Notebook mode</legend>
-            <div class="source-options">
-              <label><input type="radio" name="mode" value="client" checked><span><svg aria-hidden="true"><use href="#i-zephyr"/></svg><strong>Zephyr</strong><small>Invite a client to give feedback and approve fixes.</small></span></label>
-              <label><input type="radio" name="mode" value="solo"><span><svg aria-hidden="true"><use href="#i-slate"/></svg><strong>Slate</strong><small>Private notes for you and your coding agent.</small></span></label>
-            </div>
-          </fieldset>
           <div>
             <label for="name">Project name</label>
             <div class="notebook-combobox">
@@ -1390,7 +1383,14 @@
             </div>
           </div>
           <fieldset class="source-field">
-            <legend>Preview source</legend>
+            <legend>Who is the review for?</legend>
+            <div class="source-options">
+              <label><input type="radio" name="mode" value="client" checked><span><svg aria-hidden="true"><use href="#i-zephyr"/></svg><strong>Zephyr</strong><small>Client feedback and approval</small></span></label>
+              <label><input type="radio" name="mode" value="solo"><span><svg aria-hidden="true"><use href="#i-slate"/></svg><strong>Slate</strong><small>Private notes for you or an agent</small></span></label>
+            </div>
+          </fieldset>
+          <fieldset class="source-field">
+            <legend>Where is the preview?</legend>
             <div class="source-options preview-source-options">
               <label><input type="radio" name="source" value="url" checked><span><svg aria-hidden="true"><use href="#i-globe"/></svg><strong>Live URL</strong></span></label>
               <label><input type="radio" name="source" value="local"><span><svg aria-hidden="true"><use href="#i-terminal"/></svg><strong>Localhost</strong></span></label>

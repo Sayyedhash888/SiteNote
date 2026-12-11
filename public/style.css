@@ -234,7 +234,17 @@ main:has(> :is(#home, #account-screen):not([hidden])) + .entry-footer {
 .start .source-options strong { padding-inline-end: 17px; line-height: 1.35; overflow-wrap: anywhere; }
 .start .source-options small { grid-column: 1 / -1; }
 .preview-source-options { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-.start .preview-source-options label > span { grid-template-columns: minmax(0, 1fr); }
+.start .preview-source-options label > span {
+  grid-template-columns: minmax(0, 1fr);
+  min-height: 48px;
+  border-color: var(--rule);
+  box-shadow: none;
+}
+.start .preview-source-options input:checked + span {
+  border-color: var(--control);
+  background: var(--desk);
+  box-shadow: none;
+}
 .start .preview-source-options strong { padding-inline-end: 0; }
 .create-button { width: 100%; justify-content: space-between; min-height: 44px; }
 
