@@ -458,7 +458,7 @@ export function initOrbitHero({
     if (idx < 0 || idx >= books.length || onboardingOpen || navigating) return;
     const openingFocus = focusedIdx < 0;
     focusedIdx = idx;
-    focusCoverOpen = false;
+    focusCoverOpen = reducedMotion.matches;
     clearTimeout(focusTimer);
     hoveredIdx = -1;
     tooltip.classList.remove('is-visible');
@@ -477,9 +477,11 @@ export function initOrbitHero({
     measureFocusPreview();
     if (openingFocus && focusBox) focusClose.focus({ preventScroll: true });
 
-    focusTimer = setTimeout(() => {
-      if (focusedIdx === idx) focusCoverOpen = true;
-    }, 650);
+    if (!reducedMotion.matches) {
+      focusTimer = setTimeout(() => {
+        if (focusedIdx === idx) focusCoverOpen = true;
+      }, 650);
+    }
   }
 
   function closeFocus() {
@@ -964,10 +966,12 @@ export function initOrbitHero({
     rafId = requestAnimationFrame(tick);
     if (!mounted || !document.body.classList.contains('orbit-active')) return;
 
+    const reduce = reducedMotion.matches;
     const dt = Math.min(0.033, Math.max(0.001, (now - lastNow) / 1000));
     lastNow = now;
 
     if (focusedIdx < 0 && !onboardingOpen && !navigating && layoutMode === 'orbit') {
+      if (reduce) phaseV = 0;
       phase += phaseV * dt * 60;
       phaseV *= Math.pow(0.93, dt * 60);
       if (Math.abs(phaseV) < .00001) phaseV = 0;
@@ -986,9 +990,9 @@ export function initOrbitHero({
     for (let i = 0; i < books.length; i++) {
       const b = books[i];
       const target = computeTarget(i, activeList);
-      if (firstPaint || snapDeck) {
+      if (reduce || firstPaint || snapDeck) {
         for (const key of SPRING_KEYS) {
-          if (firstPaint || key !== 'o') b.p[key] = target[key];
+          if (reduce || firstPaint || key !== 'o') b.p[key] = target[key];
           b.v[key] = 0;
         }
       }
@@ -1106,7 +1110,8 @@ export function initOrbitHero({
     } else if (bgDragging) {
       const dx = event.clientX - bgLastX;
       bgLastX = event.clientX;
-      phaseV += dx * 0.00045;
+      if (reducedMotion.matches) phase += dx * 0.002;
+      else phaseV += dx * 0.00045;
     }
   }, { passive: true });
 
@@ -1138,7 +1143,8 @@ export function initOrbitHero({
     const delta = Math.abs(event.deltaY) > Math.abs(event.deltaX) ? event.deltaY : event.deltaX;
     if (!delta) return;
     event.preventDefault();
-    phaseV += delta * 0.00009;
+    if (reducedMotion.matches) phase += delta * 0.001;
+    else phaseV += delta * 0.00009;
   }, { passive: false });
 
   // UI listeners
@@ -1399,7 +1405,7 @@ export function initOrbitHero({
         } else rafId = requestAnimationFrame(tick);
         clearInterval(miniFlipTimer);
         miniFlipTimer = setInterval(() => {
-          miniBookBtn.classList.toggle('is-flipped');
+          if (!reducedMotion.matches) miniBookBtn.classList.toggle('is-flipped');
         }, 2600);
       }
       measure();
