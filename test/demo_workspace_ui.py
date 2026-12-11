@@ -125,10 +125,21 @@ class DemoWorkspaceTests(unittest.TestCase):
             self.assertIn('id="shelf-root"', resp.text())
             self.assertNotIn('id="change-status"', resp.text())
 
-        # Three local entries switch the Home carousel from demos to actual owner links.
-        rows = [{"notebook_id": str(i), "project_name": "Local notebook " + str(i), "owner_key": str(i) * 32,
-                 "last_opened_at": 100 + i, "mode": "client_review", "preview_source": "live_url",
-                 "raw_source": "https://example.com", "total_count": 0} for i in range(1, 4)]
+        # Use actual room keys: the Worker correctly redirects nonexistent owner links.
+        rows = []
+        for i in range(1, 4):
+            title = "Local notebook " + str(i)
+            room = page.request.post(self.origin + "/api/sessions",
+                data={"name": title, "url": "https://example.com/", "mode": "client"})
+            self.assertTrue(room.ok, room.text())
+            rows.append({"notebook_id": str(i), "project_name": title, "owner_key": room.json()["owner"],
+                         "last_opened_at": 100 + i, "mode": "client_review", "preview_source": "live_url",
+                         "raw_source": "https://example.com", "total_count": 0})
+        # Use the browser library on both backends (the Node default) so
+        # identical local rows can coexist with real backend owner links.
+        page.route("**/api/notebooks", lambda route: route.fulfill(json={"notebooks": [], "storage": "browser"}))
+        page.route("https://example.com/**", lambda route: route.fulfill(
+            content_type="text/html", body="<h1>Project fixture</h1>"))
         page.goto(self.origin + "/?homeMode=orbit")
         page.evaluate("""rows => rows.forEach(r => localStorage.setItem(
             'sitenote.local-notebook:' + r.notebook_id, JSON.stringify(r)))""", rows)
@@ -136,7 +147,9 @@ class DemoWorkspaceTests(unittest.TestCase):
         expect(page.locator("#orbit-myshelf-count")).to_have_text("3")
         page.get_by_role("searchbox").fill("Local notebook 2")
         page.locator("#orbit-search-results button").filter(has_text="Local notebook 2").click()
-        expect(page).to_have_url(self.origin + "/owner/" + "2" * 32)
+        expect(page).to_have_url(self.origin + "/owner/" + rows[1]["owner_key"])
+        expect(page.locator("#workspace")).to_be_visible()
+
 
 
 if __name__ == "__main__":

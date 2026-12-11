@@ -278,16 +278,15 @@ class WorkspaceTests(unittest.TestCase):
         self.seed_shelf()
         active = self.page.locator('#shelf-track .cv[data-active="true"] .cv-title')
         expect(active).to_have_text("Alpha")
-        ring = self.page.locator("#shelf-play-ring")
-        self.page.wait_for_function("document.querySelector('#shelf-play-ring').style.left !== ''")
-        before = ring.evaluate("ring => ring.style.left")
+        cover = self.page.locator('#shelf-track .cv[data-active="true"]')
+        before = cover.evaluate("el => getComputedStyle(el).width")
         self.page.locator("#shelf-track").evaluate("""track => {
           window.shelfActiveWrites = 0;
           new MutationObserver(records => { window.shelfActiveWrites += records.length; })
             .observe(track, {subtree: true, attributes: true, attributeFilter: ['data-active']});
         }""")
         self.page.set_viewport_size({"width": 600, "height": 440})
-        self.page.wait_for_function("old => document.querySelector('#shelf-play-ring').style.left !== old", arg=before)
+        expect(cover).not_to_have_css("width", before)
         self.assertEqual(self.page.evaluate("window.shelfActiveWrites"), 0)
         expect(active).to_have_text("Alpha")
         self.page.get_by_role("button", name="Next notebook").tap()
