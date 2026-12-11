@@ -137,7 +137,7 @@ body.shelf-active.workspace-open .workspace-return-bar {
 .shelf-topbar-actions { justify-self: end; }
 .shelf-view-title { justify-self: center; color: var(--muted); }
 .shelf-detail-brand { justify-self: center; }
-.shelf-topbar-actions .box { transition: background-color .25s var(--ease), color .25s var(--ease); }
+.shelf-topbar-actions .box { min-height: 44px; transition: background-color .25s var(--ease), color .25s var(--ease); }
 .shelf-topbar-actions .box:hover { background: var(--ink); color: var(--paper); }
 
 .shelf-empty-state:not([hidden]) {
@@ -194,6 +194,7 @@ body.shelf-active.workspace-open .workspace-return-bar {
   flex-direction: column;
   align-items: center;
   gap: 8px;
+  width: max-content;
   max-width: calc(100vw - 32px);
 }
 
@@ -210,13 +211,16 @@ body.shelf-active.workspace-open .workspace-return-bar {
   display: inline-flex;
   align-items: stretch;
   flex-wrap: nowrap;
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: thin;
 }
 
 .shelf-tab-ind {
   position: absolute;
   top: -1px;
   left: 0;
-  height: 23px;
+  height: calc(100% + 2px);
   width: 0;
   background: var(--cobalt);
   pointer-events: none;
@@ -235,7 +239,7 @@ body.shelf-active.workspace-open .workspace-return-bar {
 .shelf-tab {
   position: relative;
   z-index: 1;
-  height: 21px;
+  height: 44px;
   margin-left: -1px;
   padding: 0 11px;
   background: transparent;
@@ -252,8 +256,8 @@ body.shelf-active.workspace-open .workspace-return-bar {
 .shelf-tab-del {
   position: relative;
   z-index: 1;
-  height: 21px;
-  width: 19px;
+  height: 44px;
+  width: 44px;
   padding: 0;
   margin-left: -1px;
   background: var(--paper);
@@ -280,7 +284,7 @@ body.shelf-active.workspace-open .workspace-return-bar {
 }
 
 .shelf-add-group {
-  height: 21px;
+  height: 44px;
   padding: 0 10px;
   background: var(--paper);
   color: var(--ink);
@@ -1441,7 +1445,7 @@ body.shelf-active.workspace-open .workspace-return-bar {
   .shelf-view-title, .ds-topbar-right { display: none; }
 
   .shelf-tabs-wrap {
-    top: calc(50% - var(--H) / 2 - 66px);
+    top: max(70px, calc(50% - var(--H) / 2 - 78px));
   }
 
   .shelf-tab {
@@ -1460,8 +1464,8 @@ body.shelf-active.workspace-open .workspace-return-bar {
 
   .shelf-arrow {
     top: calc(50% + var(--H) / 2 + 22px);
-    width: 38px;
-    height: 38px;
+    width: 44px;
+    height: 44px;
   }
 
   .shelf-arrow-prev {
