@@ -64,6 +64,30 @@ class OrbitPhoneTests(unittest.TestCase):
             page.get_by_role("link", name="Enter Workspace").click(no_wait_after=True)
         expect(page.locator("#shelf-root")).to_be_visible()
 
+    def test_workspace_handoff_keeps_the_existing_screen_visible(self):
+        page = self.browser.new_page()
+        self.addCleanup(page.close)
+        page.route("https://fonts.googleapis.com/**", lambda route: route.abort())
+        page.goto(self.origin + "/?homeMode=orbit")
+        page.evaluate("""() => addEventListener('pagehide', () => {
+          const status = document.querySelector('#orbit-navigation-status');
+          const hero = document.querySelector('.orbit-hero');
+          const cta = document.querySelector('.orbit-cta');
+          sessionStorage.setItem('test-handoff', JSON.stringify({
+            status: status.hidden ? '' : status.textContent,
+            heroOpacity: getComputedStyle(hero).opacity,
+            ctaWidth: cta.getBoundingClientRect().width,
+            hasBlankZoom: Boolean(document.querySelector('#orbit-zoom-portal'))
+          }));
+        })""")
+        page.get_by_role("link", name="Enter Workspace").click()
+        expect(page.locator("#shelf-root")).to_be_visible()
+        result = page.evaluate("JSON.parse(sessionStorage.getItem('test-handoff'))")
+        self.assertEqual(result["status"], "Opening Workspace…")
+        self.assertEqual(result["heroOpacity"], "1")
+        self.assertGreater(result["ctaWidth"], 100)
+        self.assertFalse(result["hasBlankZoom"])
+
     def test_classic_mode_is_remembered_without_a_separate_page(self):
         context = self.enterContext(self.browser.new_context())
         page = context.new_page()

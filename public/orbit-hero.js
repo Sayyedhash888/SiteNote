@@ -301,12 +301,7 @@ export function initOrbitHero({
   const obP3Skip = document.getElementById('ob-p3-skip');
   const obP3Submit = document.getElementById('ob-p3-submit');
 
-  // Zoom portal elements
-  const zoomPortal = document.getElementById('orbit-zoom-portal');
-  const ozPage = document.getElementById('oz-page');
-  const ozFront = document.getElementById('oz-front');
-  const ozTitle = document.getElementById('oz-title');
-  const ozSub = document.getElementById('oz-sub');
+  const navigationStatus = document.getElementById('orbit-navigation-status');
 
   let W = window.innerWidth;
   let H = window.innerHeight;
@@ -354,7 +349,7 @@ export function initOrbitHero({
   let onboardPage = 1;
   let authHandle = null;
   let obSelectedFile = null;
-  let zooming = false;
+  let navigating = false;
 
   function measure() {
     W = window.innerWidth;
@@ -548,7 +543,7 @@ export function initOrbitHero({
       };
 
       bookEl.addEventListener('pointerenter', () => {
-        if (focusedIdx >= 0 || grabbedIdx >= 0 || onboardingOpen || zooming) return;
+        if (focusedIdx >= 0 || grabbedIdx >= 0 || onboardingOpen || navigating) return;
         hoveredIdx = i;
         tooltip.textContent = `${data.title} · ${data.category}`;
         tooltip.classList.add('is-visible');
@@ -560,7 +555,7 @@ export function initOrbitHero({
         }
       });
       bookEl.addEventListener('pointerdown', event => {
-        if (event.button !== 0 || activePointerId !== null || focusedIdx >= 0 || onboardingOpen || zooming) return;
+        if (event.button !== 0 || activePointerId !== null || focusedIdx >= 0 || onboardingOpen || navigating) return;
         event.stopPropagation();
         activePointerId = event.pointerId;
         grabbedIdx = i;
@@ -608,7 +603,7 @@ export function initOrbitHero({
         openOnboardingBook();
         return;
       }
-      playBookZoomTransition(() => openUserNotebook(b.data), {
+      openDestination(() => openUserNotebook(b.data), {
         title: b.data.title,
         sub: b.data.modeLabel
       });
@@ -623,7 +618,7 @@ export function initOrbitHero({
   }
 
   function openFocus(idx) {
-    if (idx < 0 || idx >= books.length || onboardingOpen || zooming) return;
+    if (idx < 0 || idx >= books.length || onboardingOpen || navigating) return;
     const openingFocus = focusedIdx < 0;
     focusedIdx = idx;
     focusCoverOpen = false;
@@ -772,47 +767,24 @@ export function initOrbitHero({
     showToast('Shelf shuffled');
   }
 
-  // ── Book-Opening Zoom Transition into /workspace or notebook ──────────────
-  function playBookZoomTransition(onDone, meta = null) {
-    if (zooming) return;
-    if (reducedMotion.matches) { onDone(); return; }
-    zooming = true;
-    closeFocus();
-    if (onboardingOpen) closeOnboardingBook(true);
+  function openDestination(onDone, meta = null) {
+    if (navigating) return;
+    navigating = true;
+    if (onboardingOpen) closeOnboardingBook(false);
     hoveredIdx = -1;
     tooltip.classList.remove('is-visible');
-    document.body.classList.add('orbit-zooming');
-
-    if (meta?.title) ozTitle.textContent = meta.title;
-    else ozTitle.replaceChildren(document.createTextNode('Notebook'), el('br'), document.createTextNode('Shelf'));
-    ozSub.textContent = meta?.sub || 'OPENING WORKSPACE';
-
-    zoomPortal.hidden = false;
-    ozFront.getAnimations().forEach(a => a.cancel());
-    ozPage.getAnimations().forEach(a => a.cancel());
-
-    const coverAnim = ozFront.animate([
-      { transform: 'rotateY(0deg)' },
-      { transform: 'rotateY(-158deg)' }
-    ], {
-      duration: 190,
-      easing: 'cubic-bezier(.22, .85, .3, 1)',
-      fill: 'forwards'
-    });
-
-    const zoomAnim = ozPage.animate([
-      { transform: 'scale(1)' },
-      { transform: 'scale(6.8)' }
-    ], {
-      duration: 240,
-      delay: 55,
-      easing: 'cubic-bezier(.32, 0, .16, 1)',
-      fill: 'forwards'
-    });
-
-    Promise.all([coverAnim.finished, zoomAnim.finished]).then(() => {
-      onDone();
-    }).catch(() => onDone());
+    navigationStatus.textContent = meta?.title ? 'Opening ' + meta.title + '…' : 'Opening Workspace…';
+    navigationStatus.hidden = false;
+    const failed = () => {
+      navigating = false;
+      navigationStatus.hidden = true;
+      showToast('Could not open the notebook. Try again.');
+    };
+    try {
+      Promise.resolve(onDone()).catch(failed);
+    } catch {
+      failed();
+    }
   }
 
   // ── 3D Onboarding Book (3-Page Physical CSS 3D Page-Turn) ──────────────────
@@ -897,7 +869,7 @@ export function initOrbitHero({
   }
 
   async function openOnboardingBook() {
-    if (onboardingOpen || zooming) return;
+    if (onboardingOpen || navigating) return;
     openOnboardingBookHelperClose();
     closeFocus();
     hoveredIdx = -1;
@@ -947,7 +919,7 @@ export function initOrbitHero({
         const freshRows = await reloadNotebooks();
         setUserNotebooks(freshRows);
         if (freshRows.length > 0) {
-          playBookZoomTransition(goToWorkspace);
+          openDestination(goToWorkspace);
         } else {
           obAuthStatus.textContent = 'Signed in — turning to MCP setup…';
           clearTimeout(autoTurnTimer);
@@ -980,12 +952,12 @@ export function initOrbitHero({
 
   function handleEnterWorkspace(event) {
     if (event) event.preventDefault();
-    if (zooming) return;
+    if (navigating) return;
     if (!isLoggedIn()) {
       void openOnboardingBook();
       return;
     }
-    playBookZoomTransition(goToWorkspace);
+    openDestination(goToWorkspace);
   }
 
   function computeTarget(i, elapsed, activeList) {
@@ -996,12 +968,12 @@ export function initOrbitHero({
 
     // Intro burst stagger
     const burstDelay = 0.25 + i * 0.07;
-    if (!phoneDeck && elapsed < burstDelay && focusedIdx < 0 && !onboardingOpen && !zooming) {
+    if (!phoneDeck && elapsed < burstDelay && focusedIdx < 0 && !onboardingOpen && !navigating) {
       return { x: W / 2, y: H / 2, z: 0, rx: 0, ry: 0, rz: (i % 2 ? 1 : -1) * 14, s: 0.15, o: 0, open: 0 };
     }
 
-    // Onboarding or Zooming pushes orbiting books outward
-    if (onboardingOpen || zooming) {
+    // Onboarding pushes orbiting books outward. Navigation leaves the source in place.
+    if (onboardingOpen) {
       const dx = b.p.x - W / 2;
       const dy = b.p.y - H / 2;
       const ang = Math.atan2(dy || (i - 4.5), dx || (i % 2 ? 1 : -1));
@@ -1171,7 +1143,7 @@ export function initOrbitHero({
     lastNow = now;
     const elapsed = (now - startTime) / 1000;
 
-    if (focusedIdx < 0 && !onboardingOpen && !zooming && layoutMode === 'orbit') {
+    if (focusedIdx < 0 && !onboardingOpen && !navigating && layoutMode === 'orbit') {
       phase += (reducedMotion.matches ? 0 : phoneDeck ? 0.014 : 0.035) * dt + phaseV;
       phaseV *= Math.pow(0.93, dt * 60);
     }
@@ -1179,7 +1151,7 @@ export function initOrbitHero({
     const activeList = activeBooksList();
     // A phone rotation moves the entire rail. Re-anchor it before the next paint
     // rather than animating the old rail through the newly laid out hero.
-    const snapDeck = phoneDeckDirty && focusedIdx < 0 && grabbedIdx < 0 && !onboardingOpen && !zooming;
+    const snapDeck = phoneDeckDirty && focusedIdx < 0 && grabbedIdx < 0 && !onboardingOpen && !navigating;
     phoneDeckDirty = false;
     const substeps = 4;
     const h = dt / substeps;
@@ -1207,7 +1179,7 @@ export function initOrbitHero({
       b.el.style.transform = `translate3d(${(x - BW / 2).toFixed(2)}px, ${(y - BH / 2).toFixed(2)}px, ${z.toFixed(2)}px) rotateZ(${rz.toFixed(2)}deg) rotateX(${rx.toFixed(2)}deg) rotateY(${ry.toFixed(2)}deg) scale(${s.toFixed(4)})`;
       b.el.style.opacity = Math.max(0, Math.min(1, o)).toFixed(3);
       b.el.style.zIndex = String(Math.round(500 + z));
-      b.el.style.pointerEvents = o > 0.15 && !onboardingOpen && !zooming ? 'auto' : 'none';
+      b.el.style.pointerEvents = o > 0.15 && !onboardingOpen && !navigating ? 'auto' : 'none';
       b.el.style.setProperty('--open', Math.max(0, Math.min(1, open)).toFixed(4));
       b.el.style.setProperty('--gx', (ry / 22).toFixed(3));
 
@@ -1218,7 +1190,7 @@ export function initOrbitHero({
       b.shadow.style.opacity = shAlpha.toFixed(3);
     }
 
-    if (hoveredIdx >= 0 && focusedIdx < 0 && grabbedIdx < 0 && !onboardingOpen && !zooming) {
+    if (hoveredIdx >= 0 && focusedIdx < 0 && grabbedIdx < 0 && !onboardingOpen && !navigating) {
       const hb = books[hoveredIdx];
       tooltip.style.left = hb.p.x.toFixed(1) + 'px';
       tooltip.style.top = (hb.p.y - (BH * hb.p.s) / 2 - 12).toFixed(1) + 'px';
@@ -1275,7 +1247,7 @@ export function initOrbitHero({
 
   // Stage & global pointer handlers
   stage.addEventListener('pointerdown', event => {
-    if (activePointerId !== null || onboardingOpen || zooming) return;
+    if (activePointerId !== null || onboardingOpen || navigating) return;
     if (focusedIdx >= 0) {
       if (!event.target.closest('.book') && !event.target.closest('.orbit-focus-panel')) closeFocus();
       return;
@@ -1333,7 +1305,7 @@ export function initOrbitHero({
   window.addEventListener('lostpointercapture', event => finishOrbitPointer(event.pointerId, true));
 
   stage.addEventListener('wheel', event => {
-    if (!mounted || focusedIdx >= 0 || onboardingOpen || zooming || layoutMode !== 'orbit') return;
+    if (!mounted || focusedIdx >= 0 || onboardingOpen || navigating || layoutMode !== 'orbit') return;
     const delta = Math.abs(event.deltaY) > Math.abs(event.deltaX) ? event.deltaY : event.deltaX;
     if (!delta) return;
     event.preventDefault();
@@ -1381,7 +1353,7 @@ export function initOrbitHero({
   obP2Back.addEventListener('click', () => setOnboardPage(1));
   obP2Next.addEventListener('click', () => setOnboardPage(3));
   obP3Back.addEventListener('click', () => setOnboardPage(2));
-  obP3Skip.addEventListener('click', () => playBookZoomTransition(goToWorkspace));
+  obP3Skip.addEventListener('click', () => openDestination(goToWorkspace));
 
   let copyResetTimer = 0;
   obCopyMcp.addEventListener('click', async () => {
@@ -1478,7 +1450,7 @@ export function initOrbitHero({
     obP3Submit.textContent = 'Creating Notebook…';
     try {
       await createNotebook({ title, source, url, port, fileName, mode, groupId });
-      playBookZoomTransition(goToWorkspace, {
+      openDestination(goToWorkspace, {
         title,
         sub: `${mode} · OPENING WORKSPACE`
       });
@@ -1526,9 +1498,8 @@ export function initOrbitHero({
   });
 
   window.addEventListener('pageshow', () => {
-    zooming = false;
-    zoomPortal.hidden = true;
-    document.body.classList.remove('orbit-zooming');
+    navigating = false;
+    navigationStatus.hidden = true;
     if (onboardingOpen) closeOnboardingBook(false);
   });
 
