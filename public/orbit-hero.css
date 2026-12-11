@@ -1352,10 +1352,7 @@ body.orbit-focused .orbit-bottom {
 
 body.orbit-onboarding .orbit-hero,
 body.orbit-onboarding .orbit-bottom,
-body.orbit-onboarding .orbit-status,
-body.orbit-zooming .orbit-hero,
-body.orbit-zooming .orbit-bottom,
-body.orbit-zooming .orbit-status {
+body.orbit-onboarding .orbit-status {
   opacity: 0;
   pointer-events: none;
 }
@@ -2012,62 +2009,21 @@ body.orbit-zooming .orbit-status {
   color: var(--ink);
 }
 
-/* ── Logged-in Book-Opening Zoom Portal ───────────────────────────────────── */
-.orbit-zoom-portal {
+/* Keep the real screen visible while the next screen loads. */
+.orbit-navigation-status {
   position: fixed;
-  inset: 0;
+  inset: auto 12px max(18px, env(safe-area-inset-bottom));
+  width: fit-content;
+  margin: 0 auto;
   z-index: 80;
-  display: grid;
-  place-items: center;
-  perspective: 1900px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 9px 14px;
+  background: var(--paper);
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 600;
   pointer-events: none;
-}
-
-.oz-book {
-  position: relative;
-  width: clamp(220px, 24vw, 340px);
-  aspect-ratio: 1 / 1.327;
-  transform-style: preserve-3d;
-  will-change: transform;
-}
-
-.oz-page {
-  position: absolute;
-  inset: 0;
-  background: #EDEBE6;
-  border-radius: 3px 8px 8px 3px;
-  box-shadow: 0 28px 65px rgba(20, 16, 10, .28);
-  will-change: transform;
-}
-
-.oz-front {
-  position: absolute;
-  inset: 0;
-  transform-style: preserve-3d;
-  transform-origin: left center;
-  will-change: transform;
-}
-
-.oz-front-face,
-.oz-front-inside {
-  position: absolute;
-  inset: 0;
-  backface-visibility: hidden;
-  border-radius: 3px 8px 8px 3px;
-}
-
-.oz-front-face {
-  background: var(--cobalt);
-  color: #f4f1ea;
-  padding: 12% 11%;
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-}
-
-.oz-front-inside {
-  transform: rotateY(180deg);
-  background: #ecebe6;
 }
 
 @media (max-width: 759px) {
