@@ -89,6 +89,24 @@ class OrbitPhoneTests(unittest.TestCase):
         self.assertGreater(result["ctaWidth"], 100)
         self.assertFalse(result["hasBlankZoom"])
 
+    def test_orbit_holds_still_until_the_visitor_moves_it(self):
+        page = self.browser.new_page(viewport={"width": 1440, "height": 900})
+        self.addCleanup(page.close)
+        page.route("https://fonts.googleapis.com/**", lambda route: route.abort())
+        page.goto(self.origin + "/?homeMode=orbit")
+        expect(page.locator("#orbit-stage .book").first).to_be_visible()
+        signature = """() => [...document.querySelectorAll('#orbit-stage .book')]
+            .map(book => book.style.transform).join('|')"""
+        before = page.evaluate(signature)
+        page.wait_for_timeout(320)
+        self.assertEqual(page.evaluate(signature), before)
+        page.mouse.move(25, 320)
+        page.wait_for_timeout(320)
+        stationary = page.evaluate(signature)
+        page.mouse.wheel(0, 180)
+        page.wait_for_timeout(220)
+        self.assertNotEqual(page.evaluate(signature), stationary)
+
     def test_reveal_places_opaque_covers_before_showing_the_shelf_art(self):
         for width, height in ((1440, 900), (390, 780)):
             with self.subTest(width=width), self.browser.new_context(
