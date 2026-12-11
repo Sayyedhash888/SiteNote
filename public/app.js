@@ -436,6 +436,7 @@ function renderNotes() {
   $('notes-count').textContent = state.notes.length;
   $('notes-count').hidden = !state.notes.length;
   $('client-notes-count').textContent = state.notes.length;
+  $('review-draft-context').hidden = state.role !== 'guest' || !clientReview?.dirty();
   if (!state.notes.length) { filter = 'all'; $('search').value = ''; }
   $('search').hidden = !state.notes.length;
   document.querySelector('.filters').hidden = !state.notes.length;
@@ -456,7 +457,7 @@ function renderNotes() {
   const cards = [];
   if (!notes.length) {
     const blank = node('div', 'empty-notes');
-    blank.append(node('strong', '', state.notes.length ? 'No matching notes' : 'No notes yet'),
+    blank.append(node('strong', '', state.notes.length ? 'No matching notes' : state.role === 'guest' ? 'No shared notes yet' : 'No notes yet'),
       node('p', '', state.notes.length ? 'Try another status or search.' : 'Browse the preview, then draw a mark or describe what needs to change.'));
     if (state.notes.length) {
       const reset = node('button', 'button', 'Show all notes');
@@ -998,6 +999,7 @@ function setNotesOpen(open, opener) {
   const panel = $('review-panel');
   if (open && panel.hidden) notesOpener = opener;
   panel.hidden = !open;
+  $('review-draft-context').hidden = !open || state?.role !== 'guest' || !clientReview?.dirty();
   if (!open) $('identity-banner').hidden = true;
   if (clientSheet) syncClientSheet();
   if (open) { unreadReplies = false; $('client-notes').classList.remove('unread'); }
@@ -1657,7 +1659,7 @@ function render(next) {
       try { $('auto-packet').checked = localStorage.getItem(packetPreference()) !== 'false'; } catch {}
       startPendingPacket();
     }
-    if (!developer) $('review-context').textContent = 'Check saved feedback and review fixes here.';
+    if (!developer) $('review-context').textContent = 'Shared feedback and fixes appear here.';
   }
   if (!previous || previous.source !== state.source || previous.port !== state.port || previous.local !== state.local) {
     $('bridge-box').hidden = !(state.local && state.role === 'owner');

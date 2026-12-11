@@ -76,6 +76,16 @@ class ReviewPolishTests(unittest.TestCase):
                 notes = page.locator("#client-notes").bounding_box()
                 self.assertLess(batch.bounding_box()["y"] + batch.bounding_box()["height"], notes["y"] + 2)
 
+    def test_notes_distinguish_an_unsent_guest_draft_from_shared_notes(self):
+        page = self.enter_review(actor="guest")
+        self.draw_guest_mark(page)
+        page.locator("#client-notes").tap()
+        panel = page.locator("#review-panel")
+        expect(panel.get_by_text("No shared notes yet")).to_be_visible()
+        expect(panel.get_by_text("Your draft is not shared.", exact=False)).to_be_visible()
+        page.locator("#close-notes").tap()
+        expect(page.locator("#client-batch-share")).to_be_visible()
+
     def test_phone_slate_settings_are_in_line_without_losing_preview_height(self):
         for width in (390, 320):
             with self.subTest(width=width):
