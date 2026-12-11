@@ -436,6 +436,9 @@ class CanvasReviewTest(unittest.TestCase):
                              ("touchMove", [(145, 130)]), ("touchEnd", [])):
             cdp.send("Input.dispatchTouchEvent", {"type": kind, "touchPoints": [
                 {"x": box["x"] + x, "y": box["y"] + y} for x, y in points]})
+        # Chromium can suppress a synthesized tap immediately after a CDP drag.
+        expect(phone.locator("#client-batch-share")).to_be_visible()
+        phone.wait_for_timeout(500)
         with phone.expect_response(lambda r: r.request.method == "POST" and r.url.endswith("/notes")) as saved:
             phone.locator("#client-batch-share").tap()
         self.assertTrue(saved.value.ok, saved.value.status)
