@@ -89,16 +89,12 @@ class OrbitPhoneTests(unittest.TestCase):
         self.assertGreater(result["ctaWidth"], 100)
         self.assertFalse(result["hasBlankZoom"])
 
-    def test_reduced_motion_does_not_flip_the_headline_or_animate_focus(self):
+    def test_reduced_motion_keeps_the_controls_still_and_opens_focus_in_place(self):
         page = self.browser.new_page(reduced_motion="reduce")
         self.addCleanup(page.close)
         page.route("https://fonts.googleapis.com/**", lambda route: route.abort())
         page.goto(self.origin)
-        mini = page.locator("#orbit-mini-book")
-        expect(mini).to_be_visible()
-        before = mini.get_attribute("class")
-        page.wait_for_timeout(2800)
-        self.assertEqual(mini.get_attribute("class"), before)
+        expect(page.get_by_role("button", name="Shuffle notebooks")).to_be_visible()
         page.get_by_role("searchbox").fill("Oakhaven")
         page.locator("#orbit-search-results button").filter(has_text="Oakhaven").click()
         expect(page.locator("#orbit-focus-title")).to_have_text("Oakhaven Law")
@@ -156,6 +152,17 @@ class OrbitPhoneTests(unittest.TestCase):
                 self.assertTrue(frames)
                 self.assertTrue(all(count == 10 and not translucent and not crossed
                                     for count, translucent, crossed in frames), frames)
+
+    def test_headline_is_readable_and_shuffle_is_an_explicit_control(self):
+        page = self.browser.new_page(viewport={"width": 390, "height": 780}, is_mobile=True, has_touch=True)
+        self.addCleanup(page.close)
+        page.route("https://fonts.googleapis.com/**", lambda route: route.abort())
+        page.goto(self.origin + "/?homeMode=orbit")
+        heading = page.get_by_role("heading", name="One Shelf for Every Web Review.")
+        expect(heading).to_be_visible()
+        expect(heading.get_by_role("button")).to_have_count(0)
+        page.get_by_role("button", name="Shuffle notebooks").tap()
+        expect(page.get_by_text("Shelf shuffled")).to_be_visible()
 
     def test_home_above_fold_explains_and_opens_a_sample_review(self):
         page = self.browser.new_page(viewport={"width": 320, "height": 568}, is_mobile=True, has_touch=True)
@@ -306,7 +313,7 @@ class OrbitPhoneTests(unittest.TestCase):
         result = page.evaluate("""async () => {
           const books = [...document.querySelectorAll('#orbit-stage .book')];
           const controls = ['.orbit-wordmark', '.orbit-search-pill', '.orbit-acct-btn',
-            '.orbit-headline', '.orbit-cta', '.orbit-filters', '.orbit-mode-switch'];
+            '.orbit-headline', '.orbit-cta', '.orbit-filters', '.orbit-layout-actions'];
           const overlap = (a, b) => Math.min(a.right, b.right) - Math.max(a.left, b.left) > 3 &&
             Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 3;
           const collisions = new Set();
