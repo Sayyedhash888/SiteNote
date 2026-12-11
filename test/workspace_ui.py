@@ -1,5 +1,6 @@
 """Mobile Workspace regressions. Run with python test/workspace_ui.py."""
 
+import json
 import os
 import re
 import subprocess
@@ -66,6 +67,38 @@ class WorkspaceTests(unittest.TestCase):
         self.page.reload()
         expect(self.page.locator("#shelf-root")).to_be_visible()
         expect(self.page.locator("#name")).to_be_hidden()
+
+    def test_saved_notebooks_have_a_readable_list_and_keep_filters(self):
+        self.seed_shelf()
+        toggle = self.page.get_by_role("button", name="View list")
+        toggle.tap()
+        listed = self.page.get_by_role("region", name="Your notebooks")
+        expect(listed).to_be_visible()
+        expect(listed.get_by_role("button", name="Open Alpha")).to_be_visible()
+        expect(listed.get_by_role("button", name="Open Beta")).to_be_visible()
+        expect(self.page.locator("#shelf-stage")).to_be_hidden()
+        self.page.get_by_role("tab", name="ARCHIVED").tap()
+        expect(listed.get_by_text("No notebooks match this filter.")).to_be_visible()
+        self.page.get_by_role("tab", name="ALL", exact=True).tap()
+        expect(listed.get_by_role("button", name="Open Beta")).to_be_visible()
+        self.page.get_by_role("button", name="View shelf").tap()
+        expect(listed).to_be_hidden()
+        expect(self.page.locator("#shelf-stage")).to_be_visible()
+
+    def test_list_can_open_a_genuine_local_notebook(self):
+        title = "Actual list project"
+        room = self.page.request.post(self.origin + "/api/sessions",
+            data={"name": title, "url": "https://example.com/"}).json()
+        row = {"notebook_id": "list-project", "project_name": title, "owner_key": room["owner"],
+               "last_opened_at": 100, "mode": "client_review", "preview_source": "live_url",
+               "raw_source": "https://example.com", "total_count": 0}
+        self.page.add_init_script("localStorage.setItem('sitenote.local-notebook:list-project', " +
+                                  json.dumps(json.dumps(row)) + ")")
+        self.page.goto(self.origin + "/workspace")
+        self.page.get_by_role("button", name="View list").tap()
+        self.page.get_by_role("button", name="Open " + title).tap()
+        expect(self.page).to_have_url(self.origin + "/owner/" + room["owner"])
+        expect(self.page.locator("#project-title")).to_have_text(title)
 
     def test_saved_shelf_controls_are_touch_sized(self):
         self.seed_shelf()
