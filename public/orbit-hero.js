@@ -109,7 +109,6 @@ export function initOrbitHero({
   const miniBookBtn = document.getElementById('orbit-mini-book');
   const searchInput = document.getElementById('orbit-search');
   const searchResults = document.getElementById('orbit-search-results');
-  const statusTextEl = document.getElementById('orbit-status-text');
   const filtersContainer = document.getElementById('orbit-filters');
   let filterChips = [...root.querySelectorAll('.orbit-chip')];
   const modeBtns = [...root.querySelectorAll('.orbit-mode-btn')];
@@ -522,9 +521,6 @@ export function initOrbitHero({
       const usedGroups = groups.filter(g => books.some(b => b.data.groupId === g.id));
       if (activeGroupId && !usedGroups.some(g => g.id === activeGroupId)) activeGroupId = null;
 
-      if (statusTextEl) {
-        statusTextEl.textContent = ['Zephyr', 'Slate', ...usedGroups.map(g => g.name), 'MCP'].join(' · ');
-      }
       if (filtersContainer) {
         filtersContainer.replaceChildren();
         for (const cat of ['Zephyr', 'Slate']) {
@@ -553,7 +549,6 @@ export function initOrbitHero({
       }
     } else {
       activeGroupId = null;
-      if (statusTextEl) statusTextEl.textContent = 'Zephyr · Slate · MCP';
       if (filtersContainer) {
         filtersContainer.replaceChildren();
         for (const cat of ['Zephyr', 'Slate', 'MCP', 'UI Audit']) {

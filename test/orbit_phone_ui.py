@@ -1,5 +1,6 @@
 """Responsive Orbit regression against an isolated localhost server."""
 import os
+import re
 import subprocess
 import tempfile
 import unittest
@@ -87,6 +88,26 @@ class OrbitPhoneTests(unittest.TestCase):
         self.assertEqual(result["heroOpacity"], "1")
         self.assertGreater(result["ctaWidth"], 100)
         self.assertFalse(result["hasBlankZoom"])
+
+    def test_primary_surfaces_keep_the_same_left_aligned_brand(self):
+        page = self.browser.new_page(viewport={"width": 390, "height": 780}, is_mobile=True, has_touch=True)
+        self.addCleanup(page.close)
+        page.route("https://fonts.googleapis.com/**", lambda route: route.abort())
+        room = page.request.post(self.origin + "/api/sessions",
+            data={"name": "Brand check", "url": "https://example.com/"}).json()
+        for route, header in (
+            ("/?homeMode=orbit", ".orbit-topbar"),
+            ("/workspace", ".shelf-topbar"),
+            ("/?homeMode=classic", "header.top"),
+            ("/owner/" + room["owner"], "header.top"),
+            ("/workspace?demo=oakhaven-law", ".sample-nav"),
+        ):
+            with self.subTest(header=header):
+                page.goto(self.origin + route)
+                mark = page.locator(header).get_by_role("link", name="SiteNote home")
+                expect(mark).to_be_visible()
+                expect(mark.locator("img")).to_have_attribute("src", re.compile(r"/sitenote-logo\.svg$"))
+                self.assertLess(mark.bounding_box()["x"], 37)
 
     def test_classic_mode_is_remembered_without_a_separate_page(self):
         context = self.enterContext(self.browser.new_context())

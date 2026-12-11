@@ -133,6 +133,7 @@ legend { padding: 0; margin-bottom: 7px; }
 }
 .brand { display: block; flex: none; }
 .brand img { display: block; width: 144px; height: auto; }
+.site-wordmark img { width: clamp(104px, 10vw, 144px); }
 .entry-footer { display: none; }
 main:has(> :is(#home, #account-screen):not([hidden])) + .entry-footer {
   display: grid; justify-items: center; border-top: 1px solid var(--rule);
