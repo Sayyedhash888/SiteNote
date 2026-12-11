@@ -988,6 +988,16 @@ body.orbit-focused .orbit-bottom {
   cursor: pointer;
 }
 .orbit-shuffle:hover { border-color: var(--ink); }
+.orbit-motion {
+  display: grid;
+  place-items: center;
+  padding: 0;
+  inline-size: 44px;
+  min-block-size: 44px;
+}
+.orbit-motion[hidden], .orbit-motion-play, .orbit-motion.is-paused .orbit-motion-pause { display: none; }
+.orbit-motion.is-paused .orbit-motion-play { display: block; }
+.orbit-motion svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 
 .orbit-mode-switch {
   pointer-events: auto;
