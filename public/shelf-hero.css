@@ -141,6 +141,15 @@ body.shelf-active.workspace-open .workspace-return-bar {
 .shelf-topbar-actions .box:hover { background: var(--ink); color: var(--paper); }
 
 .shelf-topbar-actions { display: flex; align-items: center; gap: 6px; }
+.shelf-topbar-actions .box { padding-inline: 10px; font-size: 12px; letter-spacing: 0; text-transform: none; }
+.shelf-topbar #shelf-workspace-btn {
+  background: var(--ink);
+  color: #fff;
+  border-radius: 999px;
+  padding-inline: 10px;
+  text-transform: none;
+}
+.shelf-topbar #shelf-workspace-btn:hover { background: var(--cobalt); }
 .shelf-root.shelf-is-list { overflow-y: auto; }
 .shelf-root.shelf-is-list .shelf-topbar { position: sticky; top: 0; z-index: 30; background: var(--paper); }
 .shelf-root.shelf-is-list .shelf-tabs-wrap {
@@ -1564,4 +1573,11 @@ body.shelf-active.workspace-open .workspace-return-bar {
   .ds-close {
     transition-duration: 1ms !important;
   }
+}
+
+@media (max-width: 360px) {
+  .shelf-topbar { padding-inline: 12px; }
+  .shelf-topbar .site-wordmark img { width: 88px; }
+  .shelf-topbar-actions { gap: 4px; }
+  .shelf-topbar-actions .box { padding-inline: 8px; }
 }

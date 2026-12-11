@@ -68,6 +68,18 @@ class WorkspaceTests(unittest.TestCase):
         expect(self.page.locator("#shelf-root")).to_be_visible()
         expect(self.page.locator("#name")).to_be_hidden()
 
+    def test_saved_workspace_has_an_explicit_primary_creation_action(self):
+        self.seed_shelf()
+        header = self.page.locator(".shelf-topbar")
+        create = header.get_by_role("button", name="Create notebook")
+        expect(create).to_be_visible()
+        expect(header.get_by_role("button", name="View list")).to_be_visible()
+        expect(self.page.locator(".shelf-footer").get_by_role("link", name="GitHub")).to_have_attribute(
+            "href", "https://github.com/Sayyedhash888/SiteNote"
+        )
+        create.tap()
+        expect(self.page.locator("#name")).to_be_focused()
+
     def test_saved_notebooks_have_a_readable_list_and_keep_filters(self):
         self.seed_shelf()
         toggle = self.page.get_by_role("button", name="View list")
