@@ -104,6 +104,7 @@ class DemoWorkspaceTests(unittest.TestCase):
         page.route("https://fonts.googleapis.com/**", lambda route: route.abort())
         page.goto(self.origin + "/?homeMode=orbit")
         filters = page.get_by_role("group", name="Filter demo examples")
+        expect(filters.get_by_role("button")).to_have_count(4)
         self.assertEqual(filters.get_by_role("button").all_text_contents(),
                          ["Clients", "Solo", "With an agent", "UI audits"])
         agent = filters.get_by_role("button", name="With an agent")

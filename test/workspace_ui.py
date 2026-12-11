@@ -67,6 +67,16 @@ class WorkspaceTests(unittest.TestCase):
         expect(self.page.locator("#shelf-root")).to_be_visible()
         expect(self.page.locator("#name")).to_be_hidden()
 
+    def test_empty_shelf_has_one_clear_creation_action(self):
+        self.page.goto(self.origin + "/workspace")
+        expect(self.page.get_by_role("heading", name="Start your first review")).to_be_visible()
+        create = self.page.get_by_role("button", name="Create notebook", exact=True)
+        expect(create).to_have_count(1)
+        expect(self.page.locator("#shelf-play-ring")).to_be_hidden()
+        expect(self.page.locator("#shelf-tabs")).to_be_hidden()
+        create.tap()
+        expect(self.page.locator("#name")).to_be_focused()
+
     def test_auth_delay_shows_workspace_feedback(self):
         self.check_slow_workspace("**/api/auth/config")
 
@@ -114,9 +124,10 @@ class WorkspaceTests(unittest.TestCase):
 
     def seed_shelf(self):
         self.page.add_init_script("""(() => {
+          const firstOpen = Date.now();
           ['Alpha', 'Beta'].forEach((name, index) => localStorage.setItem('sitenote.local-notebook:' + name,
             JSON.stringify({notebook_id: name, project_name: name, owner_key: 'a'.repeat(32),
-              last_opened_at: Date.now() - index, mode: 'client_review', preview_source: 'live_url',
+              last_opened_at: firstOpen - index, mode: 'client_review', preview_source: 'live_url',
               raw_source: 'https://example.com', total_count: 0})));
         })()""")
         self.page.goto(self.origin + "/workspace")

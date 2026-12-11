@@ -140,6 +140,49 @@ body.shelf-active.workspace-open .workspace-return-bar {
 .shelf-topbar-actions .box { transition: background-color .25s var(--ease), color .25s var(--ease); }
 .shelf-topbar-actions .box:hover { background: var(--ink); color: var(--paper); }
 
+.shelf-empty-state:not([hidden]) {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  text-align: center;
+  gap: 14px;
+  padding: 80px 22px;
+}
+.shelf-empty-state h1 {
+  margin: 0;
+  font: 600 clamp(30px, 5vw, 56px)/1.02 "Newsreader", Georgia, serif;
+}
+.shelf-empty-state p { margin: 0 0 6px; max-width: 34ch; color: var(--muted); }
+.shelf-empty-art {
+  display: grid;
+  place-items: center;
+  width: 68px;
+  height: 78px;
+  color: var(--cobalt);
+  background: var(--sheet);
+  border: 1px solid currentColor;
+  transform: rotate(-6deg);
+}
+.shelf-empty-art svg { width: 40px; fill: none; stroke: currentColor; stroke-width: 2; }
+.shelf-empty-state .box {
+  min-height: 46px;
+  border-radius: 999px;
+  border-color: var(--ink);
+  padding: 0 23px;
+  background: var(--ink);
+  color: #fff;
+  font-size: 14px;
+  font-weight: 650;
+  letter-spacing: 0;
+  text-transform: none;
+}
+.shelf-empty-state .box:hover { background: var(--cobalt); }
+.shelf-root.shelf-is-empty :is(.shelf-stage, .shelf-tabs-wrap, .shelf-play-ring, .shelf-caption, .shelf-arrow) {
+  display: none;
+}
+
 /* ── Filter Tabs & Custom Groups ──────────────────────────────────────────── */
 .shelf-tabs-wrap {
   position: fixed;
