@@ -329,6 +329,35 @@ class OrbitPhoneTests(unittest.TestCase):
         page.locator("#sn-boot").wait_for(state="hidden")
         expect(page.get_by_role("link", name="Enter Workspace")).to_be_visible()
 
+    def test_selected_book_close_receives_pointer_across_its_face(self):
+        for width, height in ((768, 600), (820, 1024), (1440, 900)):
+            with self.subTest(width=width), self.browser.new_context(
+                viewport={"width": width, "height": height}, reduced_motion="reduce"
+            ) as context:
+                page = context.new_page()
+                page.route("https://fonts.googleapis.com/**", lambda route: route.abort())
+                page.goto(self.origin + "/?homeMode=orbit")
+                page.get_by_role("searchbox").fill("Oakhaven")
+                page.locator("#orbit-search-results button").filter(has_text="Oakhaven Law").click()
+                close = page.get_by_role("button", name="Close focus view")
+                navigations = []
+                page.on("framenavigated", lambda frame: navigations.append(frame.url)
+                        if frame == page.main_frame else None)
+                for fx, fy in ((.5, .5), (.22, .22), (.78, .22), (.22, .78), (.78, .78)):
+                    expect(page.locator("#orbit-focus-title")).to_have_text("Oakhaven Law")
+                    expect(page.locator(".orbit-topbar")).to_be_hidden()
+                    box = close.bounding_box()
+                    point = [box["x"] + box["width"] * fx, box["y"] + box["height"] * fy]
+                    self.assertTrue(close.evaluate(
+                        "(button, [x,y]) => button.contains(document.elementFromPoint(x,y))", point
+                    ), (width, point))
+                    page.mouse.click(*point)
+                    expect(page.locator(".orbit-topbar")).to_be_visible()
+                    self.assertEqual(navigations, [])
+                    page.keyboard.press("Enter")
+                    expect(close).to_be_visible()
+                    expect(page.locator("#orbit-focus-title")).to_have_text("Oakhaven Law")
+
     def test_tablet_open_spread_has_a_real_gutter_before_details(self):
         page = self.browser.new_page(viewport={"width": 768, "height": 1024}, is_mobile=True,
                                      has_touch=True, reduced_motion="reduce")
