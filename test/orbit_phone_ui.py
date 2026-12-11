@@ -153,6 +153,28 @@ class OrbitPhoneTests(unittest.TestCase):
                 self.assertTrue(all(count == 10 and not translucent and not crossed
                                     for count, translucent, crossed in frames), frames)
 
+    def test_the_home_description_has_contrast_and_covers_stay_secondary(self):
+        page = self.browser.new_page(viewport={"width": 1440, "height": 900})
+        self.addCleanup(page.close)
+        page.route("https://fonts.googleapis.com/**", lambda route: route.abort())
+        page.goto(self.origin + "/?homeMode=orbit")
+        expect(page.locator("#orbit-stage .book").first).to_be_visible()
+        result = page.evaluate("""() => {
+          const luma = color => color.match(/[0-9.]+/g).slice(0, 3).map(Number)
+            .map(x => x / 255).map(x => x <= .04045 ? x / 12.92 : ((x + .055) / 1.055) ** 2.4)
+            .reduce((sum, c, i) => sum + c * [.2126, .7152, .0722][i], 0);
+          const fore = luma(getComputedStyle(document.querySelector('.orbit-sub')).color);
+          const back = luma(getComputedStyle(document.body).backgroundColor);
+          return {
+            contrast: (back + .05) / (fore + .05),
+            maxCoverWidth: Math.max(...[...document.querySelectorAll('#orbit-stage .book')]
+              .map(cover => cover.getBoundingClientRect().width)),
+            intrinsicCoverWidth: document.querySelector('#orbit-stage .book').offsetWidth,
+          };
+        }""")
+        self.assertGreaterEqual(result["contrast"], 4.5)
+        self.assertLess(result["maxCoverWidth"], result["intrinsicCoverWidth"])
+
     def test_headline_is_readable_and_shuffle_is_an_explicit_control(self):
         page = self.browser.new_page(viewport={"width": 390, "height": 780}, is_mobile=True, has_touch=True)
         self.addCleanup(page.close)

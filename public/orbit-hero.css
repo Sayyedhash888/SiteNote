@@ -3,7 +3,7 @@
 body.orbit-active {
   --paper: #f4f1ea;
   --ink: #141414;
-  --mute: #86827a;
+  --mute: #615d54;
   --cobalt: #1F3FB0;
   --line: rgba(20, 20, 20, .1);
   --spring: cubic-bezier(.34, 1.56, .64, 1);
@@ -70,8 +70,8 @@ body.orbit-active::before {
   width: var(--BW);
   height: var(--BH);
   border-radius: 6px;
-  background: rgba(58, 44, 28, .34);
-  filter: blur(16px);
+  background: rgba(58, 44, 28, .20);
+  filter: blur(13px);
   pointer-events: none;
   will-change: transform, opacity;
   z-index: 1;
@@ -144,7 +144,7 @@ body.orbit-active::before {
   content: "";
   position: absolute;
   inset: -20%;
-  background: linear-gradient(115deg, transparent 36%, rgba(255, 255, 255, .42) 50%, transparent 64%);
+  background: linear-gradient(115deg, transparent 36%, rgba(255, 255, 255, .16) 50%, transparent 64%);
   mix-blend-mode: soft-light;
   transform: translateX(calc(var(--gx, 0) * 18%));
   pointer-events: none;

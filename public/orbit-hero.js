@@ -921,7 +921,7 @@ export function initOrbitHero({
     let tx = pt.x + nx * -18;
     let ty = pt.y + ny * -14;
     let tz = Math.cos(i) * 14;
-    let ts = 1;
+    let ts = .90;
     let trz = (i % 2 ? 1 : -1) * 4;
     let trx = ny * -16;
     let try_ = nx * 22;
