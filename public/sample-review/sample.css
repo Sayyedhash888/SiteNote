@@ -25,6 +25,11 @@ h2 { font-size: clamp(1.35rem,2.6vw,1.9rem); line-height: 1.15; margin: 12px 0 8
 #note-body { margin: 0 0 18px; max-width: 42ch; }
 #compare { background: var(--ink); color: white; font: 650 .93rem system-ui, sans-serif; border: 1px solid var(--ink); border-radius: 3px; min-height: 44px; padding: .65em 1em; cursor: pointer; }
 #compare:hover { background: #353732; }
+[data-comparison-detail] { scroll-margin-block-start: 12px; }
+#back-to-compare {
+  min-height: 44px; padding: 0; border: 0; background: transparent; color: var(--ink);
+  font: inherit; text-decoration: underline; text-underline-offset: .2em; cursor: pointer;
+}
 #change-status { margin: .65em 0 0; font-size: .87rem; color: var(--quiet); }
 #change-status:empty { display: none; }
 .plate { grid-column: 1; grid-row: 1; margin: 0; min-width: 0; }

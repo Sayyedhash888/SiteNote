@@ -135,6 +135,51 @@ class DemoWorkspaceTests(unittest.TestCase):
                 page.get_by_role("button", name="Show suggested change").click()
                 expect(page.locator("#version")).to_have_text("Suggested")
 
+    def test_compact_comparison_reaches_the_detail_and_returns_focus_to_the_toggle(self):
+        cases = (
+            (320, 568, True, "reduce", "Oakhaven Law", ".practice-tag"),
+            (568, 320, False, "reduce", "Oakhaven Law", ".practice-tag"),
+            (568, 320, True, "no-preference", "Looma Archive", ".gallery-plate"),
+            (320, 568, False, "no-preference", "Kestrel Cloud", ".latency"),
+        )
+        for width, height, touch, motion, title, selector in cases:
+            with self.subTest(width=width, book=title), self.browser.new_context(
+                viewport={"width": width, "height": height}, has_touch=touch, is_mobile=touch,
+                reduced_motion=motion
+            ) as context:
+                page = context.new_page()
+                page.route("https://fonts.googleapis.com/**", lambda route: route.abort())
+                page.goto(self.origin)
+                page.get_by_role("searchbox").fill(title)
+                hit = page.locator("#orbit-search-results button").first
+                hit.tap() if touch else hit.press("Enter")
+                link = page.get_by_role("link", name="Try in Workspace")
+                link.tap() if touch else link.press("Enter")
+                expect(page.get_by_role("heading", name=title, exact=True)).to_be_visible()
+                sample_url = page.url
+                detail = page.locator("#scene " + selector).first
+                compare = page.locator("#compare")
+                back = page.get_by_role("button", name="Back to comparison")
+                expect(back).to_be_hidden()
+                transfers = 0
+                for version in ("Suggested", "Original", "Suggested", "Original"):
+                    compare.tap() if touch else compare.press("Enter")
+                    expect(page.locator("#version")).to_have_text(version)
+                    expect(detail).to_be_in_viewport(ratio=1)
+                    if detail.evaluate("el => el === document.activeElement"):
+                        transfers += 1
+                        expect(back).to_be_in_viewport(ratio=1)
+                        if touch:
+                            back.tap()
+                        else:
+                            page.keyboard.press("Tab")
+                            expect(back).to_be_focused()
+                            page.keyboard.press("Enter")
+                    expect(compare).to_be_focused()
+                    expect(compare).to_be_in_viewport(ratio=1)
+                    expect(page).to_have_url(sample_url)
+                self.assertGreater(transfers, 0)
+
     def test_demo_filters_describe_the_examples_not_product_modes(self):
         page = self.browser.new_page(reduced_motion="reduce")
         self.addCleanup(page.close)
