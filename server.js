@@ -22,6 +22,7 @@ const file = process.env.DATA_FILE || path.join(__dirname, 'data.json');
 const store = openStore(file);
 const publicDir = path.join(__dirname, 'public');
 const appShell = path.join(publicDir, 'index.html');
+const { workspaceDemo } = require('./public/demo-books.mjs');
 const notebookPrefixes = ['/__sitenote_notebook', '/__scopeshield_notebook'];
 function stripNotebookPrefix(url) {
   const prefix = notebookPrefixes.find(value => url.startsWith(value + '/'));
@@ -434,6 +435,9 @@ app.get('/api/session/:key/packet', review, async (req, res) => {
   } finally { packetTransfers.delete(session.owner); }
 });
 app.get(['/', '/index.html', '/workspace', '/legacy', '/r/:key', '/owner/:key'], async (req, res) => {
+  if (workspaceDemo(new URL(req.url, 'http://localhost'))) {
+    return res.sendFile(path.join(publicDir, 'sample-review', 'index.html'));
+  }
   const html = await readFile(appShell, 'utf8');
   res.set('Content-Security-Policy', preloaderCsp(res.get('Content-Security-Policy'), preloaderHashes(html)));
   res.type('html').end(req.method === 'HEAD' ? undefined : html);

@@ -9,6 +9,7 @@ import { NOTEBOOK_MCP_INSTRUCTIONS, registerNotebookTools } from '../notebook-mc
 import { mcpHttp } from './mcp-http.js';
 import { notebookLinks } from '../notebook-serializer.mjs';
 import { version } from '../package.json';
+import { workspaceDemo } from '../public/demo-books.mjs';
 import { developerRegistry, notebookFields } from './developer-registry.js';
 import { accountRequired, agentHeader, authConfig, clerkCsp, clerkUser, legacyCreateHeader, ownerRequired, requireUser, resolveAuth, scopeHeader, userHeader } from './auth.js';
 import { apiError, failure, json, livePath, operationId, previewRequestLimit, previewSizeError, privateHeaders, readJson, reply, requireSameHost, roomToken, widgetHeaders } from './worker-http.js';
@@ -229,7 +230,7 @@ async function fetchWorker(request, env) {
   }
 
   const reviewPage = /^\/(?:workspace\/?|legacy\/?|(?:owner|r)\/[^/]+\/?)$/.test(path);
-  url.pathname = reviewPage ? '/' : path;
+  url.pathname = workspaceDemo(url) ? '/sample-review/' : reviewPage ? '/' : path;
   const assetRequest = new Request(url, request);
   const shellPath = ['/', '/index.html'].includes(url.pathname);
   if (shellPath) {
