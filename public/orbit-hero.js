@@ -172,6 +172,7 @@ export function initOrbitHero({
   const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
   let phoneDeck = null;
   let phoneDeckDirty = false;
+  let stageNeedsLayout = true;
 
   let mounted = false;
   let rafId = 0;
@@ -287,6 +288,8 @@ export function initOrbitHero({
   }
 
   function buildBooksDom(list, instant = false) {
+    stage.classList.add('orbit-stage-awaiting-page');
+    stageNeedsLayout = true;
     stage.textContent = '';
     books.length = 0;
     activeDataList = list.slice();
@@ -799,12 +802,6 @@ export function initOrbitHero({
     const activeSlot = activeList.indexOf(i);
     const totalActive = Math.max(1, activeList.length);
 
-    // Intro burst stagger
-    const burstDelay = 0.25 + i * 0.07;
-    if (!phoneDeck && elapsed < burstDelay && focusedIdx < 0 && !onboardingOpen && !navigating) {
-      return { x: W / 2, y: H / 2, z: 0, rx: 0, ry: 0, rz: (i % 2 ? 1 : -1) * 14, s: 0.15, o: 0, open: 0 };
-    }
-
     // Onboarding pushes orbiting books outward. Navigation leaves the source in place.
     if (onboardingOpen) {
       const dx = b.p.x - W / 2;
@@ -922,7 +919,7 @@ export function initOrbitHero({
         z: front * 34,
         rx: 0, ry: -Math.sin(a) * 14, rz: Math.sin(a) * 7,
         s: scale * (.86 + .14 * front),
-        o: elapsed < burstDelay ? 0 : 1, open: 0
+        o: 1, open: 0
       };
     }
 
@@ -986,15 +983,17 @@ export function initOrbitHero({
     // rather than animating the old rail through the newly laid out hero.
     const snapDeck = phoneDeckDirty && focusedIdx < 0 && grabbedIdx < 0 && !onboardingOpen && !navigating;
     phoneDeckDirty = false;
+    const firstPaint = stageNeedsLayout;
+    stageNeedsLayout = false;
     const substeps = 4;
     const h = dt / substeps;
 
     for (let i = 0; i < books.length; i++) {
       const b = books[i];
       const target = computeTarget(i, elapsed, activeList);
-      if (snapDeck) {
+      if (firstPaint || snapDeck) {
         for (const key of SPRING_KEYS) {
-          if (key !== 'o') b.p[key] = target[key];
+          if (firstPaint || key !== 'o') b.p[key] = target[key];
           b.v[key] = 0;
         }
       }
@@ -1022,6 +1021,8 @@ export function initOrbitHero({
       b.shadow.style.transform = `translate3d(${(x - BW / 2 + shX).toFixed(2)}px, ${(y - BH / 2 + shY).toFixed(2)}px, 0px) rotateZ(${rz.toFixed(2)}deg) scale(${(s * (1 + Math.max(0, z) * 0.0005)).toFixed(4)})`;
       b.shadow.style.opacity = shAlpha.toFixed(3);
     }
+
+    if (firstPaint) stage.classList.remove('orbit-stage-awaiting-page');
 
     if (hoveredIdx >= 0 && focusedIdx < 0 && grabbedIdx < 0 && !onboardingOpen && !navigating) {
       const hb = books[hoveredIdx];
@@ -1384,7 +1385,6 @@ export function initOrbitHero({
     rafId = requestAnimationFrame(now => {
       startTime = lastNow = now;
       tick(now);
-      stage.classList.remove('orbit-stage-awaiting-page');
     });
   }
 
