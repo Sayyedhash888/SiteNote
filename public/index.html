@@ -1339,20 +1339,8 @@
                     <feTurbulence type="fractalNoise" baseFrequency="0.011" numOctaves="3" seed="7" result="noise"/>
                     <feDisplacementMap in="SourceGraphic" in2="noise" scale="120" xChannelSelector="R" yChannelSelector="G"/>
                   </filter>
-                  <mask id="ink-blot-mask">
-                    <rect width="474" height="900" fill="black"/>
-                    <g filter="url(#ink-blot-filter)">
-                      <circle cx="105" cy="165" r="0" fill="white"/>
-                      <circle cx="365" cy="205" r="0" fill="white"/>
-                      <circle cx="225" cy="425" r="0" fill="white"/>
-                      <circle cx="95" cy="625" r="0" fill="white"/>
-                      <circle cx="380" cy="565" r="0" fill="white"/>
-                      <circle cx="240" cy="765" r="0" fill="white"/>
-                      <circle cx="245" cy="275" r="0" fill="white"/>
-                    </g>
-                  </mask>
                 </defs>
-                <g id="ds-poster-art" mask="url(#ink-blot-mask)"></g>
+                <g id="ds-poster-art"></g>
               </svg>
             </div>
           </div>

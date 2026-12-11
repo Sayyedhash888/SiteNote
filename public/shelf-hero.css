@@ -1233,7 +1233,7 @@ body.shelf-active.workspace-open .workspace-return-bar {
   transform: scale(0);
 }
 
-/* ── Detail Sheet & Ink-Blot Reveal ───────────────────────────────────────── */
+/* ── Detail Sheet ───────────────────────────────────────── */
 .shelf-detail {
   position: fixed;
   inset: 0;
@@ -1241,8 +1241,9 @@ body.shelf-active.workspace-open .workspace-return-bar {
   background: var(--sheet);
   color: var(--ink);
   overflow: hidden;
-  will-change: clip-path, transform;
 }
+
+.shelf-root.shelf-detail-visible :is(.shelf-topbar, .shelf-footer) { visibility: hidden; }
 
 .ds-topbar {
   position: absolute;

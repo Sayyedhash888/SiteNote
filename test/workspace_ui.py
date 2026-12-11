@@ -68,6 +68,23 @@ class WorkspaceTests(unittest.TestCase):
         expect(self.page.locator("#shelf-root")).to_be_visible()
         expect(self.page.locator("#name")).to_be_hidden()
 
+    def test_detail_opens_with_controls_and_no_clipped_overlay(self):
+        self.seed_shelf()
+        trigger = self.page.locator("#shelf-play-ring")
+        trigger.tap()
+        details = self.page.get_by_role("dialog", name="Alpha")
+        close = details.get_by_role("button", name="CLOSE")
+        expect(close).to_be_visible()
+        expect(close).to_be_focused()
+        expect(self.page.locator(".shelf-topbar")).to_be_hidden()
+        expect(details).to_have_css("clip-path", "none")
+        expect(details).to_have_css("transform", "none")
+        self.assertIsNone(details.locator("#ds-poster-art").get_attribute("mask"))
+        close.tap()
+        expect(details).to_be_hidden()
+        expect(self.page.locator(".shelf-topbar")).to_be_visible()
+        expect(trigger).to_be_focused()
+
     def test_saved_workspace_has_an_explicit_primary_creation_action(self):
         self.seed_shelf()
         header = self.page.locator(".shelf-topbar")
