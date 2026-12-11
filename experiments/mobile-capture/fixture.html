@@ -1,0 +1,10 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SiteNote capture fixture</title>
+<style>
+body{margin:0;color:#111;background:#fff;font:18px system-ui} header,section{padding:24px}
+header{height:360px;background:#f2f2f2} section{min-height:760px}
+button{padding:12px;border:1px solid;background:white;color:black}
+</style>
+<header>SiteNote test page. Scroll down to the review target.</header>
+<section><h1 id="target">Original heading</h1><button id="change">Apply demo change</button></section>
+<script>document.querySelector('#change').onclick=()=>{document.querySelector('#target').textContent='Updated heading'};</script>
