@@ -438,6 +438,8 @@ body.orbit-active::before {
   pointer-events: none;
 }
 
+body.orbit-focused .orbit-topbar { visibility: hidden; }
+
 .orbit-topbar:has(#orbit-acct-menu:not([hidden])) {
   z-index: 65;
 }
@@ -1313,8 +1315,6 @@ body.orbit-focused .orbit-bottom {
 }
 
 @media (max-width: 759px), (max-width: 920px) and (max-height: 500px) and (pointer: coarse) {
-  body.orbit-focused .orbit-topbar { visibility: hidden; }
-
   .orbit-focus { display: none; }
 
   .orbit-focus.is-open {
