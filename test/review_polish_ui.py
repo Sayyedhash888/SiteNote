@@ -76,9 +76,22 @@ class ReviewPolishTests(unittest.TestCase):
                 notes = page.locator("#client-notes").bounding_box()
                 self.assertLess(batch.bounding_box()["y"] + batch.bounding_box()["height"], notes["y"] + 2)
 
+    def test_owner_and_guest_use_the_same_mark_label_and_active_treatment(self):
+        for actor, selector in (("owner", "#marker"), ("guest", "#client-mark")):
+            with self.subTest(actor=actor):
+                page = self.enter_review(actor=actor)
+                control = page.locator(selector)
+                expect(control).to_have_accessible_name("Mark")
+                expect(control).to_have_css("border-radius", "999px")
+                control.tap()
+                expect(control).to_have_attribute("aria-pressed", "true")
+
     def test_notes_distinguish_an_unsent_guest_draft_from_shared_notes(self):
         page = self.enter_review(actor="guest")
         self.draw_guest_mark(page)
+        expect(page.locator("#client-batch-share")).to_be_visible()
+        # Chromium suppresses synthetic taps immediately after an injected touch drag.
+        page.wait_for_timeout(500)
         page.locator("#client-notes").tap()
         panel = page.locator("#review-panel")
         expect(panel.get_by_text("No shared notes yet")).to_be_visible()

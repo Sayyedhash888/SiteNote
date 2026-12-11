@@ -455,7 +455,7 @@ class NotebookInteractionTests(unittest.TestCase):
         self.assertLessEqual(preview["x"] + preview["width"], notes["x"] + 1)
         desktop.locator("#close-notes").press("Escape")
         tools = desktop.get_by_role("group", name="Preview mode")
-        for name in ("Browse", "Marker", "Text", "Shapes"):
+        for name in ("Browse", "Mark", "Text", "Shapes"):
             expect(tools.get_by_role("button", name=name, exact=True)).to_have_count(1)
         more = tools.get_by_role("button", name="More drawing tools")
         more.press("Enter")
@@ -544,7 +544,7 @@ class NotebookInteractionTests(unittest.TestCase):
         expect(line).to_be_focused()
         expect(line).to_be_in_viewport(ratio=.95)
         desktop.keyboard.press("Escape")
-        tools.get_by_role("button", name="Marker", exact=True).click()
+        tools.get_by_role("button", name="Mark", exact=True).click()
         desktop.mouse.move(48, 70)
         desktop.mouse.down()
         desktop.mouse.move(105, 96, steps=5)

@@ -214,7 +214,7 @@ function createPreview({ changed, moved, resized, notify, health, editingText, l
     controls('discard-hidden-marks').hidden = !otherMarks || !available();
     const label = otherMarks ? 'Other draft marks are hidden in this view. A new snapshot includes the marks visible here.' :
       visible ? `${visible} ${visible === 1 ? 'mark' : 'marks'} in this view.` :
-        marker ? 'Draw on the preview, or add a note in words.' : 'Draw in Marker mode or describe the change in words.';
+        marker ? 'Draw on the preview, or add a note in words.' : 'Choose Mark to draw, or describe the change in words.';
     if (controls('stroke-status').textContent !== label) controls('stroke-status').textContent = label;
     draw();
   }
