@@ -765,7 +765,14 @@ export function initShelfHero({ openWorkspace, openMcpSettings, openNotebook, cr
     );
   }
 
+  function labelInspectAction(item) {
+    playRing.textContent = item.isNew ? 'Set up a notebook' : 'Inspect notebook';
+    if (item.isNew) playRing.removeAttribute('aria-label');
+    else playRing.setAttribute('aria-label', 'Inspect ' + item.title);
+  }
+
   function setCaptionImmediate(item) {
+    labelInspectAction(item);
     const parts = captionParts(item);
     capTitle.replaceChildren(el('span', { className: 'cap-span cap-title-text', text: parts.title }));
     capSub.replaceChildren(el('span', { className: 'cap-span cap-sub-text lbl', text: parts.sub }));
@@ -782,6 +789,7 @@ export function initShelfHero({ openWorkspace, openMcpSettings, openNotebook, cr
     const dir = nextIdx >= lastCaptionIndex ? 1 : -1;
     lastCaptionIndex = nextIdx;
     lastCaptionId = item.id;
+    labelInspectAction(item);
     const parts = captionParts(item);
     animateMaskLine(capTitle, parts.title, 'cap-title-text', dir);
     animateMaskLine(capSub, parts.sub, 'cap-sub-text lbl', dir);
@@ -1043,9 +1051,6 @@ export function initShelfHero({ openWorkspace, openMcpSettings, openNotebook, cr
 
     // Play ring positioning & scale
     const ringScale = smoothstep(Math.max(0, 1 - Math.abs(T - s) * 3));
-    playRing.style.left = (W / 2 - 0.5 * d - 6).toFixed(1) + 'px';
-    playRing.style.top = (stageCy + 0.36 * H).toFixed(1) + 'px';
-    playRing.style.transform = `translate(-50%, -50%) scale(${ringScale.toFixed(4)})`;
     playRing.style.pointerEvents = ringScale > 0.2 && !detailOpen ? 'auto' : 'none';
     playRing.style.visibility = ringScale > 0.01 ? 'visible' : 'hidden';
   }

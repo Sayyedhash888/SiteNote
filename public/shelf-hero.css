@@ -680,35 +680,18 @@ body.shelf-active.workspace-open .workspace-return-bar {
 
 /* ── Play Ring ────────────────────────────────────────────────────────────── */
 .shelf-play-ring {
-  position: fixed;
-  width: 42px;
-  height: 42px;
-  border-radius: 50%;
-  border: 1.5px solid var(--cobalt);
+  min-height: 44px;
+  border-radius: 999px;
+  border: 1px solid var(--cobalt);
   background: var(--paper);
-  color: var(--cobalt);
-  display: grid;
-  place-items: center;
-  padding: 0;
-  z-index: 25;
+  color: var(--ink);
+  padding: 0 15px;
+  font-weight: 650;
+  font-size: 13px;
   cursor: pointer;
-  transform: translate(-50%, -50%) scale(0);
-  transform-origin: center;
-  transition: background-color .25s var(--ease), color .25s var(--ease);
+  pointer-events: auto;
 }
-
-.shelf-play-ring:hover {
-  background: var(--cobalt);
-  color: var(--paper);
-}
-
-.shelf-play-ring svg {
-  width: 14px;
-  height: 14px;
-  stroke: none;
-  fill: currentColor;
-  margin-left: 2px;
-}
+.shelf-play-ring:hover { background: var(--cobalt); color: var(--paper); }
 
 /* ── Masked Caption & Arrows ──────────────────────────────────────────────── */
 .shelf-caption {
@@ -725,6 +708,9 @@ body.shelf-active.workspace-open .workspace-return-bar {
   z-index: 20;
   pointer-events: none;
 }
+
+.shelf-caption-copy { display: grid; gap: 6px; max-width: 100%; }
+.shelf-caption .shelf-play-ring { margin-top: 2px; }
 
 .cap-line {
   position: relative;
