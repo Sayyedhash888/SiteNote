@@ -311,6 +311,24 @@ class OrbitPhoneTests(unittest.TestCase):
         page.locator("#sn-boot").wait_for(state="hidden")
         expect(page.get_by_role("link", name="Enter Workspace")).to_be_visible()
 
+    def test_tablet_open_spread_has_a_real_gutter_before_details(self):
+        page = self.browser.new_page(viewport={"width": 768, "height": 1024}, is_mobile=True,
+                                     has_touch=True, reduced_motion="reduce")
+        self.addCleanup(page.close)
+        page.route("https://fonts.googleapis.com/**", lambda route: route.abort())
+        page.goto(self.origin + "/?homeMode=orbit")
+        page.get_by_role("searchbox").fill("Oakhaven")
+        page.locator("#orbit-search-results button").filter(has_text="Oakhaven Law").tap()
+        expect(page.locator("#orbit-focus-title")).to_have_text("Oakhaven Law")
+        page.wait_for_function("""() => {
+          const book = document.querySelector('.book[aria-label^=Oakhaven]');
+          if (Number(book.style.getPropertyValue('--open')) < .91) return false;
+          const panels = [...book.querySelectorAll('.inside, .page1')].map(el => el.getBoundingClientRect());
+          const details = document.querySelector('.orbit-focus-panel').getBoundingClientRect();
+          return Math.min(...panels.map(page => page.left)) >= 12 &&
+            details.left - Math.max(...panels.map(page => page.right)) >= 16;
+        }""", timeout=4000)
+
     def test_open_book_shows_its_position_and_pages_without_losing_it(self):
         page = self.browser.new_page(reduced_motion="reduce")
         self.addCleanup(page.close)
