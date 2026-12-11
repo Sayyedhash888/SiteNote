@@ -438,6 +438,41 @@ class OrbitPhoneTests(unittest.TestCase):
         expect(position).to_have_text("10 of 10")
         expect(page.locator("#orbit-focus-title")).to_have_text("Oakhaven Law")
 
+    def test_compact_details_show_the_entire_description_and_both_actions(self):
+        for width, height in ((320, 568), (568, 320)):
+            with self.subTest(width=width), self.browser.new_context(
+                viewport={"width": width, "height": height}, is_mobile=True, has_touch=True,
+                reduced_motion="reduce"
+            ) as context:
+                page = context.new_page()
+                page.route("https://fonts.googleapis.com/**", lambda route: route.abort())
+                page.goto(self.origin + "/?homeMode=orbit")
+                page.get_by_role("searchbox").fill("Oakhaven")
+                page.locator("#orbit-search-results button").first.tap()
+                details = page.get_by_role("region", name="Notebook details")
+                expect(details).to_contain_text("before launch.")
+                for index in range(10):
+                    bounds = details.evaluate("""region => {
+                      const range = document.createRange();
+                      range.selectNodeContents(region.querySelector('p'));
+                      const text = range.getBoundingClientRect();
+                      const box = region.getBoundingClientRect();
+                      return [text.top - box.top, box.bottom - text.bottom];
+                    }""")
+                    self.assertGreaterEqual(min(bounds), -1, (width, index, bounds))
+                    for action in page.locator(".orbit-focus-actions > *").all():
+                        box = action.bounding_box()
+                        self.assertGreaterEqual(box["y"], 0)
+                        self.assertLessEqual(box["y"] + box["height"], height)
+                    if index % 2 == 0:
+                        page.get_by_role("button", name="Next notebook").tap()
+                    else:
+                        page.keyboard.press("ArrowRight")
+                expect(details).to_contain_text("before launch.")
+                page.get_by_role("button", name="Toggle Cover").press("Enter")
+                page.get_by_role("link", name="Try in Workspace").tap()
+                expect(page.get_by_role("heading", name="Oakhaven Law")).to_be_visible()
+
     def test_small_phone_keeps_open_book_actions_outside_the_scroll_area(self):
         page = self.browser.new_page(viewport={"width": 320, "height": 568}, is_mobile=True,
                                      has_touch=True, reduced_motion="reduce")
