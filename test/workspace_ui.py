@@ -119,7 +119,9 @@ class WorkspaceTests(unittest.TestCase):
           let frames = 0;
           let mutations = 0;
           const observer = new MutationObserver(records => { mutations += records.length; });
-          observer.observe(track, {subtree: true, attributes: true, attributeFilter: ['data-active']});
+          observer.observe(track, {subtree: true, attributes: true, attributeFilter: ['data-active', 'style']});
+          // Force a same-size layout check even if Chrome has already delivered its first frame.
+          window.dispatchEvent(new Event('resize'));
           function step() {
             if (++frames < 30) requestAnimationFrame(step);
             else {
@@ -131,6 +133,25 @@ class WorkspaceTests(unittest.TestCase):
           requestAnimationFrame(step);
         })""")
         self.assertEqual(mutations, 0)
+
+    def test_resize_updates_geometry_and_next_cover_without_rewriting_active_state(self):
+        self.seed_shelf()
+        active = self.page.locator('#shelf-track .cv[data-active="true"] .cv-title')
+        expect(active).to_have_text("Alpha")
+        ring = self.page.locator("#shelf-play-ring")
+        self.page.wait_for_function("document.querySelector('#shelf-play-ring').style.left !== ''")
+        before = ring.evaluate("ring => ring.style.left")
+        self.page.locator("#shelf-track").evaluate("""track => {
+          window.shelfActiveWrites = 0;
+          new MutationObserver(records => { window.shelfActiveWrites += records.length; })
+            .observe(track, {subtree: true, attributes: true, attributeFilter: ['data-active']});
+        }""")
+        self.page.set_viewport_size({"width": 600, "height": 440})
+        self.page.wait_for_function("old => document.querySelector('#shelf-play-ring').style.left !== old", arg=before)
+        self.assertEqual(self.page.evaluate("window.shelfActiveWrites"), 0)
+        expect(active).to_have_text("Alpha")
+        self.page.get_by_role("button", name="Next notebook").tap()
+        expect(active).to_have_text("Beta")
 
     def test_shelf_drag_keeps_caption_stable_until_selection(self):
         title = self.seed_shelf()

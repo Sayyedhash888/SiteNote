@@ -587,7 +587,6 @@ export function initShelfHero({ openWorkspace, openMcpSettings, openNotebook, cr
   }
 
   function measure() {
-    lastPose = undefined;
     W = window.innerWidth;
     const measured = probe.getBoundingClientRect().height;
     H = measured > 40 ? measured : Math.min(window.innerHeight * 0.46, W * 0.31);
@@ -701,7 +700,9 @@ export function initShelfHero({ openWorkspace, openMcpSettings, openNotebook, cr
       tapes.push({ el: tape, sp, cv, v: i, item, lift: 0 });
     }
     track.append(frag);
-    layoutTapesImmediate();
+    // The new nodes need a first paint even when geometry and selection match.
+    lastPose = undefined;
+    paintShelf(0);
   }
 
   function activeItemIndex() {
@@ -1068,13 +1069,16 @@ export function initShelfHero({ openWorkspace, openMcpSettings, openNotebook, cr
       }
     }
 
-    // Keep the animation loop responsive, but don't rewrite a settled track.
-    const pose = [s, T, tiltX, tiltY, hoveredV, detailOpen].join(',');
+    paintShelf(reduced ? 1 : 1 - Math.exp(-12 * dt));
+  }
+
+  function paintShelf(liftFactor) {
+    // Initial layout and animation share a pose so the first frame isn't a duplicate repaint.
+    const pose = [W, H, stageCy, s, T, tiltX, tiltY, hoveredV, detailOpen].join(',');
     if (lastPose === pose && !settlingLift) return;
     lastPose = pose;
     settlingLift = false;
     const cullLimit = W / 2 + 1.5 * d;
-    const liftFactor = reduced ? 1 : 1 - Math.exp(-12 * dt);
 
     for (let i = 0; i < tapes.length; i++) {
       const t = tapes[i];
@@ -1105,7 +1109,8 @@ export function initShelfHero({ openWorkspace, openMcpSettings, openNotebook, cr
       t.el.style.zIndex = String(Math.round(100 - absR * 4));
       t.sp.style.setProperty('--shade', (o * 0.55).toFixed(3));
       t.cv.style.setProperty('--shade', ((1 - o) * 0.5).toFixed(3));
-      t.cv.dataset.active = absR < 0.35 && Math.abs(T - s) < 0.35 ? 'true' : 'false';
+      const active = absR < 0.35 && Math.abs(T - s) < 0.35 ? 'true' : 'false';
+      if (t.cv.dataset.active !== active) t.cv.dataset.active = active;
     }
 
     // Play ring positioning & scale
@@ -1115,34 +1120,6 @@ export function initShelfHero({ openWorkspace, openMcpSettings, openNotebook, cr
     playRing.style.transform = `translate(-50%, -50%) scale(${ringScale.toFixed(4)})`;
     playRing.style.pointerEvents = ringScale > 0.2 && !detailOpen ? 'auto' : 'none';
     playRing.style.visibility = ringScale > 0.01 ? 'visible' : 'hidden';
-  }
-
-  function layoutTapesImmediate() {
-    lastPose = undefined;
-    const cullLimit = W / 2 + 1.5 * d;
-    for (let i = 0; i < tapes.length; i++) {
-      const t = tapes[i];
-      const r = t.v - s;
-      const absR = Math.abs(r);
-      const B = absR < 1 ? (r + Math.sin(Math.PI * r) / Math.PI) / 2 : (r > 0 ? 0.5 : -0.5);
-      const x = r * (ws + gap) + (d - ws + 1.6 * gap) * B;
-      if (Math.abs(x) > cullLimit) {
-        t.el.style.display = 'none';
-        continue;
-      }
-      t.el.style.display = '';
-      const o = smoothstep(Math.max(0, 1 - absR));
-      const z = o * 0.2 * H;
-      const y = -o * 0.025 * H;
-      const angleY = -90 * o;
-      t.el.style.transform = `translate3d(${x.toFixed(2)}px, ${y.toFixed(2)}px, ${z.toFixed(2)}px) rotateZ(${(-4.5 * o).toFixed(3)}deg)`;
-      t.sp.style.transform = `rotateY(${angleY.toFixed(3)}deg) translateZ(calc(var(--d) / 2))`;
-      t.cv.style.transform = `rotateY(${(angleY + 90).toFixed(3)}deg) translateZ(calc(var(--ws) / 2))`;
-      t.el.style.zIndex = String(Math.round(100 - absR * 4));
-      t.sp.style.setProperty('--shade', (o * 0.55).toFixed(3));
-      t.cv.style.setProperty('--shade', ((1 - o) * 0.5).toFixed(3));
-      t.cv.dataset.active = absR < 0.35 && Math.abs(T - s) < 0.35 ? 'true' : 'false';
-    }
   }
 
   function stepShelf(delta) {
@@ -1269,7 +1246,6 @@ export function initShelfHero({ openWorkspace, openMcpSettings, openNotebook, cr
       s = nextIdx;
       hoveredV = -1;
       buildTapes();
-      layoutTapesImmediate();
       setCaptionImmediate(items[nextIdx] || items[0]);
       updateArrows();
       closeDetail(false);
@@ -1369,7 +1345,6 @@ export function initShelfHero({ openWorkspace, openMcpSettings, openNotebook, cr
       T = targetIdx;
       hoveredV = -1;
       buildTapes();
-      layoutTapesImmediate();
       setCaptionImmediate(items[targetIdx]);
       updateArrows();
       closeDetail(false);
@@ -1566,7 +1541,6 @@ export function initShelfHero({ openWorkspace, openMcpSettings, openNotebook, cr
         mounted = true;
         lastNow = performance.now();
         if (document.querySelector('#sn-boot:not([hidden])')) {
-          layoutTapesImmediate();
           window.addEventListener('sitenote:revealed', () => {
             if (mounted) {
               lastNow = performance.now();
@@ -1576,7 +1550,7 @@ export function initShelfHero({ openWorkspace, openMcpSettings, openNotebook, cr
         } else rafId = requestAnimationFrame(tick);
       }
       measure();
-      positionTabIndicator();
+      paintShelf(0);
       updateArrows();
     },
     unmount() {
