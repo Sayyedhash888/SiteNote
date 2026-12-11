@@ -26,6 +26,28 @@ class OrbitPhoneTests(unittest.TestCase):
         self.origin = origin
         self.browser = browser
 
+    def test_cold_home_status_names_the_landing_page(self):
+        for motion in ("no-preference", "reduce"):
+            with self.subTest(motion=motion), self.browser.new_context(reduced_motion=motion) as context:
+                page = context.new_page()
+                page.route("https://fonts.googleapis.com/**", lambda route: route.abort())
+                pending = []
+                page.route("**/api/auth/config", lambda route: pending.append(route))
+                with page.expect_request("**/api/auth/config"):
+                    page.goto(self.origin, wait_until="domcontentloaded")
+                status = page.locator("#sn-boot").get_by_role("status")
+                try:
+                    expect(status).to_be_visible()
+                    expect(status).to_have_text("Opening SiteNote Home…")
+                    expect(page.locator("#workspace-boot")).to_be_hidden()
+                finally:
+                    for route in pending:
+                        route.continue_()
+                expect(page.locator("#sn-boot")).to_have_count(0)
+                enter = page.get_by_role("link", name="Enter Workspace")
+                expect(enter).to_be_visible()
+                expect(enter).to_have_attribute("href", "/workspace")
+
     def test_classic_mode_is_remembered_without_a_separate_page(self):
         context = self.enterContext(self.browser.new_context())
         page = context.new_page()
