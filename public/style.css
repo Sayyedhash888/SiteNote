@@ -514,7 +514,7 @@ body.client-review {
   --client-right: max(10px, env(safe-area-inset-right));
   --client-top: max(8px, env(safe-area-inset-top), var(--client-keyboard-top, 0px));
   --client-bottom: max(env(safe-area-inset-bottom), var(--client-keyboard-bottom, 0px));
-  --guest-tools-rail: 64px;
+  --guest-tools-rail: 60px;
   --guest-draft-rail: 60px;
 }
 .client-review :is(.top, .skip-link, .preview-toolbar, .preview-tools, #note-form) { display: none; }
@@ -929,6 +929,10 @@ label.settings-option:not(.button) { display: flex; align-items: center; justify
 .client-review .draft-options-menu { inset-block: auto calc(100% + 4px); }
 .client-review #client-batch .button { padding-inline: 7px; }
 .client-review #client-batch-message { flex: 1 1 76px; min-width: 60px; padding-right: 0; }
+/* Compact docks need extra clearance; keep the desktop capture viewport unchanged. */
+@media (max-width: 760px) {
+  body.client-review { --guest-tools-rail: 64px; }
+}
 /* The draft and tool rows wrap at different widths, so reserve them independently. */
 @media (max-width: 380px) {
   body.client-review { --guest-draft-rail: 90px; }
