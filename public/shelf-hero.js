@@ -1577,7 +1577,6 @@ export function initShelfHero({ openWorkspace, openMcpSettings, openNotebook, cr
       emptyState.hidden = !isEmpty;
       const actionSlot = isEmpty ? emptyAction : workspaceAction;
       if (workspaceBtn.parentElement !== actionSlot) actionSlot.append(workspaceBtn);
-      workspaceBtn.textContent = isEmpty ? 'Create notebook' : 'WORKSPACE';
       if (detailOpen && activeDetailItem?.isNew) return;
       renderGroupTabs();
       const prevActiveId = items[activeItemIndex()]?.id;
