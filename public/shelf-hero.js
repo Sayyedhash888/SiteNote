@@ -427,6 +427,10 @@ export function initShelfHero({ openWorkspace, openMcpSettings, openNotebook, cr
   const emptyState = document.getElementById('shelf-empty-state');
   const emptyAction = document.getElementById('shelf-empty-action');
   const mcpBtn = document.getElementById('shelf-mcp-btn');
+  const listToggle = document.getElementById('shelf-list-toggle');
+  const list = document.getElementById('shelf-list');
+  const listRows = document.getElementById('shelf-list-rows');
+  const listFeedback = document.getElementById('shelf-list-feedback');
 
   // Detail sheet elements
   const detail = document.getElementById('shelf-detail');
@@ -472,6 +476,7 @@ export function initShelfHero({ openWorkspace, openMcpSettings, openNotebook, cr
   let storedNotebooks = [];
   let items = [NEW_NOTEBOOK_ITEM];
   let activeFilter = 'ALL';
+  let listMode = false;
   let tapes = [];
 
   // Geometry & physics state
@@ -510,6 +515,44 @@ export function initShelfHero({ openWorkspace, openMcpSettings, openNotebook, cr
       list = storedNotebooks.filter(n => !n.archived && n.groupId === gid);
     } else list = storedNotebooks.filter(n => !n.archived && n.mode === activeFilter);
     return [...list, NEW_NOTEBOOK_ITEM];
+  }
+
+  function renderNotebookList() {
+    const rows = items.filter(item => !item.isNew);
+    listRows.replaceChildren(...rows.map(item => {
+      const button = el('button', { className: 'shelf-list-row', type: 'button', 'aria-label': 'Open ' + item.title }, [
+        el('span', { className: 'shelf-list-main' }, [
+          el('strong', { text: item.title }),
+          el('small', { text: [item.domain, item.mode, item.notes + ' notes', item.updated, item.groupName]
+            .filter(Boolean).join(' · ') }),
+        ]),
+        el('span', { className: 'shelf-list-open', text: 'Open →', 'aria-hidden': 'true' }),
+      ]);
+      button.addEventListener('click', async () => {
+        listFeedback.textContent = 'Opening ' + item.title + '…';
+        button.disabled = true;
+        try {
+          await openNotebook(item);
+        } catch (error) {
+          listFeedback.textContent = error?.message || 'Could not open this notebook. Try again.';
+          button.disabled = false;
+          button.focus({ preventScroll: true });
+        }
+      });
+      return el('li', {}, [button]);
+    }));
+    listFeedback.textContent = rows.length ? '' : 'No notebooks match this filter.';
+  }
+
+  function showNotebookList(show) {
+    listMode = show;
+    root.classList.toggle('shelf-is-list', show);
+    list.hidden = !show;
+    listToggle.setAttribute('aria-pressed', String(show));
+    listToggle.textContent = show ? 'View shelf' : 'View list';
+    if (show) renderNotebookList();
+    else paintShelf(0);
+    positionTabIndicator();
   }
 
   function captionParts(item) {
@@ -622,6 +665,7 @@ export function initShelfHero({ openWorkspace, openMcpSettings, openNotebook, cr
   }
 
   function buildTapes() {
+    if (listMode) renderNotebookList();
     track.textContent = '';
     tapes = [];
 
@@ -1194,6 +1238,8 @@ export function initShelfHero({ openWorkspace, openMcpSettings, openNotebook, cr
   prevBtn.addEventListener('click', event => { event.stopPropagation(); stepShelf(-1); });
   nextBtn.addEventListener('click', event => { event.stopPropagation(); stepShelf(1); });
 
+  listToggle.addEventListener('click', () => showNotebookList(!listMode));
+
   playRing.addEventListener('pointerdown', event => event.stopPropagation());
   playRing.addEventListener('click', event => {
     event.stopPropagation();
@@ -1526,6 +1572,8 @@ export function initShelfHero({ openWorkspace, openMcpSettings, openNotebook, cr
       storedNotebooks = Array.isArray(rows) ? rows.map((r, idx) => mapNotebookRow(r, idx, groups)) : [];
       const isEmpty = storedNotebooks.length === 0;
       root.classList.toggle('shelf-is-empty', isEmpty);
+      listToggle.hidden = isEmpty;
+      if (isEmpty && listMode) showNotebookList(false);
       emptyState.hidden = !isEmpty;
       const actionSlot = isEmpty ? emptyAction : workspaceAction;
       if (workspaceBtn.parentElement !== actionSlot) actionSlot.append(workspaceBtn);

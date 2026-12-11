@@ -140,6 +140,44 @@ body.shelf-active.workspace-open .workspace-return-bar {
 .shelf-topbar-actions .box { min-height: 44px; transition: background-color .25s var(--ease), color .25s var(--ease); }
 .shelf-topbar-actions .box:hover { background: var(--ink); color: var(--paper); }
 
+.shelf-topbar-actions { display: flex; align-items: center; gap: 6px; }
+.shelf-root.shelf-is-list { overflow-y: auto; }
+.shelf-root.shelf-is-list .shelf-topbar { position: sticky; top: 0; z-index: 30; background: var(--paper); }
+.shelf-root.shelf-is-list .shelf-tabs-wrap {
+  position: static;
+  transform: none;
+  margin: 10px auto 22px;
+}
+.shelf-root.shelf-is-list :is(.shelf-stage, .shelf-play-ring, .shelf-caption, .shelf-arrow, .shelf-cursor) { display: none; }
+.shelf-root.shelf-is-list .shelf-footer { position: static; margin-top: 32px; }
+.shelf-list { width: min(760px, calc(100% - 32px)); margin: 0 auto; padding-bottom: 15px; }
+.shelf-list h1 { margin: 0 0 12px; font: 600 clamp(24px,4vw,40px)/1.1 "Newsreader",Georgia,serif; }
+.shelf-list ul { list-style: none; padding: 0; margin: 0; }
+.shelf-list li + li { margin-top: 7px; }
+.shelf-list-row {
+  width: 100%;
+  min-height: 58px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 14px;
+  color: var(--ink);
+  background: var(--sheet);
+  border: 1px solid rgba(20,20,20,.17);
+  border-radius: 8px;
+  text-align: left;
+  cursor: pointer;
+}
+.shelf-list-row:hover { border-color: var(--ink); }
+.shelf-list-row:focus-visible { outline: 2px solid var(--cobalt); outline-offset: 2px; }
+.shelf-list-main { display: grid; gap: 2px; min-width: 0; }
+.shelf-list-main > * { overflow-wrap: anywhere; }
+.shelf-list-main small { color: var(--muted); font-size: 12px; }
+.shelf-list-open { font-size: 12px; white-space: nowrap; font-weight: 650; }
+#shelf-list-feedback:empty { display: none; }
+.shelf-topbar .shelf-topbar-actions .box[hidden] { display: none; }
+
 .shelf-empty-state:not([hidden]) {
   position: absolute;
   inset: 0;

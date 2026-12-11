@@ -1123,6 +1123,7 @@
           <a class="brand site-wordmark" href="/" aria-label="SiteNote home"><img src="/__sitenote_notebook/sitenote-logo.svg" width="164" height="48" alt=""></a>
           <span class="shelf-view-title lbl">Your notebooks</span>
           <div class="shelf-topbar-actions">
+            <button id="shelf-list-toggle" class="box lbl" type="button" aria-pressed="false" aria-controls="shelf-list">View list</button>
             <button id="shelf-workspace-btn" class="box lbl" type="button">WORKSPACE</button>
           </div>
         </header>
@@ -1155,6 +1156,12 @@
             <span id="shelf-group-error" class="shelf-group-error lbl" role="alert"></span>
           </form>
         </div>
+
+        <section id="shelf-list" class="shelf-list" aria-labelledby="shelf-list-title" hidden>
+          <h1 id="shelf-list-title">Your notebooks</h1>
+          <p id="shelf-list-feedback" role="status"></p>
+          <ul id="shelf-list-rows"></ul>
+        </section>
 
         <div id="shelf-stage" class="shelf-stage" aria-label="3D Notebook Shelf">
           <div id="shelf-track" class="shelf-track"></div>
