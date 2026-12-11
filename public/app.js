@@ -882,7 +882,7 @@ async function setupDrawing() {
   const guest = state.role === 'guest';
   canvasEditor = createCanvasEditor({ wrap: $('preview-wrap'), dock: $(guest ? 'client-drawing-tools' : 'owner-drawing-tools'),
     preview, getRoute: currentNotebookRoute, visualOffsets: visualMarkup.offsets,
-    hideInBrowse: shape => approvedCanvasMarks.get(shape.id) === shape.version,
+    hideInBrowse: shape => !shape.pending && approvedCanvasMarks.get(shape.id) === (shape.review_version ?? shape.version),
     primary: { browse: $(guest ? 'client-browse' : 'browse'), draw: $(guest ? 'client-mark' : 'marker'),
       text: $(guest ? 'client-text' : 'text-mode') },
     simpleOnPhone: state.role === 'guest',

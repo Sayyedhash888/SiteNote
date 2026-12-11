@@ -69,7 +69,8 @@ export function createCanvasStore(storage) {
   `);
   const decode = (row, scope) => {
     const { shape_id: id, shape_type: type, props_json, anchor_json, ...fields } = row;
-    return { ...fields, id: scope ? id.slice(scope.length + 1) : id, type, props: JSON.parse(props_json), anchor: JSON.parse(anchor_json) };
+    const { review_version = fields.version, ...props } = JSON.parse(props_json);
+    return { ...fields, id: scope ? id.slice(scope.length + 1) : id, type, props, review_version, anchor: JSON.parse(anchor_json) };
   };
   function list(route, scope = '') {
     const where = 'SELECT * FROM canvas_shapes WHERE shape_id >= ? AND shape_id < ? AND deleted_at IS NULL';
@@ -84,7 +85,9 @@ export function createCanvasStore(storage) {
       props_json=excluded.props_json, anchor_json=excluded.anchor_json, version=excluded.version,
       deleted_at=excluded.deleted_at, updated_at=excluded.updated_at`,
     storedId(scope, shape.id), shape.route_path, shape.type, shape.geo_kind, shape.group_id, shape.z_index, shape.x, shape.y, shape.w, shape.h,
-    shape.rotation, shape.seed, JSON.stringify(shape.props), JSON.stringify(shape.anchor), shape.author_role, shape.author_id,
+    // A binding repair changes the optimistic concurrency version, not the note's drawing revision.
+    shape.rotation, shape.seed, JSON.stringify({ ...shape.props, review_version: shape.review_version ?? shape.version }),
+    JSON.stringify(shape.anchor), shape.author_role, shape.author_id,
     shape.version, shape.deleted_at, shape.created_at, shape.updated_at);
   }
   function pinLocation(notes, route) {
@@ -100,7 +103,8 @@ export function createCanvasStore(storage) {
   function detach(removed, before, after, pinPoint, now, scope) {
     for (const shape of after.values()) {
       const updated = detachBindings(shape, removed, before, pinPoint);
-      if (updated !== shape) write({ ...updated, version: updated.version + 1, updated_at: now }, scope);
+      if (updated !== shape) write({ ...updated, review_version: updated.review_version ?? updated.version,
+        version: updated.version + 1, updated_at: now }, scope);
     }
   }
   function commit(body, session, role, sessionId, save, scope = '') {
