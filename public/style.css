@@ -667,8 +667,9 @@ body.client-review {
   #owner-settings-open svg { display: block; }
   #owner-settings-open span { display: none; }
   .preview-toolbar { gap: 6px; }
-  .preview-actions { width: 100%; gap: 4px; }
-  .preview-actions select { flex: 1; max-width: 130px; }
+  .preview-actions { width: 100%; flex-wrap: nowrap; gap: 4px; }
+  .preview-viewport-tools { flex: 1 1 auto; }
+  .preview-actions select { flex: 0 1 65px; width: 65px; }
   .preview-actions #open-preview { padding: 0; }
   .preview-actions #open-preview span { display: none; }
   .header-actions { gap: 5px; }
@@ -715,7 +716,7 @@ body.client-review {
 }
 @media (480px <= width < 640px) {
   .preview-actions { width: auto; }
-  .preview-actions select { flex: none; }
+  .preview-actions select { flex: none; width: auto; }
 }
 @media (max-width: 350px) {
   .preview-actions select { max-width: 95px; }
