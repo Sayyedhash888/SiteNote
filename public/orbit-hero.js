@@ -111,6 +111,7 @@ export function initOrbitHero({
   const shuffleBtn = document.getElementById('orbit-shuffle');
   const searchInput = document.getElementById('orbit-search');
   const searchResults = document.getElementById('orbit-search-results');
+  const browseTitles = document.getElementById('orbit-browse-titles');
   const filtersContainer = document.getElementById('orbit-filters');
   let filterChips = [...root.querySelectorAll('.orbit-chip')];
   const modeBtns = [...root.querySelectorAll('.orbit-mode-btn')];
@@ -1035,14 +1036,20 @@ export function initOrbitHero({
     }
   }
 
-  function renderSearchDropdown(query) {
+  function closeSearchResults() {
+    searchResults.hidden = true;
+    browseTitles.setAttribute('aria-expanded', 'false');
+  }
+
+  function renderSearchDropdown(query, allTitles = false) {
     const q = query.trim().toLowerCase();
-    if (!q) {
-      searchResults.hidden = true;
+    browseTitles.setAttribute('aria-expanded', String(allTitles));
+    if (!q && !allTitles) {
+      closeSearchResults();
       searchResults.textContent = '';
       return;
     }
-    const matches = books.filter(b =>
+    const matches = allTitles ? activeBooksList().map(index => books[index]) : books.filter(b =>
       b.data.title.toLowerCase().includes(q) ||
       b.data.domain.toLowerCase().includes(q) ||
       b.data.category.toLowerCase().includes(q)
@@ -1059,7 +1066,7 @@ export function initOrbitHero({
     for (const b of matches) {
       const titleSpan = el('span');
       const rawTitle = b.data.title;
-      const idx = rawTitle.toLowerCase().indexOf(q);
+      const idx = q ? rawTitle.toLowerCase().indexOf(q) : -1;
       if (idx >= 0) {
         titleSpan.append(
           document.createTextNode(rawTitle.slice(0, idx)),
@@ -1074,7 +1081,7 @@ export function initOrbitHero({
         el('small', { text: `${b.data.category} · ${b.data.domain}` })
       ]);
       btn.addEventListener('click', () => {
-        searchResults.hidden = true;
+        closeSearchResults();
         searchInput.value = '';
         activateBook(b.index);
       });
@@ -1300,9 +1307,13 @@ export function initOrbitHero({
     }
   });
 
+  browseTitles.addEventListener('click', () => {
+    if (browseTitles.getAttribute('aria-expanded') === 'true') closeSearchResults();
+    else renderSearchDropdown('', true);
+  });
   searchInput.addEventListener('input', () => renderSearchDropdown(searchInput.value));
   document.addEventListener('pointerdown', event => {
-    if (!event.target.closest('.orbit-search-wrap')) searchResults.hidden = true;
+    if (!event.target.closest('.orbit-search-wrap')) closeSearchResults();
     if (!acctMenu.hidden && !event.target.closest('.orbit-acct-wrap')) {
       setAcctMenuOpen(false);
       if (event.target.closest('.book') || event.target === stage) {
@@ -1326,7 +1337,13 @@ export function initOrbitHero({
         if (focusInside) acctBtn.focus();
         return;
       }
-      if (!searchResults.hidden) { searchResults.hidden = true; searchInput.blur(); return; }
+      if (!searchResults.hidden) {
+        const fromTitleList = browseTitles.getAttribute('aria-expanded') === 'true';
+        closeSearchResults();
+        if (fromTitleList) browseTitles.focus();
+        else searchInput.blur();
+        return;
+      }
       if (onboardingOpen) { closeOnboardingBook(false); return; }
       if (focusedIdx >= 0) { closeFocus(); return; }
     }
