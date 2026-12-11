@@ -9,7 +9,7 @@ from playwright.sync_api import expect, sync_playwright
 
 
 class OrbitPhoneTests(unittest.TestCase):
-    def test_phone_books_clear_text_during_intro_motion_and_rotation(self):
+    def setUp(self):
         tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))
         repo = Path(__file__).resolve().parents[1]
         server = subprocess.Popen(
@@ -23,9 +23,49 @@ class OrbitPhoneTests(unittest.TestCase):
         playwright = self.enterContext(sync_playwright())
         browser = playwright.chromium.launch(executable_path=os.getenv("SITENOTE_TEST_CHROMIUM"))
         self.addCleanup(browser.close)
-        page = browser.new_page(viewport={"width": 390, "height": 780}, is_mobile=True, has_touch=True)
+        self.origin = origin
+        self.browser = browser
+
+    def test_opened_book_fits_narrow_preview_without_covering_controls(self):
+        page = self.browser.new_page(viewport={"width": 390, "height": 780}, is_mobile=True, has_touch=True)
         page.route("https://fonts.googleapis.com/**", lambda route: route.abort())
-        page.goto(origin)
+        page.goto(self.origin)
+        page.locator("#sn-boot").wait_for(state="hidden")
+        page.get_by_role("searchbox", name="Search demo reviews").fill("Oakhaven")
+        page.locator("#orbit-search-results button").filter(has_text="Oakhaven Law").tap()
+        expect(page.locator("#orbit-focus-title")).to_have_text("Oakhaven Law")
+        expect(page.locator(".orbit-topbar")).to_be_hidden()
+        book = page.locator("#orbit-stage .book[aria-label^='Oakhaven Law']").element_handle()
+        preview = page.locator(".orbit-focus-preview").element_handle()
+        for width, height in [(390, 780), (320, 568), (570, 820), (844, 390)]:
+            with self.subTest(width=width, height=height):
+                page.set_viewport_size({"width": width, "height": height})
+                # Check both rendered halves rather than the unopened wrapper.
+                page.wait_for_function("""({book, preview}) => {
+                  if (Number(book.style.getPropertyValue('--open')) < .91) return false;
+                  const slot = preview.getBoundingClientRect();
+                  const pages = [...book.querySelectorAll('.inside,.page1')].map(el => el.getBoundingClientRect());
+                  const left = Math.min(...pages.map(page => page.left));
+                  const right = Math.max(...pages.map(page => page.right));
+                  return pages.length === 2 &&
+                    pages.every(page => page.top >= slot.top && page.bottom <= slot.bottom) &&
+                    left >= slot.left && right <= slot.right &&
+                    Math.abs((left + right - slot.left - slot.right) / 2) < 12;
+                }""", arg={"book": book, "preview": preview}, timeout=5000)
+        toggle = page.get_by_role("button", name="Toggle Cover")
+        toggle.tap()
+        page.wait_for_function("book => Number(book.style.getPropertyValue('--open')) < .1", arg=book)
+        toggle.tap()
+        page.wait_for_function("book => Number(book.style.getPropertyValue('--open')) > .9", arg=book)
+        page.get_by_role("button", name="Next notebook").tap()
+        expect(page.locator("#orbit-focus-title")).not_to_have_text("Oakhaven Law")
+        page.get_by_role("button", name="Close focus view").tap()
+        expect(page.get_by_role("searchbox", name="Search demo reviews")).to_be_visible()
+
+    def test_phone_books_clear_text_during_intro_motion_and_rotation(self):
+        page = self.browser.new_page(viewport={"width": 390, "height": 780}, is_mobile=True, has_touch=True)
+        page.route("https://fonts.googleapis.com/**", lambda route: route.abort())
+        page.goto(self.origin)
         page.locator("#sn-boot").wait_for(state="hidden")
         expect(page.get_by_role("link", name="Enter Workspace")).to_have_attribute("href", "/workspace")
         expect(page.get_by_role("button", name="Orbit", exact=True)).to_have_attribute("aria-pressed", "true")
