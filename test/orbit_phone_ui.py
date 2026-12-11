@@ -30,6 +30,13 @@ class OrbitPhoneTests(unittest.TestCase):
         expect(page.get_by_role("link", name="Enter Workspace")).to_have_attribute("href", "/workspace")
         expect(page.get_by_role("button", name="Orbit", exact=True)).to_have_attribute("aria-pressed", "true")
 
+        # Convey depth without showing one cover through another.
+        expect(page.locator("#orbit-stage .book")).not_to_have_count(0)
+        page.wait_for_function(
+            "() => [...document.querySelectorAll('#orbit-stage .book')]"
+            ".every(book => getComputedStyle(book).opacity === '1')"
+        )
+
         for width, height in [(390, 780), (520, 790), (558, 790), (320, 568), (390, 660), (844, 390), (390, 780)]:
             with self.subTest(width=width, height=height):
                 page.set_viewport_size({"width": width, "height": height})
@@ -58,8 +65,10 @@ class OrbitPhoneTests(unittest.TestCase):
             Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 3;
           const collisions = new Set();
           let minVisible = Infinity;
+          let opaque = true;
           for (let sample = 0; sample < 6; sample++) {
             await new Promise(resolve => setTimeout(resolve, 120));
+            opaque &&= books.every(book => getComputedStyle(book).opacity === '1');
             const visible = books.filter(book => Number(book.style.opacity) > .25)
               .map(book => book.getBoundingClientRect());
             minVisible = Math.min(minVisible, visible.length);
@@ -68,8 +77,9 @@ class OrbitPhoneTests(unittest.TestCase):
               if (visible.some(book => overlap(book, box))) collisions.add(selector);
             }
           }
-          return { collisions: [...collisions], minVisible };
+          return { collisions: [...collisions], minVisible, opaque };
         }""")
+        self.assertTrue(result["opaque"], "Orbit covers should stay opaque after the intro")
         self.assertGreaterEqual(result["minVisible"], 3)
         self.assertEqual(result["collisions"], [])
 
