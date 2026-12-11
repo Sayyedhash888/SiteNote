@@ -76,6 +76,18 @@ class ReviewPolishTests(unittest.TestCase):
                 notes = page.locator("#client-notes").bounding_box()
                 self.assertLess(batch.bounding_box()["y"] + batch.bounding_box()["height"], notes["y"] + 2)
 
+    def test_send_to_ai_appears_when_there_is_something_to_send(self):
+        page = self.enter_review(mode="solo", phone=False)
+        action = page.locator("#send-note-to-ai")
+        expect(action).to_be_hidden()
+        page.locator("#focus-note").click()
+        note = page.locator("#note")
+        expect(note).to_be_visible()
+        note.fill("Adjust the headline contrast.")
+        expect(action).to_be_visible()
+        note.fill("")
+        expect(action).to_be_hidden()
+
     def test_header_distinguishes_sync_connection_from_client_presence(self):
         page = self.enter_review(actor="owner", phone=False)
         expect(page.locator("#connection")).to_have_text("Sync live")
