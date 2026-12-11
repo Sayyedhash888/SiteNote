@@ -612,6 +612,16 @@ body.client-review {
   .header-inner .brand { width: fit-content; }
   .header-inner .brand img { width: 100px; }
   .header-actions { flex-wrap: wrap; grid-column: 1 / -1; justify-content: flex-start; margin: 0; }
+  /* One action belongs next to the review status, not on a row by itself. */
+  body:has(#owner-settings-open:not([hidden])):not(:has(.header-actions > :not([hidden], #owner-settings-open))) {
+    --owner-preview-reserve: 314px;
+  }
+  .header-inner:has(#owner-settings-open:not([hidden])):not(:has(.header-actions > :not([hidden], #owner-settings-open))) {
+    grid-template-columns: auto minmax(0, 1fr) auto auto;
+  }
+  .header-inner:has(#owner-settings-open:not([hidden])):not(:has(.header-actions > :not([hidden], #owner-settings-open))) .header-actions {
+    grid-column: auto;
+  }
   .project { display: grid; gap: 0; padding: 0; border: 0; }
   .project .role { font-size: .64rem; }
   .header-status { gap: 6px; }
@@ -654,7 +664,7 @@ body.client-review {
   body:not(.client-review, .preview-fullscreen) .preview-panel { overflow-y: auto; }
   body:not(.client-review, .preview-fullscreen) .preview-stage {
     flex: 0 0 auto;
-    height: max(300px, calc(100dvh - 362px));
+    height: max(300px, calc(100dvh - var(--owner-preview-reserve, 362px)));
   }
   body:not(.client-review, .preview-fullscreen) .preview-tools { gap: 4px; }
   body:not(.client-review, .preview-fullscreen) .preview-tools .button { padding-inline: 6px; gap: 4px; }
