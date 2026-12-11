@@ -131,9 +131,15 @@ class ReviewPolishTests(unittest.TestCase):
                 tools = page.get_by_role("group", name="Preview navigation")
                 for name in ("Reload preview", "Fullscreen preview"):
                     expect(tools.get_by_role("button", name=name)).to_be_visible()
-                expect(tools.get_by_role("combobox", name="Preview width")).to_be_visible()
+                width = tools.get_by_role("combobox", name="Preview width")
+                expect(width).to_be_visible()
+                expect(tools.get_by_role("link", name="Open site in a new tab")).to_be_visible()
                 expect(tools.get_by_role("button", name="Notes")).to_have_count(0)
                 notes = page.get_by_role("group", name="Review notes controls").get_by_role("button", name="Notes")
+                if phone:
+                    self.assertAlmostEqual(notes.bounding_box()["y"], width.bounding_box()["y"], delta=1)
+                    self.assertGreaterEqual(notes.bounding_box()["height"], 44)
+                    self.assertGreaterEqual(width.bounding_box()["height"], 44)
                 notes.click()
                 expect(page.locator("#review-panel")).to_be_visible()
 
