@@ -311,6 +311,22 @@ class OrbitPhoneTests(unittest.TestCase):
         page.locator("#sn-boot").wait_for(state="hidden")
         expect(page.get_by_role("link", name="Enter Workspace")).to_be_visible()
 
+    def test_open_book_shows_its_position_and_pages_without_losing_it(self):
+        page = self.browser.new_page(reduced_motion="reduce")
+        self.addCleanup(page.close)
+        page.route("https://fonts.googleapis.com/**", lambda route: route.abort())
+        page.goto(self.origin + "/?homeMode=orbit")
+        page.get_by_role("searchbox").fill("Oakhaven")
+        page.locator("#orbit-search-results button").filter(has_text="Oakhaven Law").click()
+        position = page.locator("#orbit-focus-position")
+        expect(position).to_have_text("10 of 10")
+        page.get_by_role("button", name="Next notebook").click()
+        expect(position).to_have_text("1 of 10")
+        expect(page.locator("#orbit-focus-title")).to_have_text("Meridian Studio")
+        page.get_by_role("button", name="Previous notebook").click()
+        expect(position).to_have_text("10 of 10")
+        expect(page.locator("#orbit-focus-title")).to_have_text("Oakhaven Law")
+
     def test_small_phone_keeps_open_book_actions_outside_the_scroll_area(self):
         page = self.browser.new_page(viewport={"width": 320, "height": 568}, is_mobile=True,
                                      has_touch=True, reduced_motion="reduce")

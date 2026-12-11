@@ -127,6 +127,7 @@ export function initOrbitHero({
   const focusMeta = document.getElementById('orbit-focus-meta');
   const focusDesc = document.getElementById('orbit-focus-desc');
   const focusToggleCover = document.getElementById('orbit-toggle-cover');
+  const focusPosition = document.getElementById('orbit-focus-position');
   const focusPrev = document.getElementById('orbit-focus-prev');
   const focusNext = document.getElementById('orbit-focus-next');
 
@@ -194,6 +195,7 @@ export function initOrbitHero({
   let ptrVx = 0, ptrVy = 0, lastPtrX = 0, lastPtrY = 0, lastPtrT = 0;
   let bgDragging = false, bgLastX = 0;
   let focusedIdx = -1;
+  let focusOrder = [];
   let focusCoverOpen = false;
   let focusTimer = 0;
   let toastTimer = 0;
@@ -463,7 +465,13 @@ export function initOrbitHero({
   function openFocus(idx) {
     if (idx < 0 || idx >= books.length || onboardingOpen || navigating) return;
     const openingFocus = focusedIdx < 0;
+    if (openingFocus) {
+      const visibleBooks = activeBooksList();
+      focusOrder = visibleBooks.includes(idx) ? visibleBooks : order.slice();
+    }
     focusedIdx = idx;
+    focusPosition.textContent = (focusOrder.indexOf(idx) + 1) + ' of ' + focusOrder.length;
+    focusPrev.disabled = focusNext.disabled = focusOrder.length < 2;
     focusCoverOpen = reducedMotion.matches;
     clearTimeout(focusTimer);
     hoveredIdx = -1;
@@ -496,6 +504,7 @@ export function initOrbitHero({
     const previousBook = books[focusedIdx]?.el;
     const restoreFocus = focusOverlay.contains(document.activeElement);
     focusedIdx = -1;
+    focusOrder = [];
     focusCoverOpen = false;
     document.body.classList.remove('orbit-focused');
     focusOverlay.classList.remove('is-open');
@@ -505,10 +514,9 @@ export function initOrbitHero({
 
   function stepFocus(delta) {
     if (focusedIdx < 0) return;
-    const active = activeBooksList();
-    if (!active.length) return;
-    const pos = active.indexOf(focusedIdx);
-    const next = active[(pos + delta + active.length) % active.length];
+    if (focusOrder.length < 2) return;
+    const pos = focusOrder.indexOf(focusedIdx);
+    const next = focusOrder[(pos + delta + focusOrder.length) % focusOrder.length];
     openFocus(next);
   }
 
