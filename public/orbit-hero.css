@@ -1087,6 +1087,8 @@ body.orbit-focused .orbit-bottom {
   pointer-events: auto;
 }
 
+.orbit-focus-preview { display: none; }
+
 .orbit-focus-close {
   position: fixed;
   top: 24px;
@@ -1291,19 +1293,7 @@ body.orbit-focused .orbit-bottom {
     padding: 14px 16px;
   }
 
-  .orbit-focus-panel {
-    left: 20px;
-    right: 20px;
-    top: auto;
-    bottom: 76px;
-    width: auto;
-    transform: none;
-    gap: 10px;
-  }
 
-  .orbit-focus-title {
-    font-size: 32px;
-  }
 }
 
 /* ── 3D Onboarding Book (3-Page Physical CSS 3D Flip) ─────────────────────── */
@@ -1319,6 +1309,45 @@ body.orbit-focused .orbit-bottom {
   .orbit-filters { gap: 4px; margin-top: 10px; }
   .orbit-chip { padding: 5px 9px; }
   .orbit-hints { display: none; }
+}
+
+@media (max-width: 759px), (max-width: 920px) and (max-height: 500px) and (pointer: coarse) {
+  body.orbit-focused .orbit-topbar { visibility: hidden; }
+
+  .orbit-focus { display: none; }
+
+  .orbit-focus.is-open {
+    display: grid;
+    grid-template-rows: 44px minmax(85px, 1fr) minmax(112px, 1.2fr) 44px;
+    gap: 10px;
+    padding: 12px 18px;
+  }
+
+  .orbit-focus-preview { display: block; }
+
+  .orbit-focus > .orbit-focus-close,
+  .orbit-focus-panel,
+  .orbit-focus-nav {
+    position: static;
+    transform: none;
+    width: auto;
+  }
+
+  .orbit-focus > .orbit-focus-close { width: 44px; height: 44px; }
+  .orbit-focus-panel { min-width: 0; overflow-y: auto; gap: 10px; padding-bottom: 4px; }
+  .orbit-focus-title { font-size: clamp(25px, 6.5vw, 36px); }
+  .orbit-focus-nav { justify-self: center; align-self: center; }
+}
+
+@media (max-width: 920px) and (max-height: 500px) and (orientation: landscape) and (pointer: coarse),
+       (max-width: 759px) and (max-height: 500px) and (orientation: landscape) {
+  .orbit-focus.is-open {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-rows: 44px minmax(0, 1fr) 44px;
+  }
+
+  .orbit-focus > .orbit-focus-close,
+  .orbit-focus-nav { grid-column: 1 / -1; }
 }
 
 body.orbit-onboarding .orbit-hero,

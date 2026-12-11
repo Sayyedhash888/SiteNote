@@ -259,6 +259,9 @@ export function initOrbitHero({
   // Focus view elements
   const focusOverlay = document.getElementById('orbit-focus');
   const focusClose = document.getElementById('orbit-focus-close');
+  const focusPreview = focusOverlay.querySelector('.orbit-focus-preview');
+  const focusPanel = focusOverlay.querySelector('.orbit-focus-panel');
+  let focusBox = null;
   const focusKicker = document.getElementById('orbit-focus-kicker');
   const focusTitle = document.getElementById('orbit-focus-title');
   const focusMeta = document.getElementById('orbit-focus-meta');
@@ -614,8 +617,14 @@ export function initOrbitHero({
     openFocus(idx);
   }
 
+  function measureFocusPreview() {
+    const rect = focusPreview.getBoundingClientRect();
+    focusBox = rect.width && rect.height ? rect : null;
+  }
+
   function openFocus(idx) {
     if (idx < 0 || idx >= books.length || onboardingOpen || zooming) return;
+    const openingFocus = focusedIdx < 0;
     focusedIdx = idx;
     focusCoverOpen = false;
     clearTimeout(focusTimer);
@@ -630,6 +639,9 @@ export function initOrbitHero({
     focusTitle.textContent = d.title;
     focusMeta.textContent = `${d.notes} Annotations · ${d.category} · MCP Synced`;
     focusDesc.textContent = d.summary;
+    focusPanel.scrollTop = 0;
+    measureFocusPreview();
+    if (openingFocus && focusBox) focusClose.focus({ preventScroll: true });
 
     focusTimer = setTimeout(() => {
       if (focusedIdx === idx) focusCoverOpen = true;
@@ -639,11 +651,14 @@ export function initOrbitHero({
   function closeFocus() {
     if (focusedIdx < 0) return;
     clearTimeout(focusTimer);
+    const previousBook = books[focusedIdx]?.el;
+    const restoreFocus = focusOverlay.contains(document.activeElement);
     focusedIdx = -1;
     focusCoverOpen = false;
     document.body.classList.remove('orbit-focused');
     focusOverlay.classList.remove('is-open');
     focusOverlay.setAttribute('aria-hidden', 'true');
+    if (mounted && restoreFocus) previousBook?.focus({ preventScroll: true });
   }
 
   function stepFocus(delta) {
@@ -1005,9 +1020,10 @@ export function initOrbitHero({
     // Focus View layout
     if (focusedIdx >= 0) {
       if (i === focusedIdx) {
-        if (W < 760) {
-          const fs = Math.min(1.25, (0.38 * H) / BH);
-          return { x: W / 2, y: 0.34 * H, z: 120, rx: 2, ry: -12, rz: 0, s: fs, o: 1, open: focusCoverOpen ? 0.92 : 0.06 };
+        if (focusBox) {
+          const fs = Math.max(.01, Math.min(1.25, (focusBox.height - 12) / BH, (focusBox.width - 24) / (2 * BW)));
+          const x = focusBox.left + focusBox.width / 2 + (focusCoverOpen ? BW * fs * .44 : 0);
+          return { x, y: focusBox.top + focusBox.height / 2, z: 32, rx: 0, ry: 0, rz: 0, s: fs, o: 1, open: focusCoverOpen ? .92 : .06 };
         }
         const fs = Math.min(1.6, (0.56 * H) / BH);
         const fx = Math.max(BW * fs * 1.5 + 30, 0.53 * W - (BW * fs) / 2 - 24);
@@ -1519,6 +1535,7 @@ export function initOrbitHero({
   const deckResizeObserver = new ResizeObserver(() => { if (mounted) measure(); });
   deckResizeObserver.observe(heroContent);
   deckResizeObserver.observe(topbar);
+  new ResizeObserver(measureFocusPreview).observe(focusPreview);
 
   function setUserNotebooks(rows) {
     userRows = Array.isArray(rows) ? rows.slice() : [];
