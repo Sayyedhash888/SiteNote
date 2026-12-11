@@ -173,6 +173,7 @@ export function initOrbitHero({
   const topbar = root.querySelector('.orbit-topbar');
   const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
   let phoneDeck = null;
+  let desktopGrid = null;
   let phoneDeckDirty = false;
   let stageNeedsLayout = true;
 
@@ -238,6 +239,9 @@ export function initOrbitHero({
       phoneDeckDirty ||= !previousDeck || !phoneDeck ||
         Object.keys(phoneDeck).some(key => phoneDeck[key] !== previousDeck[key]);
     }
+    const gridTop = heroContent.offsetTop + heroContent.offsetHeight + 19;
+    const gridHeight = Math.max(24, H - gridTop - 58);
+    desktopGrid = { x: W / 2, y: gridTop + gridHeight / 2, width: W - 44, height: gridHeight };
     buildOrbitArcTable();
   }
 
@@ -511,6 +515,7 @@ export function initOrbitHero({
     if (layoutMode === mode) return;
     layoutMode = mode;
     document.body.classList.toggle('orbit-grid', mode === 'grid');
+    measure();
     for (const btn of modeBtns) {
       btn.setAttribute('aria-pressed', String(btn.dataset.orbitMode === mode));
     }
@@ -883,10 +888,11 @@ export function initOrbitHero({
       const rows = Math.ceil(totalActive / cols);
       const col = activeSlot % cols;
       const row = Math.floor(activeSlot / cols);
-      const cellW = Math.min(BW * 1.22, (phoneDeck ? phoneDeck.width - 20 : W - 64) / cols);
-      const cellH = Math.min(BH * 1.12, (phoneDeck?.height ?? H * .50) / Math.max(1, rows));
-      const startX = (phoneDeck?.x ?? W / 2) - ((cols - 1) * cellW) / 2;
-      const startY = (phoneDeck?.y ?? H * .64) - ((rows - 1) * cellH) / 2;
+      const deck = phoneDeck || desktopGrid;
+      const cellW = Math.min(BW * 1.22, (deck.width - 20) / cols);
+      const cellH = Math.min(BH * 1.12, deck.height / Math.max(1, rows));
+      const startX = deck.x - ((cols - 1) * cellW) / 2;
+      const startY = deck.y - ((rows - 1) * cellH) / 2;
       const scaleGrid = Math.min(0.88, (cellW * 0.80) / BW, (cellH * 0.84) / BH);
       let tx = startX + col * cellW;
       let ty = startY + row * cellH;

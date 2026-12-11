@@ -153,6 +153,26 @@ class OrbitPhoneTests(unittest.TestCase):
                 self.assertTrue(all(count == 10 and not translucent and not crossed
                                     for count, translucent, crossed in frames), frames)
 
+    def test_grid_keeps_the_workspace_button_full_size_and_the_art_below(self):
+        for width, height in ((1440, 900), (1024, 600)):
+            with self.subTest(width=width), self.browser.new_context(
+                viewport={"width": width, "height": height}, reduced_motion="reduce"
+            ) as context:
+                page = context.new_page()
+                page.route("https://fonts.googleapis.com/**", lambda route: route.abort())
+                page.goto(self.origin + "/?homeMode=orbit")
+                enter = page.get_by_role("link", name="Enter Workspace")
+                expect(enter).to_be_visible()
+                old_height = enter.bounding_box()["height"]
+                page.get_by_role("button", name="Grid", exact=True).click()
+                self.assertGreaterEqual(enter.bounding_box()["height"], 44)
+                self.assertAlmostEqual(enter.bounding_box()["height"], old_height, delta=1)
+                page.wait_for_function("""() => {
+                  const hero = document.querySelector('.orbit-hero-inner').getBoundingClientRect();
+                  return [...document.querySelectorAll('#orbit-stage .book')].every(
+                    book => book.getBoundingClientRect().top >= hero.bottom);
+                }""", timeout=2500)
+
     def test_the_home_description_has_contrast_and_covers_stay_secondary(self):
         page = self.browser.new_page(viewport={"width": 1440, "height": 900})
         self.addCleanup(page.close)
