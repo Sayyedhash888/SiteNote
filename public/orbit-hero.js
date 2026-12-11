@@ -1100,7 +1100,7 @@ export function initOrbitHero({
         z: front * 34,
         rx: 0, ry: -Math.sin(a) * 14, rz: Math.sin(a) * 7,
         s: scale * (.86 + .14 * front),
-        o: elapsed < burstDelay ? 0 : Math.max(.14, (front + 1) / 2), open: 0
+        o: elapsed < burstDelay ? 0 : 1, open: 0
       };
     }
 
