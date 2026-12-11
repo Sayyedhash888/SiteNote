@@ -48,6 +48,22 @@ class OrbitPhoneTests(unittest.TestCase):
                 expect(enter).to_be_visible()
                 expect(enter).to_have_attribute("href", "/workspace")
 
+    def test_warm_home_skips_intro_and_workspace_click_does_not_wait_for_a_long_scene(self):
+        page = self.browser.new_page()
+        self.addCleanup(page.close)
+        page.route("https://fonts.googleapis.com/**", lambda route: route.abort())
+        page.goto(self.origin)
+        expect(page.get_by_role("link", name="Enter Workspace")).to_be_visible()
+        expect(page.locator("#sn-boot")).to_have_count(0)
+        self.assertEqual(page.evaluate("sessionStorage.getItem('sitenote.home-intro-seen')"), "1")
+
+        page.reload(wait_until="domcontentloaded")
+        expect(page.locator("#sn-boot")).to_have_count(0)
+        with page.expect_request(lambda request: request.is_navigation_request() and
+                                 request.url == self.origin + "/workspace", timeout=650):
+            page.get_by_role("link", name="Enter Workspace").click(no_wait_after=True)
+        expect(page.locator("#shelf-root")).to_be_visible()
+
     def test_classic_mode_is_remembered_without_a_separate_page(self):
         context = self.enterContext(self.browser.new_context())
         page = context.new_page()

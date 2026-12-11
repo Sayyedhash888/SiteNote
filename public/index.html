@@ -437,7 +437,10 @@
         });
       }
       if (getComputedStyle(overlay).position !== 'fixed') return;
-      const home = homePath && !choosingHomeMode && homeMode !== 'classic' &&
+      const introKey = 'sitenote.home-intro-seen';
+      let alreadyOpened = false;
+      try { alreadyOpened = sessionStorage.getItem(introKey) === '1'; } catch {}
+      const home = homePath && !alreadyOpened && !choosingHomeMode && homeMode !== 'classic' &&
         !['auth', 'workspace', 'library'].some(key => query.has(key));
       if (!home) {
         overlay.remove();
@@ -501,7 +504,7 @@
       const phone = matchMedia('(max-width: 767px)');
       const reduced = matchMedia('(prefers-reduced-motion: reduce)');
       const retry = overlay.querySelector('.sn-retry');
-      const rollDuration = 450;
+      const rollDuration = 260;
       const sampleCount = 28;
       let ready = false;
       let geometry;
@@ -638,6 +641,7 @@
         opening = true;
 
         function finish() {
+          try { sessionStorage.setItem(introKey, '1'); } catch {}
           app.inert = false;
           app.classList.remove('sn-reveal');
           overlay.remove();
@@ -656,7 +660,7 @@
           dispatchEvent(new Event('sitenote:revealing'));
           if (reduced.matches || !overlay.animate) { finish(); return; }
           overlay.animate([{ opacity: 1 }, { opacity: 0 }], {
-            duration: 260, easing: 'cubic-bezier(.4, 0, .2, 1)', fill: 'both'
+            duration: 160, easing: 'cubic-bezier(.4, 0, .2, 1)', fill: 'both'
           }).finished.then(finish, finish);
         }
 
@@ -684,7 +688,7 @@
         overlay.append(openBook);
         overlay.classList.add('sn-opening');
         const turnTiming = {
-          duration: 520, easing: 'cubic-bezier(.38, 0, .2, 1)', fill: 'both'
+          duration: 320, easing: 'cubic-bezier(.38, 0, .2, 1)', fill: 'both'
         };
         openBook.animate([{ transform: 'translateX(0)' }, { transform: 'translateX(48%)' }], turnTiming);
         board.animate([{ transform: 'rotateY(0deg)' }, { transform: 'rotateY(-151deg)' }], turnTiming)

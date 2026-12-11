@@ -775,6 +775,7 @@ export function initOrbitHero({
   // ── Book-Opening Zoom Transition into /workspace or notebook ──────────────
   function playBookZoomTransition(onDone, meta = null) {
     if (zooming) return;
+    if (reducedMotion.matches) { onDone(); return; }
     zooming = true;
     closeFocus();
     if (onboardingOpen) closeOnboardingBook(true);
@@ -794,7 +795,7 @@ export function initOrbitHero({
       { transform: 'rotateY(0deg)' },
       { transform: 'rotateY(-158deg)' }
     ], {
-      duration: 580,
+      duration: 190,
       easing: 'cubic-bezier(.22, .85, .3, 1)',
       fill: 'forwards'
     });
@@ -803,8 +804,8 @@ export function initOrbitHero({
       { transform: 'scale(1)' },
       { transform: 'scale(6.8)' }
     ], {
-      duration: 640,
-      delay: 140,
+      duration: 240,
+      delay: 55,
       easing: 'cubic-bezier(.32, 0, .16, 1)',
       fill: 'forwards'
     });
