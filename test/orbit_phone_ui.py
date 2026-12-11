@@ -26,6 +26,46 @@ class OrbitPhoneTests(unittest.TestCase):
         self.origin = origin
         self.browser = browser
 
+    def test_classic_mode_is_remembered_without_a_separate_page(self):
+        context = self.enterContext(self.browser.new_context())
+        page = context.new_page()
+        page.route("https://fonts.googleapis.com/**", lambda route: route.abort())
+        page.goto(self.origin)
+        page.locator("#sn-boot").wait_for(state="hidden")
+        page.locator("#orbit-acct-btn").click()
+        page.get_by_role("menuitem", name="Classic UI").click()
+        expect(page).to_have_url(self.origin + "/")
+        expect(page.get_by_role("heading", name="Start a notebook")).to_be_visible()
+        expect(page.locator("#orbit-root")).to_be_hidden()
+        expect(page.locator("#sn-boot")).to_have_count(0)
+
+        page.reload()
+        expect(page.get_by_role("link", name="Switch to Orbit")).to_be_visible()
+        second_tab = page.context.new_page()
+        second_tab.goto(self.origin)
+        expect(second_tab.get_by_role("link", name="Switch to Orbit")).to_be_visible()
+        second_tab.close()
+
+        page.goto(self.origin + "/workspace")
+        expect(page.locator("#shelf-root")).to_be_visible()
+        page.get_by_role("link", name="CLASSIC UI").click()
+        expect(page).to_have_url(self.origin + "/")
+        page.get_by_role("link", name="Switch to Orbit").click()
+        expect(page).to_have_url(self.origin + "/")
+        expect(page.locator("#sn-boot")).to_have_count(0)
+        expect(page.get_by_role("link", name="Enter Workspace")).to_be_visible()
+        page.reload()
+        page.locator("#sn-boot").wait_for(state="hidden")
+        expect(page.get_by_role("link", name="Enter Workspace")).to_be_visible()
+
+        other = self.browser.new_page()
+        other.goto(self.origin + "/legacy/?source=bookmark#example")
+        expect(other).to_have_url(self.origin + "/?source=bookmark#example")
+        expect(other.get_by_role("link", name="Switch to Orbit")).to_be_visible()
+        page.goto(self.origin)
+        page.locator("#sn-boot").wait_for(state="hidden")
+        expect(page.get_by_role("link", name="Enter Workspace")).to_be_visible()
+
     def test_opened_book_fits_narrow_preview_without_covering_controls(self):
         page = self.browser.new_page(viewport={"width": 390, "height": 780}, is_mobile=True, has_touch=True)
         page.route("https://fonts.googleapis.com/**", lambda route: route.abort())
