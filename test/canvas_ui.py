@@ -435,7 +435,7 @@ class CanvasReviewTest(unittest.TestCase):
         self.open_party("owner", owner)
         expect(owner.locator("#mcp-connection")).to_be_visible()
         expect(owner.locator("#share")).to_be_visible()
-        expect(owner.locator("#connection")).to_have_text("Live")
+        expect(owner.locator("#connection")).to_have_text("Sync live")
         for width in (320, 390, 639):
             owner.set_viewport_size({"width": width, "height": 780})
             self.assertTrue(owner.evaluate("document.documentElement.scrollWidth === innerWidth"))

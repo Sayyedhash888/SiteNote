@@ -2110,7 +2110,7 @@ function renderLiveDrafts() {
 function connection(text, online = false) {
   $('connection').hidden = false;
   $('connection').dataset.online = String(online);
-  changeText($('connection'), text);
+  changeText($('connection'), 'Sync ' + text.toLowerCase());
   const clientStatus = $('client-connection');
   clientStatus.hidden = state?.role !== 'guest' || online;
   changeText(clientStatus, online ? '' : text === 'Offline' ? 'Offline · feedback stays on this device' : text + '…');
