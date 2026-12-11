@@ -36,7 +36,7 @@ const presets = [
 ];
 
 export function createCanvasEditor({ wrap, dock, primary, preview, getRoute, getPins, onChange, browse, begin, sendLaser, canEdit, load, visualOffsets,
-  simpleOnPhone = false }) {
+  simpleOnPhone = false, hideInBrowse = () => false }) {
   const layer = add('div', wrap, { className: 'shape-layer' });
   const savedDrawings = document.getElementById('view-saved-drawings');
   const canvas = add('canvas', layer, { className: 'shape-canvas', tabIndex: -1 });
@@ -786,7 +786,11 @@ export function createCanvasEditor({ wrap, dock, primary, preview, getRoute, get
       const shapes = canvasShapes(), pin = pins(v);
       for (const shape of gesture?.preview || []) shapes.set(shape.id, shape);
       if (route !== routePath(getRoute())) return;
-      if (!hidden) paintShapes(ctx, shapes, v, id => pin[id], gesture?.erased);
+      // Keep the full map for visible arrows bound to an approved drawing.
+      const included = tool === 'browse'
+        ? new Set([...shapes.values()].filter(shape => !hideInBrowse(shape)).map(shape => shape.id))
+        : undefined;
+      if (!hidden) paintShapes(ctx, shapes, v, id => pin[id], gesture?.erased, included);
       if (!hidden && tool === 'select') {
         const group = handles(shapes, v);
         if (group) {
