@@ -691,8 +691,9 @@ body.client-review {
 #home-settings-dialog[open] { display: grid; grid-template-rows: auto minmax(0, 1fr); }
 #home-settings-dialog .settings-header { padding: 12px 20px; }
 #home-settings-dialog .settings-layout { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); min-height: 0; }
-#home-settings-dialog .settings-nav { display: flex; flex-direction: row; padding: 8px 20px; border-right: 0; border-bottom: 1px solid var(--rule); }
+#home-settings-dialog .settings-nav { display: flex; flex-direction: row; flex-wrap: wrap; padding: 8px 20px; border-right: 0; border-bottom: 1px solid var(--rule); }
 #home-settings-dialog .settings-content { overflow: auto; padding: 18px 20px 20px; }
+#home-appearance-panel [aria-current="true"] { background: var(--ink); color: var(--paper); }
 .home-settings-fields, .home-settings-credentials { display: grid; gap: 15px; }
 .home-settings-fields label { margin-bottom: 5px; }
 .home-settings-fields :is(input, select, textarea) { width: 100%; }
