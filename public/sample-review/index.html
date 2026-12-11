@@ -8,7 +8,7 @@
   <link rel="icon" href="/favicon.svg">
   <link rel="stylesheet" href="/orbit-hero.css">
   <link rel="stylesheet" href="/sample-review/sample.css">
-  <script type="module" src="/sample-review/sample.mjs"></script>
+  <script defer src="/sample-review/load.js"></script>
 </head>
 <body>
   <header class="sample-nav">
@@ -16,7 +16,8 @@
     <a class="sample-back" href="/workspace">← Back to Workspace</a>
   </header>
   <main>
-    <p id="fallback" role="status">Opening sample review…</p>
+    <p id="fallback" role="status">Sample review</p>
+    <a id="sample-retry" href="">Retry sample review</a>
     <noscript><p>Enable JavaScript to compare this sample, or return to Workspace.</p></noscript>
     <article id="sample" hidden>
       <header class="identity">

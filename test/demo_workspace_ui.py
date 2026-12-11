@@ -98,6 +98,43 @@ class DemoWorkspaceTests(unittest.TestCase):
                 expect(page.locator("#shelf-root")).to_be_visible()
                 expect(page.locator("#sample")).to_have_count(0)
 
+    def test_failed_sample_retries_the_same_book_with_a_fresh_module_graph(self):
+        for asset, title, slug in (("sample.mjs", "Oakhaven Law", "oakhaven-law"),
+                                   ("orbit-cover.mjs", "Kestrel Cloud", "kestrel-cloud")):
+            with self.subTest(asset=asset), self.browser.new_context(reduced_motion="reduce") as context:
+                page = context.new_page()
+                page.route("https://fonts.googleapis.com/**", lambda route: route.abort())
+                page.goto(self.origin)
+                page.get_by_role("searchbox").fill(title)
+                page.locator("#orbit-search-results button").first.click()
+                pending = []
+                pattern = "**/" + asset
+                page.route(pattern, lambda route: pending.append(route))
+                with page.expect_request(pattern):
+                    page.get_by_role("link", name="Try in Workspace").click(no_wait_after=True)
+                status = page.locator("#fallback")
+                retry = page.get_by_role("link", name="Retry sample review")
+                back = page.get_by_role("link", name="Back to Workspace")
+                expect(status).to_have_text("Opening sample review…")
+                expect(retry).to_be_hidden()
+                pending[0].abort()
+                expect(status).to_have_text("The sample review could not load.")
+                expect(retry).to_be_visible()
+                back.focus()
+                page.keyboard.press("Tab")
+                expect(retry).to_be_focused()
+                with page.expect_request(pattern):
+                    page.keyboard.press("Enter")
+                expect(status).to_have_text("Opening sample review…")
+                self.assertEqual(len(pending), 2)
+                pending[1].continue_()
+                expect(page.get_by_role("heading", name=title, exact=True)).to_be_visible()
+                expect(page).to_have_url(self.origin + "/workspace?demo=" + slug)
+                expect(page.locator("#fallback")).to_be_hidden()
+                expect(retry).to_be_hidden()
+                page.get_by_role("button", name="Show suggested change").click()
+                expect(page.locator("#version")).to_have_text("Suggested")
+
     def test_demo_filters_describe_the_examples_not_product_modes(self):
         page = self.browser.new_page(reduced_motion="reduce")
         self.addCleanup(page.close)
