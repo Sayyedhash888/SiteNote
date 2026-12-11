@@ -527,6 +527,10 @@ body.client-review {
   min-width: 44px; min-height: 44px; padding: 4px 10px; border-color: transparent;
   border-radius: 20px; white-space: nowrap; touch-action: manipulation;
 }
+.mode-switch > :is(#browse, #marker, #text-mode),
+.client-controls :is(#client-browse, #client-mark, #client-text) {
+  border-radius: 999px;
+}
 .client-controls .button:focus-visible,
 :where(.preview-fullscreen) .preview-tools .button:focus-visible { outline-offset: -3px; }
 .client-controls .button[aria-pressed="true"]:focus-visible,

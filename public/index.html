@@ -1517,7 +1517,7 @@
             <form id="note-form" class="note-form" novalidate>
               <div class="form-label"><label for="note">Add a note</label><span id="note-length" class="hint">0 / 500</span></div>
               <textarea id="note" rows="2" maxlength="500" placeholder="Describe what needs to change and where…" aria-describedby="stroke-status"></textarea>
-              <p id="stroke-status" class="hint" role="status">Draw in Marker mode or describe the change in words.</p>
+              <p id="stroke-status" class="hint" role="status">Choose Mark to draw, or describe the change in words.</p>
               <p id="send-snapshot-hint" class="hint" hidden>SiteNote captures the visible preview and shares it when you send the note.</p>
               <button class="button" id="discard-hidden-marks" type="button" hidden>Discard hidden marks</button>
               <div id="note-error" class="error" role="alert"></div>
@@ -1534,7 +1534,7 @@
         <div class="preview-tools">
           <div class="mode-switch" role="group" aria-label="Preview mode">
             <button class="button" id="browse" type="button" aria-pressed="true"><svg aria-hidden="true"><use href="#i-cursor"/></svg>Browse</button>
-            <button class="button" id="marker" type="button" aria-pressed="false" aria-describedby="marker-notice"><svg aria-hidden="true"><use href="#i-pen"/></svg>Marker</button>
+            <button class="button" id="marker" type="button" aria-pressed="false" aria-describedby="marker-notice"><svg aria-hidden="true"><use href="#i-pen"/></svg>Mark</button>
             <button class="button" id="text-mode" type="button" aria-pressed="false"><svg aria-hidden="true"><use href="#i-text"/></svg>Text</button>
             <div class="drawing-tools" id="owner-drawing-tools" role="group" aria-label="Drawing tools" hidden></div>
             <button class="button icon-button" id="delete-text" type="button" aria-label="Delete selected text" title="Delete selected text" hidden><svg aria-hidden="true"><use href="#i-trash"/></svg></button>
