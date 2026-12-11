@@ -48,6 +48,15 @@ body.shelf-active.workspace-open .workspace-return-bar {
   display: flex;
 }
 
+body.shelf-active.workspace-open #home {
+  width: min(100%, 650px);
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: 14px;
+  padding-block: clamp(14px, 3svh, 28px);
+}
+body.shelf-active.workspace-open #home > .intro { display: none; }
+
 /* ── Label System ─────────────────────────────────────────────────────────── */
 .lbl {
   font-family: "Inter Tight", "Segoe UI", system-ui, sans-serif;
@@ -1567,4 +1576,11 @@ body.shelf-active.workspace-open .workspace-return-bar {
   .shelf-topbar .site-wordmark img { width: 88px; }
   .shelf-topbar-actions { gap: 4px; }
   .shelf-topbar-actions .box { padding-inline: 8px; }
+}
+
+@media (max-width: 480px) {
+  body.shelf-active.workspace-open #home { gap: 8px; padding: 8px 12px 20px; }
+  body.shelf-active.workspace-open .start { padding: 12px; }
+  body.shelf-active.workspace-open .start form { margin-top: 10px; gap: 8px; }
+  body.shelf-active.workspace-open .start .source-options label > span { padding: 6px; }
 }

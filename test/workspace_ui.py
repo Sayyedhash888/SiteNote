@@ -68,6 +68,18 @@ class WorkspaceTests(unittest.TestCase):
         expect(self.page.locator("#shelf-root")).to_be_visible()
         expect(self.page.locator("#name")).to_be_hidden()
 
+    def test_workspace_create_starts_with_the_form_on_a_small_phone(self):
+        self.page.set_viewport_size({"width": 320, "height": 568})
+        self.page.goto(self.origin + "/workspace?create=1")
+        expect(self.page.locator("#home .intro")).to_be_hidden()
+        heading = self.page.get_by_role("heading", name="Start a notebook")
+        expect(heading).to_be_visible()
+        self.assertLess(heading.bounding_box()["y"], 165)
+        source = self.page.locator("#url").bounding_box()
+        self.assertLess(source["y"] + source["height"], 568)
+        self.page.goto(self.origin + "/?homeMode=classic")
+        expect(self.page.locator("#home .intro")).to_be_visible()
+
     def test_inspect_action_is_named_for_the_selected_book_and_next_to_its_title(self):
         self.seed_shelf()
         caption = self.page.locator(".shelf-caption")
