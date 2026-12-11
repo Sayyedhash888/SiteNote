@@ -71,6 +71,36 @@ class WorkspaceTests(unittest.TestCase):
         expect(self.page.locator("#workspace-boot")).to_have_count(0)
         expect(self.page.locator("#shelf-root")).to_be_visible()
 
+    def test_delayed_sign_in_and_sign_up_clear_workspace_feedback(self):
+        for path in ("/workspace?auth=signin", "/?workspace&auth=signup"):
+            with self.subTest(path=path):
+                pending = []
+                self.page.route("**/api/auth/config", lambda route: pending.append(route), times=1)
+                self.page.goto(self.origin + path, wait_until="domcontentloaded")
+                try:
+                    expect(self.page.locator("#workspace-boot").get_by_role("status")).to_have_text("Opening Workspace…")
+                    expect(self.page.locator("#sn-boot")).to_have_count(0)
+                    self.assertEqual(len(pending), 1)
+                finally:
+                    for request in pending:
+                        request.fulfill(json={"mode": "unconfigured"})
+                expect(self.page.locator("#workspace-boot")).to_have_count(0)
+                expect(self.page.locator("#account-screen")).to_be_visible()
+                expect(self.page.locator("#account-status")).to_have_text("SiteNote sign-in is not configured.")
+
+    def test_handled_account_startup_error_replaces_workspace_feedback(self):
+        pending = []
+        self.page.route("**/account.js", lambda route: pending.append(route), times=1)
+        self.page.goto(self.origin + "/workspace", wait_until="domcontentloaded")
+        try:
+            expect(self.page.locator("#workspace-boot").get_by_role("status")).to_have_text("Opening Workspace…")
+            self.assertEqual(len(pending), 1)
+        finally:
+            for request in pending:
+                request.abort()
+        expect(self.page.locator("#workspace-boot")).to_have_count(0)
+        expect(self.page.get_by_role("heading", name="Could not load SiteNote")).to_be_visible()
+
     def seed_shelf(self):
         self.page.add_init_script("""(() => {
           ['Alpha', 'Beta'].forEach((name, index) => localStorage.setItem('sitenote.local-notebook:' + name,
