@@ -105,6 +105,7 @@ class DemoWorkspaceTests(unittest.TestCase):
                 page = context.new_page()
                 page.route("https://fonts.googleapis.com/**", lambda route: route.abort())
                 page.goto(self.origin)
+                page.locator("#app:not([inert])").wait_for(state="attached")
                 page.get_by_role("searchbox").fill(title)
                 page.locator("#orbit-search-results button").first.click()
                 pending = []
@@ -150,6 +151,7 @@ class DemoWorkspaceTests(unittest.TestCase):
                 page = context.new_page()
                 page.route("https://fonts.googleapis.com/**", lambda route: route.abort())
                 page.goto(self.origin)
+                page.locator("#app:not([inert])").wait_for(state="attached")
                 page.get_by_role("searchbox").fill(title)
                 hit = page.locator("#orbit-search-results button").first
                 hit.tap() if touch else hit.press("Enter")

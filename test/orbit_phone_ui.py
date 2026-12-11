@@ -337,6 +337,7 @@ class OrbitPhoneTests(unittest.TestCase):
                 page = context.new_page()
                 page.route("https://fonts.googleapis.com/**", lambda route: route.abort())
                 page.goto(self.origin + "/?homeMode=orbit")
+                page.locator("#app:not([inert])").wait_for(state="attached")
                 page.get_by_role("searchbox").fill("Oakhaven")
                 page.locator("#orbit-search-results button").filter(has_text="Oakhaven Law").click()
                 close = page.get_by_role("button", name="Close focus view")
@@ -366,6 +367,7 @@ class OrbitPhoneTests(unittest.TestCase):
                 page = context.new_page()
                 page.route("https://fonts.googleapis.com/**", lambda route: route.abort())
                 page.goto(self.origin + "/?homeMode=orbit")
+                page.locator("#app:not([inert])").wait_for(state="attached")
                 book = page.locator(".book[aria-label^='Oakhaven Law']")
                 if entry == "cover":
                     launcher = book
@@ -447,6 +449,7 @@ class OrbitPhoneTests(unittest.TestCase):
                 page = context.new_page()
                 page.route("https://fonts.googleapis.com/**", lambda route: route.abort())
                 page.goto(self.origin + "/?homeMode=orbit")
+                page.locator("#app:not([inert])").wait_for(state="attached")
                 page.get_by_role("searchbox").fill("Oakhaven")
                 page.locator("#orbit-search-results button").first.tap()
                 details = page.get_by_role("region", name="Notebook details")
