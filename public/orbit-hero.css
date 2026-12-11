@@ -454,6 +454,27 @@ body.orbit-active::before {
   width: min(340px, calc(100vw - 40px));
 }
 
+.orbit-browse-titles {
+  display: none;
+  flex: none;
+  min-height: 42px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--paper);
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+@media (max-width: 759px), (pointer: coarse) {
+  .orbit-search-wrap { display: flex; align-items: center; gap: 6px; }
+  .orbit-search-pill { min-width: 0; flex: 1; }
+  .orbit-browse-titles { display: inline-block; }
+  .orbit-search-wrap .orbit-search-results { max-height: min(60svh, 420px); overflow-y: auto; }
+}
+
 .orbit-search-pill {
   display: flex;
   align-items: center;

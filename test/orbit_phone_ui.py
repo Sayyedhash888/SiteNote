@@ -153,6 +153,19 @@ class OrbitPhoneTests(unittest.TestCase):
                 self.assertTrue(all(count == 10 and not translucent and not crossed
                                     for count, translucent, crossed in frames), frames)
 
+    def test_phone_can_browse_all_titles_without_reading_the_small_covers(self):
+        page = self.browser.new_page(viewport={"width": 390, "height": 780}, is_mobile=True, has_touch=True)
+        self.addCleanup(page.close)
+        page.route("https://fonts.googleapis.com/**", lambda route: route.abort())
+        page.goto(self.origin + "/?homeMode=orbit")
+        titles = page.get_by_role("button", name="Browse notebook titles")
+        titles.tap()
+        expect(titles).to_have_attribute("aria-expanded", "true")
+        expect(page.locator("#orbit-search-results button")).to_have_count(10)
+        page.locator("#orbit-search-results button").filter(has_text="Oakhaven Law").tap()
+        expect(page.locator("#orbit-focus-title")).to_have_text("Oakhaven Law")
+        expect(page.locator("#orbit-search-results")).to_be_hidden()
+
     def test_grid_keeps_the_workspace_button_full_size_and_the_art_below(self):
         for width, height in ((1440, 900), (1024, 600)):
             with self.subTest(width=width), self.browser.new_context(
