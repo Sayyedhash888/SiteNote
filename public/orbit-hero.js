@@ -311,6 +311,12 @@ export function initOrbitHero({
   let BH = 239;
   let orbitSamples = [];
   let orbitTotalLen = 1;
+  const phoneLandscape = window.matchMedia('(max-width: 920px) and (max-height: 500px) and (pointer: coarse)');
+  const heroContent = root.querySelector('.orbit-hero-inner');
+  const topbar = root.querySelector('.orbit-topbar');
+  const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+  let phoneDeck = null;
+  let phoneDeckDirty = false;
 
   let mounted = false;
   let rafId = 0;
@@ -352,13 +358,30 @@ export function initOrbitHero({
     H = window.innerHeight;
     const probe = books[0]?.el;
     if (probe) {
-      const r = probe.getBoundingClientRect();
-      if (r.width > 40) BW = r.width;
+      // Transforms vary by cover, orbit phase and focus; they are not layout measurements.
+      if (probe.offsetWidth > 0) BW = probe.offsetWidth;
       else BW = W < 760 ? Math.min(W * 0.30, 140) : Math.max(130, Math.min(W * 0.128, 230));
     } else {
       BW = W < 760 ? Math.min(W * 0.30, 140) : Math.max(130, Math.min(W * 0.128, 230));
     }
     BH = BW * 1.327;
+    const previousDeck = phoneDeck;
+    const landscape = phoneLandscape.matches;
+    if (W < 760 || landscape) {
+      const left = landscape ? W * .51 : 0;
+      const top = landscape ? Math.max(100, topbar.offsetHeight + 12) :
+        heroContent.offsetTop + heroContent.offsetHeight + 18;
+      const height = Math.max(1, H - 70 - top);
+      const width = W - left;
+      const scale = Math.min(.84, height * .69 / BH, width * .24 / BW);
+      phoneDeck = { x: left + width / 2, y: top + height / 2, width, height, scale };
+    } else {
+      phoneDeck = null;
+    }
+    if (previousDeck || phoneDeck) {
+      phoneDeckDirty ||= !previousDeck || !phoneDeck ||
+        Object.keys(phoneDeck).some(key => phoneDeck[key] !== previousDeck[key]);
+    }
     buildOrbitArcTable();
   }
 
@@ -412,6 +435,7 @@ export function initOrbitHero({
     stage.textContent = '';
     books.length = 0;
     activeDataList = list.slice();
+    if (phoneDeck) phoneDeckDirty = true;
     order = activeDataList.map((_, i) => i);
     hoveredIdx = -1;
     grabbedIdx = -1;
@@ -956,7 +980,7 @@ export function initOrbitHero({
 
     // Intro burst stagger
     const burstDelay = 0.25 + i * 0.07;
-    if (elapsed < burstDelay && focusedIdx < 0 && !onboardingOpen && !zooming) {
+    if (!phoneDeck && elapsed < burstDelay && focusedIdx < 0 && !onboardingOpen && !zooming) {
       return { x: W / 2, y: H / 2, z: 0, rx: 0, ry: 0, rz: (i % 2 ? 1 : -1) * 14, s: 0.15, o: 0, open: 0 };
     }
 
@@ -1040,14 +1064,14 @@ export function initOrbitHero({
 
     // Grid Mode
     if (layoutMode === 'grid') {
-      const cols = W < 760 ? 3 : Math.min(5, Math.max(1, totalActive));
+      const cols = Math.min(phoneDeck ? 4 : 5, totalActive);
       const rows = Math.ceil(totalActive / cols);
       const col = activeSlot % cols;
       const row = Math.floor(activeSlot / cols);
-      const cellW = Math.min(BW * 1.22, (W - 64) / cols);
-      const cellH = Math.min(BH * 1.12, (H * 0.50) / Math.max(1, rows));
-      const startX = W / 2 - ((cols - 1) * cellW) / 2;
-      const startY = H * 0.64 - ((rows - 1) * cellH) / 2;
+      const cellW = Math.min(BW * 1.22, (phoneDeck ? phoneDeck.width - 20 : W - 64) / cols);
+      const cellH = Math.min(BH * 1.12, (phoneDeck?.height ?? H * .50) / Math.max(1, rows));
+      const startX = (phoneDeck?.x ?? W / 2) - ((cols - 1) * cellW) / 2;
+      const startY = (phoneDeck?.y ?? H * .64) - ((rows - 1) * cellH) / 2;
       const scaleGrid = Math.min(0.88, (cellW * 0.80) / BW, (cellH * 0.84) / BH);
       let tx = startX + col * cellW;
       let ty = startY + row * cellH;
@@ -1062,6 +1086,22 @@ export function initOrbitHero({
         topen = 0.06;
       }
       return { x: tx, y: ty, z: tz, rx: ny * -12, ry: nx * 18, rz: trz, s: ts, o: 1, open: topen };
+    }
+
+    // On phones, orbit along a dedicated deck below (or beside) the hero.
+    // Keep the path continuous rather than sending covers across the headline.
+    if (phoneDeck) {
+      const { x, y, width, scale } = phoneDeck;
+      const a = (phase + activeSlot / totalActive) * Math.PI * 2;
+      const front = Math.cos(a);
+      return {
+        x: x + Math.sin(a) * (width / 2 - BW * scale * .72 - 9),
+        y: y + front * BH * scale * .13,
+        z: front * 34,
+        rx: 0, ry: -Math.sin(a) * 14, rz: Math.sin(a) * 7,
+        s: scale * (.86 + .14 * front),
+        o: elapsed < burstDelay ? 0 : Math.max(.14, (front + 1) / 2), open: 0
+      };
     }
 
     // Orbit Mode (Arc-length parameterized superellipse)
@@ -1115,17 +1155,27 @@ export function initOrbitHero({
     const elapsed = (now - startTime) / 1000;
 
     if (focusedIdx < 0 && !onboardingOpen && !zooming && layoutMode === 'orbit') {
-      phase += 0.035 * dt + phaseV;
+      phase += (reducedMotion.matches ? 0 : phoneDeck ? 0.014 : 0.035) * dt + phaseV;
       phaseV *= Math.pow(0.93, dt * 60);
     }
 
     const activeList = activeBooksList();
+    // A phone rotation moves the entire rail. Re-anchor it before the next paint
+    // rather than animating the old rail through the newly laid out hero.
+    const snapDeck = phoneDeckDirty && focusedIdx < 0 && grabbedIdx < 0 && !onboardingOpen && !zooming;
+    phoneDeckDirty = false;
     const substeps = 4;
     const h = dt / substeps;
 
     for (let i = 0; i < books.length; i++) {
       const b = books[i];
       const target = computeTarget(i, elapsed, activeList);
+      if (snapDeck) {
+        for (const key of SPRING_KEYS) {
+          if (key !== 'o') b.p[key] = target[key];
+          b.v[key] = 0;
+        }
+      }
 
       for (let step = 0; step < substeps; step++) {
         for (let kIdx = 0; kIdx < SPRING_KEYS.length; kIdx++) {
@@ -1466,6 +1516,9 @@ export function initOrbitHero({
   });
 
   window.addEventListener('resize', measure);
+  const deckResizeObserver = new ResizeObserver(() => { if (mounted) measure(); });
+  deckResizeObserver.observe(heroContent);
+  deckResizeObserver.observe(topbar);
 
   function setUserNotebooks(rows) {
     userRows = Array.isArray(rows) ? rows.slice() : [];
