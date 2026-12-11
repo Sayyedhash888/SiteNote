@@ -133,56 +133,12 @@ body.shelf-active.workspace-open .workspace-return-bar {
   z-index: 20;
 }
 
-.shelf-topbar-left {
-  justify-self: start;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.shelf-topbar-left .box {
-  transition: background-color .25s var(--ease), color .25s var(--ease), border-color .25s var(--ease);
-}
-
-.shelf-topbar-left .box:hover {
-  background: var(--ink);
-  color: var(--paper);
-}
-
-.shelf-logo {
-  justify-self: center;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 4px;
-  color: var(--cobalt);
-  text-decoration: none;
-  user-select: none;
-}
-
-.shelf-logo-word {
-  font-family: "Newsreader", Georgia, serif;
-  font-weight: 600;
-  font-size: 24px;
-  line-height: .95;
-  letter-spacing: -.015em;
-  text-transform: uppercase;
-}
-
-.shelf-logo-sub {
-  font-family: "Inter Tight", "Segoe UI", system-ui, sans-serif;
-  font-weight: 600;
-  font-size: 9px;
-  line-height: 1;
-  letter-spacing: .34em;
-  text-transform: uppercase;
-  padding-left: .34em;
-}
-
-.shelf-topbar-right {
-  justify-self: end;
-  color: var(--muted);
-}
+.shelf-topbar .site-wordmark { justify-self: start; }
+.shelf-topbar-actions { justify-self: end; }
+.shelf-view-title { justify-self: center; color: var(--muted); }
+.shelf-detail-brand { justify-self: center; }
+.shelf-topbar-actions .box { transition: background-color .25s var(--ease), color .25s var(--ease); }
+.shelf-topbar-actions .box:hover { background: var(--ink); color: var(--paper); }
 
 /* ── Filter Tabs & Custom Groups ──────────────────────────────────────────── */
 .shelf-tabs-wrap {
@@ -1438,20 +1394,8 @@ body.shelf-active.workspace-open .workspace-return-bar {
     padding: 0 16px;
   }
 
-  .shelf-logo-word {
-    font-size: 19px;
-  }
-
-  .shelf-logo-sub {
-    font-size: 7.5px;
-    letter-spacing: .24em;
-    padding-left: .24em;
-  }
-
-  .shelf-topbar-right,
-  .ds-topbar-right {
-    display: none;
-  }
+  .shelf-topbar { grid-template-columns: 1fr auto; }
+  .shelf-view-title, .ds-topbar-right { display: none; }
 
   .shelf-tabs-wrap {
     top: calc(50% - var(--H) / 2 - 66px);

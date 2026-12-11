@@ -6,7 +6,7 @@ a { color: inherit; }
 a:focus-visible, button:focus-visible { outline: 3px solid #284bc2; outline-offset: 4px; }
 .sample-nav { padding: 12px clamp(16px,5vw,72px); display: flex; align-items: center; justify-content: space-between; gap: 12px; border-bottom: 1px solid var(--rule); }
 .sample-nav a { display: inline-flex; align-items: center; min-height: 44px; }
-.brand { gap: 8px; font-weight: 750; font-size: 18px; letter-spacing: -.045em; text-decoration: none; }
+.site-wordmark img { display: block; width: clamp(104px,10vw,144px); height: auto; }
 .sample-back { font-size: .9rem; text-underline-offset: .2em; }
 main { max-width: 1080px; margin: auto; padding: clamp(20px,5vw,64px) clamp(16px,5vw,48px) 48px; }
 .identity { display: grid; grid-template-columns: auto minmax(0,1fr); align-items: center; gap: clamp(18px,4vw,42px); padding-bottom: clamp(22px,3vw,36px); border-bottom: 1px solid var(--rule); }
