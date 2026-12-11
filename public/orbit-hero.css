@@ -1249,6 +1249,17 @@ body.orbit-focused .orbit-bottom {
     --BW: min(30vw, 140px);
   }
 
+  .orbit-hero {
+    align-items: start;
+    padding-top: clamp(130px, 22vh, 195px);
+  }
+
+  body.orbit-grid .orbit-hero-inner { transform: none; }
+
+  .orbit-hero-inner {
+    padding-inline: 16px;
+  }
+
   .orbit-topbar {
     padding: 14px 16px;
     grid-template-columns: 1fr auto;
@@ -1268,7 +1279,7 @@ body.orbit-focused .orbit-bottom {
   }
 
   .orbit-headline {
-    font-size: 10.2vw;
+    font-size: clamp(31px, 8.2vw, 56px);
   }
 
   .orbit-hints {
@@ -1296,6 +1307,20 @@ body.orbit-focused .orbit-bottom {
 }
 
 /* ── 3D Onboarding Book (3-Page Physical CSS 3D Flip) ─────────────────────── */
+@media (max-width: 920px) and (max-height: 500px) and (pointer: coarse) {
+  .orbit-hero {
+    right: 49%;
+    padding-top: 104px;
+  }
+
+  body.orbit-grid .orbit-hero-inner { transform: none; }
+  .orbit-headline { font-size: clamp(28px, 4.2vw, 40px); }
+  .orbit-sub { margin-top: 10px; }
+  .orbit-filters { gap: 4px; margin-top: 10px; }
+  .orbit-chip { padding: 5px 9px; }
+  .orbit-hints { display: none; }
+}
+
 body.orbit-onboarding .orbit-hero,
 body.orbit-onboarding .orbit-bottom,
 body.orbit-onboarding .orbit-status,
