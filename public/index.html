@@ -1440,12 +1440,16 @@
         <div class="preview-toolbar">
           <div class="preview-label"><span class="state-dot" id="preview-dot"></span><span id="preview-status" role="status">Waiting for preview</span></div>
           <div class="preview-actions">
-            <label class="sr-only" for="viewport-size">Preview width</label>
-            <select id="viewport-size" title="Preview width"><option value="fit">Fit</option><option value="mobile">Mobile (390 px)</option></select>
-            <button class="button icon-button" id="refresh" type="button" aria-label="Reload preview" title="Reload preview"><svg aria-hidden="true"><use href="#i-refresh"/></svg></button>
-            <a class="button" id="open-preview" aria-label="Open site in a new tab" target="_blank" rel="noopener noreferrer" title="Open the site in a new tab if the preview is blank" hidden><svg aria-hidden="true"><use href="#i-external"/></svg><span>Open site</span></a>
-            <button class="button" id="toggle-notes" type="button" aria-controls="review-panel" aria-expanded="false"><svg aria-hidden="true"><use href="#i-notes"/></svg>Notes <span class="badge" id="notes-count" hidden>0</span></button>
-            <button class="button icon-button" id="enter-fullscreen" type="button" aria-label="Fullscreen preview" title="Fullscreen preview (press F three times)"><svg aria-hidden="true"><use href="#i-fullscreen"/></svg></button>
+            <div class="preview-viewport-tools" role="group" aria-label="Preview navigation">
+              <label class="sr-only" for="viewport-size">Preview width</label>
+              <select id="viewport-size" title="Preview width"><option value="fit">Fit</option><option value="mobile">Mobile (390 px)</option></select>
+              <button class="button icon-button" id="refresh" type="button" aria-label="Reload preview" title="Reload preview"><svg aria-hidden="true"><use href="#i-refresh"/></svg></button>
+              <a class="button" id="open-preview" aria-label="Open site in a new tab" target="_blank" rel="noopener noreferrer" title="Open the site in a new tab if the preview is blank" hidden><svg aria-hidden="true"><use href="#i-external"/></svg><span>Open site</span></a>
+              <button class="button icon-button" id="enter-fullscreen" type="button" aria-label="Fullscreen preview" title="Fullscreen preview (press F three times)"><svg aria-hidden="true"><use href="#i-fullscreen"/></svg></button>
+            </div>
+            <div class="preview-review-tools" role="group" aria-label="Review notes controls">
+              <button class="button" id="toggle-notes" type="button" aria-controls="review-panel" aria-expanded="false"><svg aria-hidden="true"><use href="#i-notes"/></svg>Notes <span class="badge" id="notes-count" hidden>0</span></button>
+            </div>
           </div>
         </div>
         <div id="temporary-review-note" class="temporary-review-note" hidden>
