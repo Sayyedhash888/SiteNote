@@ -87,7 +87,11 @@ function mountUserChip() {
   if (!button || button.childNodes.length) return;
   clerk.mountUserButton(button, { appearance, userProfileProps: { appearance }, customMenuItems: [{
     label: 'Link sign-in methods',
-    onClick: () => clerk.openUserProfile({ appearance }),
+    onClick: () => {
+      if (window.confirm('Link Google or GitHub to this account? Linking cannot merge existing accounts or move notebooks. Continue only if this is the library you want to keep using.')) {
+        clerk.openUserProfile({ appearance });
+      }
+    },
     mountIcon: element => { element.innerHTML = '<svg aria-hidden="true"><use href="#i-link"/></svg>'; },
     unmountIcon: element => element.replaceChildren()
   }, {
@@ -108,7 +112,7 @@ export const ready = (async () => {
   await ensureClerk(false);
 })();
 
-export async function mountInlineSignIn(container, onAuthenticated) {
+export async function mountInlineAuth(container, onAuthenticated, auth = 'signin') {
   await ready;
   if (mode !== 'clerk') return { available: false, mode };
   inlineAuthActive = true;
@@ -119,25 +123,32 @@ export async function mountInlineSignIn(container, onAuthenticated) {
     return { available: true, signedIn: true };
   }
   container.replaceChildren();
+  const signup = auth === 'signup';
+  const unmount = () => signup ? instance.unmountSignUp(container) : instance.unmountSignIn(container);
   let handled = false;
   const unsubscribe = instance.addListener(async ({ session }) => {
     if (handled || session?.status !== 'active') return;
     handled = true;
     mountUserChip();
-    try { instance.unmountSignIn(container); } catch {}
+    try { unmount(); } catch {}
     await onAuthenticated();
   });
-  instance.mountSignIn(container, {
+  const props = {
     appearance: authAppearance,
-    routing: 'virtual'
-  });
+    routing: new URLSearchParams(location.search).has('auth') ? 'hash' : 'virtual',
+    signInUrl: '/?auth=signin',
+    signUpUrl: '/?auth=signup',
+    fallbackRedirectUrl: '/'
+  };
+  if (signup) instance.mountSignUp(container, props);
+  else instance.mountSignIn(container, props);
   return {
     available: true,
     signedIn: false,
     cleanup() {
       inlineAuthActive = false;
       try { unsubscribe?.(); } catch {}
-      try { instance.unmountSignIn(container); } catch {}
+      try { unmount(); } catch {}
     }
   };
 }

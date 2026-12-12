@@ -731,7 +731,7 @@ export function initOrbitHero({
     setAcctMenuOpen(false);
   }
 
-  async function openOnboardingBook() {
+  async function openOnboardingBook(auth = 'signin') {
     if (onboardingOpen || navigating) return;
     openOnboardingBookHelperClose();
     closeFocus();
@@ -754,6 +754,7 @@ export function initOrbitHero({
     obNbFilename.textContent = 'Choose HTML, asset, or screenshot…';
     obNbError.textContent = '';
     obAuthStatus.textContent = '';
+    onboardEl.querySelector('[data-page="1"] .ob-tag').textContent = auth === 'signup' ? 'CREATE ACCOUNT' : 'SIGN IN';
     obMcpStatus.textContent = 'Ready';
     obMcpStatus.classList.remove('is-verified');
     obVerifyMcp.disabled = false;
@@ -790,7 +791,11 @@ export function initOrbitHero({
             if (onboardingOpen && onboardPage === 1) setOnboardPage(2);
           }, 400);
         }
-      });
+      }, auth);
+      if (!onboardingOpen) {
+        res?.cleanup?.();
+        return;
+      }
       if (res?.available && !res?.signedIn) {
         obAuthFallback.hidden = true;
         authHandle = res;

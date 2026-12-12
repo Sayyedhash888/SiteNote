@@ -56,7 +56,6 @@ let draftKey, clientReview;
 let canvasEditor, canvasModules, visualMarkup;
 let approvedCanvasMarks = new Map();
 let state, filter = 'all', toastTimer, createRequest;
-let temporaryNoticeDismissed = false;
 let guestName = '';
 try { guestName = localStorage.getItem('sitenote.guestName.v1') || ''; } catch {}
 let unreadReplies = false;
@@ -135,7 +134,7 @@ function updateCreateButton() {
     signedOut() ? (solo ? 'Start a temporary notebook' : 'Sign in to create a client link') :
     (match ? 'Resume ' : 'Create ') + (solo ? 'Slate' : 'Zephyr');
   $('temporary-home-note').hidden = !signedOut();
-  $('temporary-home-note').textContent = solo ? 'Temporary Slate notebooks aren’t saved. Sign in to keep your notebook or invite a client.' :
+  $('temporary-home-note').textContent = solo ? 'Temporary Slate notebooks expire after one hour or sooner if the server restarts. Sign in to save your work.' :
     'Sign in to save your Zephyr notebook and create a link for your client.';
 }
 $('create').addEventListener('change', event => {
@@ -1241,26 +1240,25 @@ function renderClientAccess() {
     clientAccessTimer = setTimeout(renderClientAccess, Math.min(3600000, state.guestExpiresAt - Date.now()));
   }
 }
-async function promoteTemporaryNotebook(clientReview) {
-  if (signedOut()) { account.startSignIn(location.pathname, clientReview ? 'share' : 'save'); return; }
+async function promoteTemporaryNotebook(createClientLink) {
+  if (clientReview?.dirty() || clientReview?.phase() === 'COMMITTING_TO_BROWSE' || clientReview?.pendingNotes().length) {
+    statusMessage('Finish your draft and wait for all notes to sync before saving this notebook.');
+    return;
+  }
+  if (signedOut()) { account.startSignIn(location.pathname, createClientLink ? 'share' : 'save'); return; }
   const share = $('share'), save = $('save-temporary-notebook');
   if (share.disabled || save.disabled) return;
   share.disabled = save.disabled = true;
   try {
     const library = await notebookInitialization;
-    const result = await library.request('/api/notebooks/import', { owner: key, clientReview });
-    location.replace(location.pathname + (clientReview && result.guest ? '?invite=1' : ''));
+    const result = await library.request('/api/notebooks/import', { owner: key, clientReview: createClientLink });
+    location.replace(location.pathname + (createClientLink && result.guest ? '?invite=1' : ''));
   } catch (error) {
     statusMessage(error.message);
   } finally { share.disabled = save.disabled = false; }
 }
 
 $('save-temporary-notebook').onclick = () => void promoteTemporaryNotebook(false);
-$('dismiss-temporary-notice').onclick = () => {
-  temporaryNoticeDismissed = true;
-  $('temporary-review-note').hidden = true;
-  $(previewFullscreen() ? 'browse' : 'toggle-notes').focus({ preventScroll: true });
-};
 $('share').onclick = () => {
   if (state.temporary) { void promoteTemporaryNotebook(true); return; }
   $('share-dialog').showModal();
@@ -1658,7 +1656,13 @@ function render(next) {
   $('project').hidden = false;
   $('share').hidden = state.role !== 'owner' || (state.mode === 'solo' && !state.temporary);
   $('share').lastChild.textContent = state.temporary ? (signedOut() ? 'Sign in for a client link' : 'Create client link') : 'Invite client';
-  $('temporary-review-note').hidden = !state.temporary || temporaryNoticeDismissed;
+  $('temporary-review-note').hidden = !state.temporary;
+  if (state.temporary) {
+    const deadline = state.temporaryExpiresAt;
+    changeText($('temporary-expiry'), deadline
+      ? 'Expires at ' + new Date(deadline).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+      : 'Expires one hour after creation');
+  }
   $('save-temporary-notebook').textContent = signedOut() ? 'Sign in to save' : 'Save notebook';
   $('owner-settings-open').hidden = state.role !== 'owner' || reviewRoute?.[1] !== 'owner';
   if (state.role === 'owner') {
@@ -2588,12 +2592,19 @@ async function showHome() {
           orbitController?.syncAccount?.();
         },
         openSettings: () => $('home-settings-open').click(),
-        mountAuth: (container, onAuthenticated) =>
+        mountAuth: (container, onAuthenticated, auth) =>
           account
-            ? account.mountInlineSignIn(container, () => {
+            ? account.mountInlineAuth(container, async () => {
                 localSignedOut = false;
+                if (account.resumeOwner()) return;
+                const library = await notebookInitialization;
+                await library.ready.catch(() => {});
+                if (restorePendingNotebook()) {
+                  await submitNotebook({}, true);
+                  return;
+                }
                 return onAuthenticated();
-              })
+              }, auth)
             : Promise.resolve({ available: false }),
         reloadNotebooks: async () => {
           const library = await notebookInitialization;
@@ -2651,6 +2662,17 @@ async function startReview() {
       await showHome();
       await notebookInitialization.then(library => library.ready).catch(() => {});
       if (!legacyLibrary && restorePendingNotebook()) void submitNotebook({}, true);
+    } else if (signedOut() && !classicHomeMode && !legacyLibrary && !accountError &&
+        account?.mode === 'clerk' && ['signin', 'signup'].includes(search.get('auth'))) {
+      if (isWorkspaceRoute) {
+        const url = new URL(location.href);
+        url.pathname = '/';
+        url.searchParams.delete('workspace');
+        location.replace(url);
+        return;
+      }
+      await showHome();
+      void orbitController.openOnboarding(search.get('auth'));
     } else if (signedOut() && (['signin', 'signup'].includes(search.get('auth')) || legacyLibrary)) {
       document.body.classList.remove('orbit-active', 'shelf-active', 'workspace-open');
       account.showSignIn(accountError?.message || (account.mode === 'unconfigured' ? 'SiteNote sign-in is not configured.' : undefined));
