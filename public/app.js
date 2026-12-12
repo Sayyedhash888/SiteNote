@@ -2538,11 +2538,6 @@ async function showHome() {
     document.body.classList.toggle('workspace-open', openCreateForm);
     if (!shelfController) {
       shelfController = initShelfHero({
-        openWorkspace: () => {
-          document.body.classList.add('workspace-open');
-          shelfController?.unmount();
-          $('name').focus({ preventScroll: true });
-        },
         openMcpSettings: () => $('home-settings-open').click(),
         openNotebook: openNotebookFromShelf,
         createNotebook: createNotebookFromShelf,

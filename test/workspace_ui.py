@@ -55,7 +55,7 @@ class WorkspaceTests(unittest.TestCase):
         expect(self.page.locator("#workspace-boot")).to_have_count(0)
         expect(self.page.locator("#shelf-root")).to_be_visible()
         self.page.locator("#shelf-workspace-btn").tap()
-        expect(self.page.locator("#name")).to_be_focused()
+        expect(self.page.locator("#ds-create-title")).to_be_focused()
 
     def test_back_from_create_returns_to_the_workspace_and_stays_there(self):
         self.page.goto(self.origin + "/workspace?create=1")
@@ -136,7 +136,14 @@ class WorkspaceTests(unittest.TestCase):
             "href", "https://github.com/Sayyedhash888/SiteNote"
         )
         create.tap()
-        expect(self.page.locator("#name")).to_be_focused()
+        dialog = self.page.get_by_role("dialog", name="New Notebook")
+        expect(dialog).to_be_visible()
+        expect(self.page.locator("#ds-create-title")).to_be_focused()
+        expect(self.page.locator("#name")).to_be_hidden()
+        expect(self.page).to_have_url(self.origin + "/workspace")
+        dialog.get_by_role("button", name="Close").tap()
+        expect(dialog).to_be_hidden()
+        expect(create).to_be_focused()
 
     def test_saved_notebooks_have_a_readable_list_and_keep_filters(self):
         self.seed_shelf()
@@ -193,7 +200,13 @@ class WorkspaceTests(unittest.TestCase):
         expect(self.page.locator("#shelf-play-ring")).to_be_hidden()
         expect(self.page.locator("#shelf-tabs")).to_be_hidden()
         create.tap()
-        expect(self.page.locator("#name")).to_be_focused()
+        expect(self.page.locator("#ds-create-title")).to_be_focused()
+        dialog = self.page.get_by_role("dialog", name="New Notebook")
+        dialog.get_by_label("Site title").fill("First Shelf review")
+        dialog.get_by_label("Target URL").fill("https://example.com/")
+        dialog.get_by_role("button", name="Create notebook").tap()
+        expect(dialog).to_be_hidden()
+        expect(self.page.locator("#shelf-cap-title")).to_have_text("First Shelf review")
 
     def test_auth_delay_shows_workspace_feedback(self):
         self.check_slow_workspace("**/api/auth/config")

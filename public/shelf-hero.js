@@ -389,7 +389,7 @@ function buildPosterArtwork(item, posterMode = false, templateOpts = null) {
   return g;
 }
 
-export function initShelfHero({ openWorkspace, openMcpSettings, openNotebook, createNotebook, deleteNotebook }) {
+export function initShelfHero({ openMcpSettings, openNotebook, createNotebook, deleteNotebook }) {
   const root = document.getElementById('shelf-root');
   if (!root) return null;
 
@@ -1291,8 +1291,7 @@ export function initShelfHero({ openWorkspace, openMcpSettings, openNotebook, cr
   });
 
   workspaceBtn.addEventListener('click', () => {
-    if (detailOpen) closeDetail(false);
-    openWorkspace();
+    openDetail(NEW_NOTEBOOK_ITEM, workspaceBtn);
   });
 
   mcpBtn.addEventListener('click', () => {
