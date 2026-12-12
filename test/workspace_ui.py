@@ -223,6 +223,48 @@ class WorkspaceTests(unittest.TestCase):
         expect(self.page.locator("#workspace-boot")).to_have_count(0)
         expect(self.page.locator("#shelf-root")).to_be_visible()
 
+    def test_normal_auth_uses_the_onboarding_book_for_both_forms(self):
+        self.page.route("**/api/auth/config", lambda route: route.fulfill(json={
+            "mode": "clerk", "publishableKey": "test", "frontend": self.origin,
+        }))
+        self.page.route("**/npm/@clerk/ui@1/dist/ui.browser.js", lambda route: route.fulfill(
+            body="", content_type="text/javascript",
+        ))
+        # Exercise the real account module and navigation without creating a Clerk account.
+        self.page.route("**/clerk.bundle.js", lambda route: route.fulfill(
+            content_type="text/javascript", body="""export class Clerk {
+              async load() { this.loaded = true; }
+              addListener() { return () => {}; }
+              mountSignIn(host, { signUpUrl }) {
+                const link = document.createElement('a');
+                link.href = signUpUrl;
+                link.textContent = 'Sign up';
+                host.append(link);
+              }
+              mountSignUp(host, { signInUrl }) {
+                const link = document.createElement('a');
+                link.href = signInUrl;
+                link.textContent = 'Sign in';
+                host.append(link);
+              }
+            }""",
+        ))
+        self.page.goto(self.origin + "/?auth=signin")
+        dialog = self.page.get_by_role("dialog", name="Workspace onboarding")
+        form = dialog.locator("#ob-clerk-host")
+        expect(form.get_by_role("link", name="Sign up")).to_be_visible()
+        expect(self.page.locator("#account-screen")).to_be_hidden()
+        form.get_by_role("link", name="Sign up").tap()
+        expect(self.page).to_have_url(self.origin + "/?auth=signup")
+        expect(form.get_by_role("link", name="Sign in")).to_be_visible()
+        expect(self.page.locator("#account-screen")).to_be_hidden()
+        self.page.goto(self.origin + "/workspace?auth=signup")
+        expect(self.page).to_have_url(self.origin + "/?auth=signup")
+        expect(form.get_by_role("link", name="Sign in")).to_be_visible()
+        self.page.goto(self.origin + "/?homeMode=classic&auth=signup")
+        expect(self.page.locator("#account-form").get_by_role("link", name="Sign in")).to_be_visible()
+        expect(dialog).to_be_hidden()
+
     def test_delayed_sign_in_and_sign_up_clear_workspace_feedback(self):
         for path in ("/workspace?auth=signin", "/?workspace&auth=signup"):
             with self.subTest(path=path):
