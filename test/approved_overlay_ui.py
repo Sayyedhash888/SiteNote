@@ -14,7 +14,7 @@ from playwright.sync_api import expect, sync_playwright
 
 
 class ApprovedOverlayTests(unittest.TestCase):
-    def test_approved_note_leaves_local_bridge_browse_but_keeps_evidence(self):
+    def test_fixed_and_approved_notes_leave_live_preview_but_keep_evidence(self):
         directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
         (directory / "index.html").write_text("<!doctype html><h1>Local bridge review fixture</h1>")
         upstream = self.enterContext(ThreadingHTTPServer(("127.0.0.1", 0),
@@ -107,9 +107,17 @@ class ApprovedOverlayTests(unittest.TestCase):
         })
         self.assertTrue(response.ok, response.text())
         fixed = response.json()["note"]
-        check_marks(guest, True)
+        check_marks(guest, False)
+        check_marks(owner, False)
+        owner.locator("[data-tool=text]").click()
+        check_marks(owner, False)
+        owner.locator("[data-tool=browse]").click()
+        open_review(guest, guest_path, reload=True)
+        check_marks(guest, False)
         guest.locator("#client-notes").click()
         card_selector = f'.note-card[data-id="{note["id"]}"]'
+        expect(guest.locator(card_selector)).to_contain_text("Fixed")
+        expect(guest.locator(card_selector).get_by_role("button", name="Compare snapshots")).to_be_visible()
         guest.locator(card_selector).get_by_role("button", name="Looks good").click()
         guest.get_by_role("textbox", name="Your name").fill("Fixture reviewer")
         guest.locator("#confirm-action").click()
