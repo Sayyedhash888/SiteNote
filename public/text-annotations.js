@@ -1,7 +1,11 @@
-function positionNoteLabel(element, [x, y]) {
+function positionNoteLabel(element, [x, y], editing = false) {
   element.style.left = x + '%';
   element.style.top = y + '%';
-  element.style.translate = `${-x}% ${-y}%`;
+  // A translated label becomes the containing block of its fixed keyboard
+  // editor. Pixel offsets preserve the label anchor without trapping the editor.
+  element.style.translate = editing ? '' : `${-x}% ${-y}%`;
+  element.style.marginLeft = editing ? (-x * element.offsetWidth / 100) + 'px' : '';
+  element.style.marginTop = editing ? (-y * element.offsetHeight / 100) + 'px' : '';
 }
 
 const roundPosition = value => Math.round(value * 100) / 100;
@@ -64,11 +68,12 @@ function createTextAnnotations({ annotations, locate, viewport, pct, changed, ty
     for (const label of labels()) {
       const point = position(label);
       const onScreen = shown(label, point);
-      positionNoteLabel(label.shape, point);
       label.shape.classList.toggle('out-of-view', !onScreen);
       label.shape.inert = !onScreen || !!label.frozen;
       label.shape.classList.toggle('selected', enabled && label === selected);
-      label.shape.classList.toggle('editing', enabled && label === editing);
+      const activeEditor = enabled && label === editing;
+      label.shape.classList.toggle('editing', activeEditor);
+      positionNoteLabel(label.shape, point, activeEditor);
       label.editor.hidden = !enabled || label !== editing;
       label.handle.hidden = label.editor.hidden;
       if (!label.handle.hidden) label.shape.classList.toggle('move-handle-below', point[1] * travel(label).y / 100 < 44);
@@ -97,7 +102,7 @@ function createTextAnnotations({ annotations, locate, viewport, pct, changed, ty
   function move(label, x, y) {
     label.x = pct(x) / 100;
     label.y = pct(y) / 100;
-    positionNoteLabel(label.shape, [label.x * 100, label.y * 100]);
+    positionNoteLabel(label.shape, [label.x * 100, label.y * 100], label === editing);
   }
 
   function remove(label) {
@@ -143,7 +148,11 @@ function createTextAnnotations({ annotations, locate, viewport, pct, changed, ty
     move(label, x, y);
     layer.append(shape);
     annotations.push(label);
-    editor.oninput = () => { syncText(); typed(); };
+    editor.oninput = () => {
+      syncText();
+      positionNoteLabel(shape, position(label), true);
+      typed();
+    };
     shape.onfocusout = event => { if (editing === label && !shape.contains(event.relatedTarget)) finish(); };
     editor.onkeydown = event => {
       if (event.isComposing || !(event.key === 'Escape' || (event.key === 'Enter' && !event.shiftKey))) return;

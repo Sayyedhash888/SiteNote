@@ -332,12 +332,12 @@ body.capturing-preview .preview-surface, body.capturing-preview #preview { visib
 .review-panel-heading .badge { font: 650 .76rem/1.4 system-ui, sans-serif; letter-spacing: normal; font-variant-numeric: tabular-nums; }
 .review-panel-heading #close-notes { border-color: transparent; }
 @media (min-width: 1060px) {
-  body:not(.client-review, .preview-fullscreen) .preview-stage:has(> .review-panel:not([hidden])) {
+  body:not(.client-review, .preview-fullscreen, .after-capture-full-preview) .preview-stage:has(> .review-panel:not([hidden])) {
     grid-template-columns: minmax(0, 1fr) clamp(340px, 28vw, 410px);
     grid-template-areas: 'preview notes';
   }
-  body:not(.client-review, .preview-fullscreen) .preview-stage:has(> .review-panel:not([hidden])) .preview-wrap { grid-area: preview; }
-  body:not(.client-review, .preview-fullscreen) .preview-stage > .review-panel {
+  body:not(.client-review, .preview-fullscreen, .after-capture-full-preview) .preview-stage:has(> .review-panel:not([hidden])) .preview-wrap { grid-area: preview; }
+  body:not(.client-review, .preview-fullscreen, .after-capture-full-preview) .preview-stage > .review-panel {
     position: relative; inset: auto; grid-area: notes; justify-self: stretch; width: auto;
     border: 0; border-left: 1px solid var(--rule); border-radius: 0; box-shadow: none;
   }
@@ -596,7 +596,8 @@ body.client-review {
   overscroll-behavior: contain;
 }
 .client-review.client-keyboard .canvas-note-editor {
-  position: fixed; inset: auto var(--client-right) calc(64px + var(--client-bottom)) var(--client-left);
+  position: fixed;
+  inset: auto var(--client-right) calc(var(--client-bottom) + var(--guest-tools-rail) + var(--guest-draft-rail) + 8px) var(--client-left);
   z-index: 3; width: min(420px, calc(100% - var(--client-left) - var(--client-right)));
   height: 52px; margin-inline: auto; padding: 10px 12px;
   overflow: auto; border: 1px solid var(--ink); border-radius: 8px;

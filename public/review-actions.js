@@ -34,6 +34,7 @@ noteDialog.addEventListener('cancel', event => { if (saving) event.preventDefaul
 noteDialog.addEventListener('close', () => {
   if (noteDialog.open) return;
   resetFile();
+  document.body.classList.remove('after-capture-full-preview');
   if (action?.opener?.isConnected) action.opener.focus({ preventScroll: true });
   else if (action?.note) $('notes').focus({ preventScroll: true });
   $('capture-preview').replaceChildren();
@@ -47,6 +48,18 @@ async function openAction(type, note, opener, { onDecision } = {}) {
   if (saving || noteDialog.open || action?.restoring) return;
   action = { type, note, opener, onDecision, pendingKey: note ? type + ':' + note.id : type };
   const isCapture = captureAction(type);
+  const beforeViewport = note?.before?.viewport || note?.viewport;
+  if (type === 'fixed' && note?.before && beforeViewport?.width && !$('review-panel').hidden &&
+      state.role === 'owner' && !previewFullscreen() && matchMedia('(min-width: 1060px)').matches) {
+    const current = preview.viewport();
+    const fullWidth = preview.frame.closest('.preview-stage')?.clientWidth;
+    // An open Notes sidebar narrows desktop previews. Restore the original
+    // width for this dialog only when the saved frame matches the full pane.
+    if (current.width + 2 < beforeViewport.width && Math.abs(fullWidth - beforeViewport.width) <= 2 &&
+        Math.abs(current.height - beforeViewport.height) <= 2) {
+      document.body.classList.add('after-capture-full-preview');
+    }
+  }
   const fromDraft = pending[action.pendingKey];
   const labels = {
     add: ['Add a screenshot', 'Capture the preview or crop an existing image of the marked view.', 'Share with screenshot'],

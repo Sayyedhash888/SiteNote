@@ -29,8 +29,12 @@ function createClientReview({ preview, send, storage, saved, onUnavailable, auth
     const retryable = !!captureRetry?.note && captureRetry.key === preview.clientView().key && canRetryCapture();
     $('client-batch').hidden = stopped || !(active || status || queue.size || committing || captured);
     $('client-batch').dataset.phase = phase;
+    // The draft bar occupies the idle capture hint's space. Keep the limitation
+    // visible at the point of sharing, not only after the note is committed.
+    const draftMessage = recovered ? 'Recovered unsaved draft' :
+      preview.isDirect?.() && !canRetryCapture() ? 'Draft · No snapshot' : 'Draft · Only you can see this';
     const message = committing ? 'Preparing note…' : failed ? failed.blocked || 'Couldn’t share note. Retry when connected.' :
-      active ? (recovered ? 'Recovered unsaved draft' : 'Draft · Only you can see this') :
+      active ? draftMessage :
         queue.size ? 'Saving note…' : captureRetry?.note ? (retryable ?
           'Note saved without a page snapshot. You can retry capture.' : 'Note saved without a page snapshot.') :
           captured ? 'Choose Browse to return to the live page.' : status || '';

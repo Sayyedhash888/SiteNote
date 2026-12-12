@@ -1502,6 +1502,7 @@ function renderPreviewStatus() {
         'This browser can save marks, but cannot take a page snapshot of this Live URL.');
   if ($('owner-settings-dialog').open) updateSettingsContext();
   if ($('action-dialog').open) syncActionCapture();
+  if (clientReview?.phase() === 'MARKUP_DIRTY') clientReview.update();
 }
 
 

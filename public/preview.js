@@ -340,7 +340,12 @@ function createPreview({ changed, moved, resized, notify, health, editingText, l
     if (!url || event.source !== frame.contentWindow || !event.data) return;
     if (!relayed) {
       if (event.origin !== stagingOrigin) return;
-      if (event.data.type === 'sitenote:preview-capture-ready' && !stagingCapture) {
+      if (event.data.type === 'sitenote:preview-capture-available' && ready && !stagingCapture) {
+        probeCapture();
+        return;
+      }
+      if (event.data.type === 'sitenote:preview-capture-ready' && !stagingCapture &&
+          (event.data.generation === undefined || event.data.generation === watchGeneration)) {
         stagingCapture = true;
         health();
       }
@@ -520,6 +525,10 @@ function createPreview({ changed, moved, resized, notify, health, editingText, l
     liveChanged();
   }
 
+  function probeCapture() {
+    if (stagingOrigin) frame.contentWindow.postMessage({ type: 'sitenote:preview-capture-probe', generation: watchGeneration }, stagingOrigin);
+  }
+
   function watchPage() {
     tell('watch-page', { generation: watchGeneration, watchScroll: true });
   }
@@ -548,7 +557,7 @@ function createPreview({ changed, moved, resized, notify, health, editingText, l
       if (!relayed) directRoute = '/__sitenote_view/' + crypto.randomUUID();
       invalidate();
     }
-    if (stagingOrigin) frame.contentWindow.postMessage({ type: 'sitenote:preview-capture-probe', generation: watchGeneration }, stagingOrigin);
+    probeCapture();
     watchPage();
     restoreAnchors();
     health();
