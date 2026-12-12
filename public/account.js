@@ -87,11 +87,7 @@ function mountUserChip() {
   if (!button || button.childNodes.length) return;
   clerk.mountUserButton(button, { appearance, userProfileProps: { appearance }, customMenuItems: [{
     label: 'Link sign-in methods',
-    onClick: () => {
-      if (window.confirm('Link Google or GitHub to this account? Linking cannot merge existing accounts or move notebooks. Continue only if this is the library you want to keep using.')) {
-        clerk.openUserProfile({ appearance });
-      }
-    },
+    onClick: () => clerk.openUserProfile({ appearance }),
     mountIcon: element => { element.innerHTML = '<svg aria-hidden="true"><use href="#i-link"/></svg>'; },
     unmountIcon: element => element.replaceChildren()
   }, {
