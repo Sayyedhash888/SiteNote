@@ -11,3 +11,4 @@ data.json.snapshots/
 /.env*
 !/.env.example
 /.dev.vars*
+.dev.vars
