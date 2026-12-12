@@ -412,6 +412,9 @@ test('Clerk sessions own Worker notebooks while guest, bridge and agent credenti
   const temporaryView = await read(call(temporaryOwner));
   assert.equal(temporaryView.mode, 'solo');
   assert.equal(temporaryView.temporary, true);
+  const remaining = temporaryView.temporaryExpiresAt - Date.now();
+  assert.ok(remaining > 59 * 60000 && remaining <= 60 * 60000);
+  assert.equal((await read(call(temporaryOwner))).temporaryExpiresAt, temporaryView.temporaryExpiresAt);
   const temporarySocket = openSocket('/live?key=' + temporary.owner, []);
   assert.equal(JSON.parse((await once(temporarySocket, 'message'))[0]).type, 'ready');
   const temporaryBridge = openSocket('/relay/' + temporaryView.previewId, [{ headers: { Authorization: 'Bearer ' + temporary.owner } }]);
@@ -446,6 +449,7 @@ test('Clerk sessions own Worker notebooks while guest, bridge and agent credenti
   await read(call(temporaryOwner), 401);
   const promotedGuest = await read(call('/api/session/' + promoted.guest));
   assert.equal(promotedGuest.temporary, undefined);
+  assert.equal(promotedGuest.temporaryExpiresAt, undefined);
   assert.equal(promotedGuest.notes[0].id, temporaryNote.id);
   assert.deepEqual(Buffer.from(await (await call(snapshotPath, { auth: promoted.guest })).arrayBuffer()), webp);
 

@@ -28,13 +28,13 @@ To use Google and GitHub with the same notebook library, sign in to the account 
 3. In Zephyr, use **Invite client** to copy the client link. Keep the developer URL and bridge command private. An invitation grants access to its notebook until it expires or you revoke it.
 4. After applying a fix, reload the preview, choose **Mark fixed**, and attach an after image. Send the **Review fixes** link so the client can compare the images and choose **Looks good** or **Needs more work**.
 
-Browsers enforce each site's framing and cookie rules. Use **Open site** to view a URL separately when it blocks embedding. The local bridge relays HTTP requests and scopes server-set cookies to the current preview. Apps that depend on upstream WebSockets, JavaScript cookie access, or persistent browser storage can have limited preview support. [Preview setup and troubleshooting](docs/SETUP.md#connect-a-preview)
+Browsers enforce each site's framing and cookie rules. Use **Open site** to view a URL separately when it blocks embedding. The local bridge relays HTTP requests and scopes server-set cookies to the current preview. Apps that depend on upstream WebSockets, JavaScript cookie access, or persistent browser storage can have limited preview support. [Preview setup and troubleshooting](docs/SETUP.md#connect-a-preview) · [Report a preview issue](https://github.com/Sayyedhash888/SiteNote/issues/new?template=preview.yml). Leave out private URLs and credentials.
 
 ## Cloud Render on Workers
 
 Set the optional Worker secrets with `npx wrangler secret put BROWSER_WORKER_URL` and `npx wrangler secret put BROWSER_WORKER_TOKEN`. Use the HTTPS service origin and the raw bearer token for your Playwright + LiquidAI/d1-2B service. For local Worker development, put both in the ignored `.dev.vars` and use Clerk sign-in. Run `npm run build` to type-check the cloud modules and dry-run the Worker build.
 
-Only signed-in owners get the Cloud Render controls. Guest links, standalone Node, local bridges and files keep their usual preview paths. Guests can review the shared WebP and note. Cloud Render sends the public Live URL, including its query and fragment, to the service. Avoid URLs with secrets. The service does not receive your browser session, notebook credentials or Clerk token. Configure browser-worker network isolation to block private destinations at connection time, including DNS changes, redirects and subresources. SiteNote's URL checks alone cannot enforce that boundary inside Playwright.
+Only signed-in owners get the Cloud Render controls. Guest links, standalone Node, local bridges and files keep their usual preview paths. Guests can review the shared WebP and note. Cloud Render sends the public Live URL, including its query and fragment, to the service. Avoid URLs with secrets. The service does not receive your browser session, notebook credentials or Clerk token. Configure browser-worker network isolation to block private destinations at connection time, including DNS changes, redirects and subresources. SiteNote's URL checks alone cannot enforce that boundary inside Playwright. [Browser isolation verification](docs/BROWSER-ISOLATION.md)
 
 For public HTTPS on port 443, SiteNote checks the account's hostname preference and probes framing headers before opening the live iframe. Restricted hosts, manual Cloud Render selections and detected frame failures set a seven-day preference. Turning off Cloud Render returns to the live site for this view. Probe latency depends on the site and network. A slow frame can trigger fallback after 12 seconds. A cross-origin page can also appear loaded while blank or blocked. Use **Cloud Render** manually in that case.
 
@@ -61,9 +61,8 @@ Use the Cloudflare Worker at [localhost:8787](http://localhost:8787) to develop 
 
 ## Set up Clerk on Cloudflare Workers
 
-1. Create a Clerk application on the Hobby plan. In its development instance, enable email address and password sign-in. To use the seed command, keep other user fields optional. [Clerk JavaScript setup](https://clerk.com/docs/js-frontend/getting-started/quickstart)
+1. Create a Clerk application on the Hobby plan. In its development instance, enable email address and password sign-in. [Clerk JavaScript setup](https://clerk.com/docs/js-frontend/getting-started/quickstart)
 2. Copy `.env.example` to `.dev.vars` in the repository root. Set `CLERK_PUBLISHABLE_KEY` to the `pk_test_…` key and `CLERK_SECRET_KEY` to the matching `sk_test_…` key. Keep `DISABLE_AUTH=false` and run `npm run dev:cf`. Open [localhost:8787](http://localhost:8787) and choose **Sign in**. For networkless verification, set `CLERK_JWT_KEY` to the instance's PEM public key. Keep `.dev.vars` and production secrets out of Git. [Clerk token verification](https://clerk.com/docs/reference/backend/verify-token)
-3. Optionally run `npm run seed:clerk`. It provisions `hashir@sayyed` or falls back to `hashir@sayyed.dev` if Clerk rejects the address. It prints the selected email and Clerk user ID, plus the password `12345678` when it creates the account. On later runs it reports the existing user. The command requires an `sk_test_` key and refuses `NODE_ENV=production`.
 
 For local Worker development without Clerk, set `DISABLE_AUTH=true` in `.dev.vars`. The bypass only works on loopback and uses the Developer Key flow.
 

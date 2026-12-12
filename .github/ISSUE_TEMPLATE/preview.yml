@@ -1,0 +1,56 @@
+name: Preview compatibility
+description: Tell us which preview behavior blocks your review.
+title: "[Preview] "
+body:
+  - type: markdown
+    attributes:
+      value: "This report is public. Leave out review links, private URLs, tokens, cookies, client data and raw logs. Report security issues privately."
+  - type: dropdown
+    id: source
+    attributes:
+      label: Preview source
+      options:
+        - Localhost bridge
+        - File or folder bridge
+        - Live URL iframe
+        - Cloud Render
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Browser, OS, SiteNote version and app framework
+      placeholder: Chrome on Android, SiteNote 0.5.0, Vite
+    validations:
+      required: true
+  - type: dropdown
+    id: feature
+    attributes:
+      label: Affected feature
+      multiple: true
+      options:
+        - WebSockets or hot reload
+        - JavaScript cookies or sign-in
+        - Persistent browser storage
+        - Embedding or navigation
+        - Capture or annotations
+        - Other or unknown
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Steps, expected behavior and actual result
+      description: Does the same action work outside SiteNote? Include a public demo or minimal example if available.
+    validations:
+      required: true
+  - type: dropdown
+    id: impact
+    attributes:
+      label: Impact on review
+      options:
+        - Cannot finish the review
+        - Can continue with a workaround
+        - Minor difference
+    validations:
+      required: true

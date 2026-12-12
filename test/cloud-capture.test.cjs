@@ -62,3 +62,23 @@ test('capture forwards only approved options and masks upstream failures', async
   assert.doesNotMatch(await failure.text(), /private-token/);
   assert.equal(count, 2);
 });
+
+test('framing probe stops before following a disallowed redirect', async t => {
+  const calls = [];
+  t.mock.method(global, 'fetch', async target => {
+    calls.push(target.href);
+    return Response.redirect('https://localhost/', 302);
+  });
+  const response = await captureRequest(request({}), env, { cloudMode: () => false }, true);
+  assert.equal((await response.json()).mode, 'iframe');
+  assert.deepEqual(calls, ['https://www.example.com/']);
+});
+
+test('a disallowed reported landing URL never reaches the viewer', async t => {
+  t.mock.method(global, 'fetch', async () => Response.json({
+    ok: true, finalUrl: 'https://localhost/', pageSize: { width: 800, height: 600 }, screenshotBase64: 'sensitive'
+  }));
+  const response = await captureRequest(request({}), env, {}, false);
+  assert.equal(response.status, 502);
+  assert.doesNotMatch(await response.text(), /sensitive|localhost/);
+});
