@@ -20,10 +20,10 @@ For a public preview, pass `{"project_name":"My app","raw_source":"https://examp
 | `archive_notebook` | Archive a notebook or restore it with `archived: false`. |
 | `add_note` | Add a text note. Supply the same `request_id` to retry a submission. |
 | `get_notes` | Read saved notes, optionally filtered by status. |
-| `get_ai_inbox`, `claim_note`, `release_note` | Read queued work and manage an agent’s lease. Pass its `agentId` as `agent_id` when recording a fix. |
+| `get_ai_inbox`, `claim_note`, `release_note` | Read queued work or reserve any Open notebook note without having to send it to AI first. Pass the claim’s `agentId` as `agent_id` when recording a fix. |
 | `get_note_context`, `get_annotation_snapshot` | Read one note’s history, viewport and anchors or fetch its saved before or after WebP. |
 | `reply_note` | Reply without changing the note’s state. Reuse `request_id` for retries. |
-| `resolve_note` | Record a fix with its expected version. Attach after evidence in the browser for approval. In Slate, pass `status: "open"` to reopen a Fixed note. |
+| `resolve_note` | Record a fix with its expected version. Developer keys and personal API tokens auto-claim unclaimed notes in the same write; a different agent’s active claim still blocks the fix. Attach after evidence in the browser for approval. In Slate, pass `status: "open"` to reopen a Fixed note. |
 | `get_client_link` | Get the client share link by notebook ID or exact project name, or use the active notebook. The response includes expiry and preview availability. |
 
 Notebook lifecycle tools return `urls.dev` for both Zephyr (`client_review`) and Slate (`flight_deck`). Zephyr also returns its current share link in `urls.client`. For foreground diagnostics, run `bridge.command` in a separate terminal. Inspect `bridge.status` with `get_notebook` using the returned ID. Both commands and the developer URL contain the notebook owner key.

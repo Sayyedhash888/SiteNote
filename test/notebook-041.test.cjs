@@ -171,6 +171,7 @@ test('Worker notebooks retain shares, enforce isolation and hydrate deduplicated
   assert.ok(advertised.every(tool => typeof tool.annotations?.readOnlyHint === 'boolean' &&
     typeof tool.annotations?.destructiveHint === 'boolean'));
   assert.ok(advertised.some(tool => tool.name === 'create_notebook'));
+  assert.ok(advertised.some(tool => tool.name === 'claim_note'));
   const tool = async (name, args = {}) => {
     const response = await client.callTool({ name: 'sitenote_' + name, arguments: args });
     assert.equal(response.isError, undefined, JSON.stringify(response));
@@ -189,8 +190,41 @@ test('Worker notebooks retain shares, enforce isolation and hydrate deduplicated
   assert.deepEqual(Buffer.from(picture.content[0].data, 'base64'), image);
   assert.match(picture.content[1].text, /\.webp$/);
   await tool('reply_annotation', { annotation_id: note.id, text: 'I will adjust the heading.' });
-  const fixed = (await tool('resolve_annotation', { annotation_id: note.id, version: found.version })).structuredContent.note;
+  const resolveArgs = { annotation_id: note.id, version: found.version, agent_id: 'stdio-agent' };
+  const fixed = (await tool('resolve_annotation', resolveArgs)).structuredContent.note;
   assert.equal(fixed.status, 'fixed');
+  assert.equal(fixed.version, found.version + 1);
+  assert.equal(fixed.history.at(-1).claim.claimedBy, 'stdio-agent');
+  assert.equal(fixed.history.at(-1).claim.implicit, true);
+  assert.ok((await tool('resolve_annotation', resolveArgs)).structuredContent.replayed);
+  const fixedContext = await json(call(notebook + '/feedback/' + note.id, { auth: dev }));
+  assert.equal(fixedContext.claimedBy, undefined);
+
+  const fresh = async text => (await json(call(notebook + '/feedback', { auth: dev,
+    body: { text, operationId: randomUUID() } }))).note;
+  const unqueued = await fresh('Reserve directly from MCP');
+  const reserve = (agentId) => client.callTool({ name: 'claim_note', arguments: { noteId: unqueued.id, agentId } });
+  const claimed = await reserve('studio-agent');
+  assert.equal(claimed.structuredContent.claimedBy, 'studio-agent');
+  assert.equal((await reserve('other-agent')).isError, true);
+  const resolveTool = (item, agentId, version = item.version) => client.callTool({ name: 'resolve_note',
+    arguments: { note_id: item.id, version, agent_id: agentId, summary: 'Adjusted spacing.' } });
+  assert.equal((await resolveTool(unqueued, 'other-agent')).isError, true);
+  assert.equal((await resolveTool(unqueued, undefined)).isError, true);
+  assert.equal((await resolveTool(unqueued, 'studio-agent')).structuredContent.note.status, 'fixed');
+
+  const racing = await fresh('Concurrent fixes');
+  const path = notebook + '/feedback/' + racing.id;
+  await json(call(path + '/resolve', { auth: other, body: { version: racing.version, fixSummary: 'Not my note',
+    operationId: randomUUID(), agentId: 'other-agent' } }), 404);
+  assert.equal((await resolveTool(racing, 'first', racing.version + 1)).isError, true);
+  assert.equal((await json(call(path, { auth: dev }))).claimedBy, undefined);
+  const outcomes = await Promise.all([resolveTool(racing, 'first'), resolveTool(racing, 'second')]);
+  assert.equal(outcomes.filter(result => !!result.isError).length, 1);
+  const winner = outcomes.find(result => !result.isError).structuredContent.note;
+  assert.equal(winner.version, racing.version + 1);
+  assert.equal(winner.history.length, 1);
+  assert.equal(winner.history[0].claim.implicit, true);
   const after = randomUUID();
   const fix = { status: 'fixed', operationId: randomUUID(), version: fixed.version, viewport,
     snapshot: { id: after, width: 32, height: 32 } };

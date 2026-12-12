@@ -583,7 +583,9 @@ export class ReviewRoomDO extends DurableObject {
       if (route !== null && !validRoute(route)) throw new ReviewError(400, 'Invalid preview route.');
       return json({ shapes: this.canvas.list(route === null ? undefined : routePath(route)) });
     }
-    if (credential?.startsWith('sn_agent_') || devKeyPattern.test(credential || '')) this.trackSession(request, 'mcp', 'Agent');
+    const agentCredential = credential?.startsWith('sn_agent_');
+    const developerCredential = devKeyPattern.test(credential || '');
+    if (agentCredential || developerCredential) this.trackSession(request, 'mcp', 'Agent');
     if (resource === 'launcher' && !noteId && method === 'GET') {
       return reply(launcher, 200, { 'Content-Type': 'application/octet-stream',
         'Content-Disposition': 'attachment; filename="sitenote-mcp.cjs"' });
@@ -628,10 +630,10 @@ export class ReviewRoomDO extends DurableObject {
     }
     if (resource === 'feedback' && noteId && method === 'POST') {
       if (action === 'claim' || action === 'release') {
-        if (credential?.startsWith('sn_agent_') && body.force) throw new ReviewError(403, 'Use the developer review to force a release.');
-        return json(this.store.updateAiClaim(session, noteId, action, body));
+        if (agentCredential && body.force) throw new ReviewError(403, 'Use the developer review to force a release.');
+        return json(this.store.updateAiClaim(session, noteId, action, body, { allowUnqueued: true }));
       }
-      if (credential?.startsWith('sn_agent_') && !['reply', 'resolve'].includes(action)) throw invalidLink();
+      if (agentCredential && !['reply', 'resolve'].includes(action)) throw invalidLink();
       const note = session.notes.find(item => item.id === noteId);
       if (!note) throw new ReviewError(404, 'This review item could not be found.');
       if (action === 'repin') {
@@ -646,7 +648,9 @@ export class ReviewRoomDO extends DurableObject {
         }
         const result = body.status === 'open'
           ? this.store.transition(session, 'owner', noteId, { ...body, feedback: body.fixSummary || 'Reopened by coding agent.' })
-          : this.store.transition(session, 'owner', noteId, { ...body, status: 'fixed' }, { agent: true });
+          : this.store.transition(session, 'owner', noteId, { ...body, status: 'fixed' }, {
+              agent: true, autoClaim: developerCredential ? 'developer-key' : agentCredential ? 'personal-api-token' : undefined
+            });
         return this.respond(result);
       }
     }

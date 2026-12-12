@@ -240,6 +240,11 @@ function activeAiClaim(note, now = Date.now()) {
   if (note.status === 'open' && claim && Date.parse(claim.leaseExpiresAt) > now) return claim;
 }
 
+function newAiClaim(agentId, now, ttlSeconds = defaultLeaseSeconds) {
+  return { claimedBy: agentId, claimedAt: new Date(now).toISOString(),
+    leaseExpiresAt: new Date(now + ttlSeconds * 1000).toISOString() };
+}
+
 function publicNote(note) {
   const { operation, beforeOperation, history, aiRequestId, aiClaim, ...fields } = note;
   return { ...fields, replies: (note.replies || []).map(({ operation, ...reply }) => reply), history: history.map(({ operation, ...event }) => event) };
@@ -547,7 +552,7 @@ function createStore(storage, credential = id) {
     return { note: updated, session: next };
   }
 
-  function transition(session, role, noteId, data, { agent = false } = {}) {
+  function transition(session, role, noteId, data, { agent = false, autoClaim } = {}) {
     const current = session.notes.find(note => note.id === noteId);
     if (!current) throw new ReviewError(404, 'This review item could not be found.');
     const { status, version } = data;
@@ -577,10 +582,11 @@ function createStore(storage, credential = id) {
     if (version !== current.version) {
       throw new ReviewError(409, 'This item changed in another review. Check the latest version and try again.', publicNote(current));
     }
+    const canAutoClaim = !!autoClaim && status === 'fixed' && current.status === 'open';
+    const claim = agent ? activeAiClaim(current) : undefined;
     if (agent) {
-      const claim = activeAiClaim(current);
       if (claim && claim.claimedBy !== data.agentId) throw new ReviewError(409, 'This note is already claimed by another agent.');
-      if (!claim && data.agentId !== undefined) throw new ReviewError(409, 'This note has no active lease. Claim it again before submitting a fix.');
+      if (!claim && data.agentId !== undefined && !canAutoClaim) throw new ReviewError(409, 'This note has no active lease. Claim it again before submitting a fix.');
     }
     const requiredState = status === 'fixed' ? 'open' : 'fixed';
     const addingEvidence = status === 'fixed' && current.status === 'fixed' && !current.after && data.snapshot !== undefined;
@@ -606,9 +612,16 @@ function createStore(storage, credential = id) {
       }
       after.meta.bytes = staged.byte_size;
     }
-    const event = { by: role, from: current.status, to: status, at: new Date().toISOString(), operation: op };
+    const now = Date.now();
+    const event = { by: role, from: current.status, to: status, at: new Date(now).toISOString(), operation: op };
     if (after) event.snapshot = after.meta;
     if (agent) { event.summary = summary; event.agent = true; }
+    if (claim) event.claim = claim;
+    // Consume the implicit lease in the same write as the fix. Only its
+    // audit record survives; a failed or replayed resolve never leaves a lease.
+    if (agent && !claim && canAutoClaim) {
+      event.claim = { ...newAiClaim(data.agentId ?? autoClaim, now), implicit: true };
+    }
     if (addingEvidence) event.evidence = true;
     if (status === 'approved') {
       event.snapshotId = current.after.id;
@@ -643,7 +656,7 @@ function createStore(storage, credential = id) {
     return { note: queued, session: next };
   }
 
-  function updateAiClaim(session, noteId, action, data) {
+  function updateAiClaim(session, noteId, action, data, { allowUnqueued = false } = {}) {
     const { agentId, ttlSeconds = defaultLeaseSeconds, force = false } = data ?? {};
     if (!validAgentId(agentId)) throw new ReviewError(400, 'Provide a valid agent ID.');
     if (action === 'claim' && (!Number.isInteger(ttlSeconds) || ttlSeconds < 1 || ttlSeconds > maxLeaseSeconds)) {
@@ -656,11 +669,11 @@ function createStore(storage, credential = id) {
     const active = activeAiClaim(note, now);
     let claim;
     if (action === 'claim') {
-      if (note.status !== 'open' || !note.aiRequestedAt) throw new ReviewError(409, 'This open note is not queued for AI.');
+      if (note.status !== 'open') throw new ReviewError(409, 'Only open notes can be claimed.');
+      if (!allowUnqueued && !note.aiRequestedAt) throw new ReviewError(409, 'This open note is not queued for AI.');
       if (active?.claimedBy === agentId) return { noteId, ...active };
       if (active) throw new ReviewError(409, 'This note is already claimed by another agent.');
-      claim = { claimedBy: agentId, claimedAt: new Date(now).toISOString(),
-        leaseExpiresAt: new Date(now + ttlSeconds * 1000).toISOString() };
+      claim = newAiClaim(agentId, now, ttlSeconds);
     } else {
       if (!active) return { noteId, released: false };
       if (!force && active.claimedBy !== agentId) throw new ReviewError(409, 'This lease belongs to another agent.');

@@ -256,6 +256,8 @@ test('Clerk sessions own Worker notebooks while guest, bridge and agent credenti
   const fixed = await tool('resolve_note', fix);
   assert.equal(fixed.note.status, 'fixed');
   assert.equal(fixed.note.after, undefined);
+  assert.equal(fixed.note.history.at(-1).claim.implicit, true);
+  assert.equal(fixed.note.history.at(-1).claim.claimedBy, 'personal-api-token');
   assert.equal((await tool('resolve_note', fix)).replayed, true);
   assert.equal((await remote.callTool({ name: 'resolve_note', arguments: { ...fix, summary: 'Different change.' } })).isError, true);
   assert.equal((await tool('get_notes', { notebook_id: created.notebook_id, status: 'fixed' })).notes[0].id, added.id);
