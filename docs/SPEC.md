@@ -46,6 +46,12 @@ The workspace contains a preview, Browse, Marker, and Text tools, and a thread o
 - Navigating or resizing must allow new markup while keeping earlier marks separate. Markup visible in the captured view is saved with its snapshot metadata and rendered as an overlay. Anchored marks may reappear in their original view, and untracked marks must stay off unrelated pages.
 - A Live URL with the SiteNote widget tracks document scrolling and renders markup only on its saved route. With an active, cropped SiteNote tab share, an iframe without scroll tracking can use local preview stills to match recently marked content in Browse. Browsers with Element Capture isolate the preview from notebook overlays. Visual matches stay in the current tab and are hidden when the content cannot be identified. Notes retain the markup and any captured evidence.
 
+### Cloud Render for Live URLs
+
+The Worker checks the signed-in account's SQLite-backed registry for `capture_mode:{hostname}` with a seven-day expiration. On a miss, probe framing headers without cookies and revalidate redirect destinations. Use direct embedding unless blocked. Detect iframe errors, timeouts, accessible blank navigations and a `sitenote:frame-blocked` message from the target frame and origin. Cross-origin failures can remain silent. Keep the manual toolbar switch available.
+
+The viewer uses a room-scoped IndexedDB key containing the normalized URL and requested dimensions. Map element boxes against the full page. Store the original full-page percentage point and selector, role, name and tag in the note pin. Scale the page dimensions proportionally for the existing 10,000-unit viewport limit. Keep images and raw diagnostic lists out of room metadata. A fresh retry bypasses both caches.
+
 ## Before and after snapshots
 
 Select **Share note** from the draft controls or return to **Browse** to share a changed draft. SiteNote flushes inline input and first tries DOM capture through the relay helper or an opted-in staging widget. When it needs browser pixels, choose the SiteNote tab in the capture prompt. SiteNote crops to the preview, takes one still on demand, and composites that note’s vector markup at the captured resolution within the WebP limits. The local tab capture track can be reused while the review is open. Closing the review or stopping tab sharing ends capture. Shared views without scroll tracking stay frozen after **Share note** until the reviewer chooses **Browse**. **Locate pin** opens that note’s saved evidence.
@@ -75,11 +81,11 @@ The developer can copy a **Review fixes** link from the invite dialog. It uses t
 
 ## Edge cases and acceptance
 
-- A preview blocks iframe embedding, redirects to another origin, requires login, or breaks due to third-party cookies. Explain the possible limitation and allow opening the URL separately. Do not bypass its policy or proxy it.
+- A preview blocks iframe embedding, redirects to another origin, requires login, or breaks due to third-party cookies. Explain the possible limitation and allow opening the URL separately. Keep the interactive iframe subject to the site's policy. When configured, signed-in owners can use a separate Cloud Render still from the browser service. Never serve the remote site's executable document from the notebook origin.
 - If the bridge disconnects or the local port is unavailable, show an offline or upstream error and preserve the session history.
 - Viewports differ, the page scrolls or changes between capture and review, or a mark is off-screen. Show the immutable before snapshot with its marks at the original aspect ratio when the image is available. Otherwise show the saved markup in a compact sketch, or a single notice for a text-only note.
 - When capture cannot produce WebP, the note retains its own markup. If the site blocks embedding, attach a screenshot of the page opened separately.
 - A reviewer disconnects or simultaneous transitions occur. Resync on reconnect, retain committed data, enforce state versioning, and report rejected stale actions.
-- A session URL is malformed, points to HTTP, or is inaccessible. Validate the URL without server-side fetching. Explain that availability and frame compatibility are browser-dependent.
+- A session URL is malformed, points to HTTP, or is inaccessible. Validate the URL without fetching at creation. For Cloud Render on public HTTPS sites, the authenticated Worker can check framing headers and request an isolated full-page capture. Explain that availability and frame compatibility are browser-dependent.
 - Two sessions with the same local port stay isolated. Their review data, credentials, and owner actions stay in their own sessions.
 - End-to-end acceptance covers both URL and local bridge paths, live mark delivery, cross-device snapshot storage and comparison, Open → Fixed → Approved, rejection and reopening, reconnect, permissions, and verification that local requests reach only their authenticated bridge and live URL requests go directly to the target.

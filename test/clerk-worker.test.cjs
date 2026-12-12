@@ -20,7 +20,8 @@ test('Clerk sessions own Worker notebooks while guest, bridge and agent credenti
   const publishable = 'pk_test_' + Buffer.from(new URL(issuer).hostname + '$').toString('base64');
   const worker = await unstable_dev('src/worker.js', {
     config: 'wrangler.jsonc', local: true, persist: false, port: 0, inspect: false, logLevel: 'error',
-    vars: { CLERK_PUBLISHABLE_KEY: publishable, CLERK_JWT_KEY: publicKey, DISABLE_AUTH: 'false',
+    vars: { CLERK_PUBLISHABLE_KEY: publishable, BROWSER_WORKER_URL: 'https://browser.example.org',
+      BROWSER_WORKER_TOKEN: 'test-only-secret', CLERK_JWT_KEY: publicKey, DISABLE_AUTH: 'false',
       MCP_ALLOWED_ORIGINS: 'https://mcp-client.example' },
     experimental: { disableExperimentalWarning: true, watch: false }
   });
@@ -53,7 +54,16 @@ test('Clerk sessions own Worker notebooks while guest, bridge and agent credenti
     return data;
   };
 
-  assert.deepEqual(await read(call('/api/auth/config')), { mode: 'clerk', publishableKey: publishable, frontend: issuer });
+  assert.deepEqual(await read(call('/api/auth/config')), { mode: 'clerk', publishableKey: publishable, frontend: issuer, cloudCapture: true });
+  const target = { url: 'https://example.org/page' };
+  await read(call('/api/capture', { body: target }), 401);
+  await read(call('/api/capture', { body: target, auth: 'sn_dev_' + 'a'.repeat(43) }), 401);
+  await read(call('/api/capture', { body: { url: 'https://127.0.0.1/' }, auth: alice }), 400);
+  await read(call('/api/capture', { body: target, auth: alice, headers: { Origin: 'https://evil.example.org' } }), 403);
+  await read(call('/api/capture/mode', { body: { ...target, remember: true }, auth: alice }));
+  assert.equal((await read(call('/api/capture/mode', {
+    body: { url: 'https://example.org/another' }, auth: alice
+  }))).mode, 'cloud_browser');
   const home = await call('/');
   assert.match(home.headers.get('Content-Security-Policy'), /script-src 'self' https:\/\/sitenote-test\.clerk\.accounts\.dev/);
   await home.body.cancel();

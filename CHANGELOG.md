@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.0 - 2026-12-12
+
+- Signed-in owners can use Cloud Render for full-page Live URL snapshots. SiteNote checks framing headers and remembers blocked hosts for seven days.
+- Pin elements by selector, role and name. The original point and bounded WebP travel with the review note.
+- Inspect capture quality and diagnostic signals, reveal raw logs on demand, or retry without cached data.
+
 ## 0.4.9 - 2026-12-12
 
 - Verify Before/After capture through Local Bridge, approved capture-enabled previews, and supported desktop tab sharing.

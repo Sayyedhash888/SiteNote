@@ -3,6 +3,7 @@ import bridge from './bundles/bridge.bundle.txt';
 import widget from './bundles/widget.bundle.txt';
 import { preloaderCsp, preloaderHashes } from '../preloader-csp.cjs';
 import { ReviewError } from '../review-model.js';
+import { captureRequest } from './cloud-capture.mjs';
 import { creationInput } from '../review-input.js';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { NOTEBOOK_MCP_INSTRUCTIONS, registerNotebookTools } from '../notebook-mcp-tools.js';
@@ -64,7 +65,8 @@ async function fetchWorker(request, env) {
   const room = name => env.REVIEW_ROOM.get(env.REVIEW_ROOM.idFromName(name));
   const config = authConfig(env, url);
   const registry = hash => developerRegistry(env, hash);
-  if (path === '/api/auth/config' && request.method === 'GET') return json(config);
+  if (path === '/api/auth/config' && request.method === 'GET') return json(env.BROWSER_WORKER_URL && env.BROWSER_WORKER_TOKEN
+    ? { ...config, cloudCapture: true } : config);
   const auth = /^\/(?:api(?:\/|$)|mcp$)/.test(path) ? await resolveAuth(request, env, config, {
     async lookupAgent(hash, token) {
       const response = await registry(hash).fetch('https://notebook.internal/_agent', {
@@ -74,6 +76,15 @@ async function fetchWorker(request, env) {
       await response.body?.cancel();
     }
   }) : null;
+  if (path === '/api/capture' || path === '/api/capture/mode') {
+    if (request.method !== 'POST') return apiError(405, 'Use POST.');
+    requireSameHost(request);
+    requireUser(auth.actorType === 'session' && auth.accountId, config);
+    if (request.headers.get('Content-Type')?.split(';')[0].trim().toLowerCase() !== 'application/json') {
+      return apiError(415, 'Send a JSON capture request.');
+    }
+    return captureRequest(request, env, registry(auth.registryHash), path.endsWith('/mode'));
+  }
   const internal = (context, socket = false) => {
     const headers = new Headers(request.headers);
     for (const header of [userHeader, agentHeader, scopeHeader, legacyCreateHeader]) headers.delete(header);

@@ -1,3 +1,4 @@
+import { normalizeSource } from './notebook-normalize.mjs';
 import { roomSnapshotKey } from './snapshot-keys.mjs';
 import { webpDataUrl } from './snapshot-encoding.js';
 
@@ -194,6 +195,14 @@ export function downloadSnapshot(blob, id) {
   link.download = 'sitenote-' + id + '.webp';
   link.click();
   setTimeout(() => URL.revokeObjectURL(url), 10000);
+}
+
+// Prefix with the room so Clear snapshots also evicts full-page captures.
+export function cloudSnapshot(room, url, width, height, data) {
+  const key = room + '/cloud/' + JSON.stringify([normalizeSource('live_url', url).normalized_source, width, height]);
+  return data === undefined
+    ? transaction('readonly', store => store.get(key))
+    : transaction('readwrite', store => store.put(data, key));
 }
 
 export async function clearRoomSnapshots(roomId) {
