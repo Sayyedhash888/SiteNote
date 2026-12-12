@@ -596,7 +596,8 @@ body.client-review {
   overscroll-behavior: contain;
 }
 .client-review.client-keyboard .canvas-note-editor {
-  position: fixed; inset: auto var(--client-right) calc(64px + var(--client-bottom)) var(--client-left);
+  position: fixed;
+  inset: auto var(--client-right) calc(var(--client-bottom) + var(--guest-tools-rail) + var(--guest-draft-rail) + 8px) var(--client-left);
   z-index: 3; width: min(420px, calc(100% - var(--client-left) - var(--client-right)));
   height: 52px; margin-inline: auto; padding: 10px 12px;
   overflow: auto; border: 1px solid var(--ink); border-radius: 8px;

@@ -135,6 +135,43 @@ class CanvasReviewTest(unittest.TestCase):
         self.assertFalse(painted(95, 130, 100, 40), "marker appeared on an unrelated page")
         self.assertFalse(painted(220, 190, 160, 45), "text appeared on an unrelated page")
 
+    def test_live_url_phone_text_stays_visible_above_the_keyboard_and_draft_controls(self):
+        self.notebook("live_url")
+        phone = self.browser.new_page(viewport={"width": 390, "height": 780}, has_touch=True, is_mobile=True)
+        phone.route("https://example.com/example", lambda route: route.fulfill(
+            content_type="text/html", body="<h1>Canvas preview fixture</h1>"))
+        phone.add_init_script("Object.defineProperty(navigator.mediaDevices, 'getDisplayMedia', {value: undefined})")
+        self.open_party("guest", phone)
+        phone.locator("#client-text").tap()
+        phone.locator("#place-text").tap(position={"x": 175, "y": 240})
+        editor = phone.get_by_role("textbox", name="Canvas text")
+        expect(editor).to_be_focused()
+        # Chromium emulation does not open an OS keyboard. Simulate Android's
+        # smaller visual viewport with its layout viewport left unchanged.
+        phone.evaluate('''() => {
+            Object.defineProperty(visualViewport, 'height', { value: 510, configurable: true });
+            visualViewport.dispatchEvent(new Event('resize'));
+        }''')
+        phone.keyboard.insert_text("Visible draft")
+        expect(editor).to_have_value("Visible draft")
+        expect(editor).to_be_focused()
+        editor_box = editor.bounding_box()
+        self.assertGreaterEqual(editor_box["x"], 0)
+        self.assertLessEqual(editor_box["x"] + editor_box["width"], 390)
+        self.assertLessEqual(editor_box["y"] + editor_box["height"],
+                             phone.locator("#client-batch").bounding_box()["y"])
+        self.assertTrue(editor.evaluate('''el => {
+            const r = el.getBoundingClientRect();
+            return document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2) === el;
+        }'''))
+        editor.press("Enter")
+        phone.evaluate("delete visualViewport.height; visualViewport.dispatchEvent(new Event('resize'))")
+        phone.locator("#client-batch-share").tap()
+        expect(phone.locator("#client-notes-count")).to_have_text("1")
+        note, = self.notes()
+        self.assertEqual(note["text"], "Visible draft")
+        self.assertIsNone(note.get("before"))
+
     def test_live_url_phone_marks_follow_document_scroll_with_widget(self):
         self.notebook("live_url")
         page = self.browser.new_page(viewport={"width": 390, "height": 750}, has_touch=True)
