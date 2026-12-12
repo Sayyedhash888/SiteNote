@@ -5,6 +5,7 @@ const { setTimeout: delay } = require('node:timers/promises');
 const { bridgeDefines } = require('./bridge-defines.cjs');
 
 const jobs = [
+  ['src/webp-encoder.js', 'webp-encoder', 'browser', 'esm', 'public/webp-encoder.bundle.js'],
   ['public/bridge.js', 'bridge', 'node', 'cjs'],
   ['src/clerk-browser.js', 'clerk', 'browser', 'esm', 'public/clerk.bundle.js'],
   ['sitenote-mcp.cjs', 'mcp-launcher', 'node', 'cjs'],
@@ -23,7 +24,7 @@ async function buildBundles() {
   await mkdir(dir, { recursive: true });
   await Promise.all(jobs.map(async ([entry, name, platform, format, outfile = dir + '/' + name + '.bundle.txt']) => {
     const { outputFiles: [file] } = await build({
-      entryPoints: [entry], outfile, write: false,
+      entryPoints: [entry], outfile, write: false, loader: { '.wasm': 'binary' },
       bundle: true, platform, format, minify: true, target: platform === 'node' ? 'node22' : 'es2022',
       ...(name === 'bridge' ? { define: bridgeDefines() } : {})
     });

@@ -200,8 +200,13 @@ app.get(['/preview/:id/__sitenote/preview-hook.js', '/preview/:id/__scopeshield/
   res.type('js').send(previewHook);
 });
 const browserBuild = (entry, format) => require('esbuild').buildSync({
-  entryPoints: [path.join(publicDir, entry)], bundle: true, platform: 'browser', format, write: false
+  entryPoints: [path.join(publicDir, entry)], bundle: true, platform: 'browser', format, write: false, loader: { '.wasm': 'binary' }
 }).outputFiles[0].text;
+const webpEncoder = browserBuild('../src/webp-encoder.js', 'esm');
+app.get('/webp-encoder.js', (_req, res) => {
+  res.set('Content-Security-Policy', "default-src 'none'; script-src 'wasm-unsafe-eval'");
+  res.type('js').send(webpEncoder);
+});
 const domSnapshot = browserBuild('dom-snapshot.js', 'esm');
 const previewHook = browserBuild('preview-hook.js', 'iife');
 const widgetBundle = browserBuild('sitenote-widget.js', 'iife');

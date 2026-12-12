@@ -233,8 +233,20 @@ export function paintSketch(canvas, shapes, { width, height }, scroll) {
 export async function compositeEvidence(image, view, shapes, pinPositions, legacy, managed = true, included, transparent = false) {
   const { encodeSnapshot, webpDataUrl } = await import('./snapshot-encoding.js');
   const { imageBlob } = await import('./local-snapshots.js');
-  const liveCapture = image instanceof ImageBitmap;
-  const bitmap = liveCapture ? image : image && await createImageBitmap(imageBlob(image));
+  const liveCapture = typeof ImageBitmap !== 'undefined' && image instanceof ImageBitmap;
+  let bitmap = image;
+  if (image && !liveCapture) {
+    const blob = imageBlob(image);
+    try {
+      bitmap = await createImageBitmap(blob);
+    } catch {
+      // Older mobile engines may decode WebP in an image but not as a bitmap.
+      bitmap = new Image();
+      bitmap.src = URL.createObjectURL(blob);
+      try { await bitmap.decode(); }
+      finally { URL.revokeObjectURL(bitmap.src); }
+    }
+  }
   try {
     const canvas = document.createElement('canvas');
     const ratio = Math.min(1, 1280 / Math.max(view.width, view.height));
@@ -274,5 +286,5 @@ export async function compositeEvidence(image, view, shapes, pinPositions, legac
     const result = await encodeSnapshot(canvas, { x: 0, y: 0, width: canvas.width, height: canvas.height },
       image ? (managed ? 'live' : 'live-legacy') : managed ? 'context' : 'legacy');
     return { ...result, url: await webpDataUrl(result.blob), visual_patch: image?.visual_patch };
-  } finally { if (!liveCapture) bitmap?.close(); }
+  } finally { if (!liveCapture) bitmap?.close?.(); }
 }
