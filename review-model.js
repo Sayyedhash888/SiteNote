@@ -725,8 +725,16 @@ function readNotebookPin(value) {
     visual_patch = { patchSize: 24, searchRadiusCssPx: 160, dhash, mean, std, lumaB64 };
   }
   const dpr = Number.isFinite(viewport?.dpr) && viewport.dpr > 0 && viewport.dpr <= 10 ? viewport.dpr : 1;
+  let element;
+  if (value.element !== undefined) {
+    const { selector, role, name, tag } = value.element || {};
+    if (!short(selector, 2048) || !selector.trim() || !short(role, 100) || !short(name, 1000) || !short(tag, 64)) {
+      throw new ReviewError(400, 'Invalid captured element.');
+    }
+    element = { selector, role, name, tag };
+  }
   const position = readScroll(scroll);
-  return { point, route, viewport: { ...readViewport(viewport), dpr }, dom: readWitness(dom, false) || { available: false },
+  return { point, route, ...(element ? { element } : {}), viewport: { ...readViewport(viewport), dpr }, dom: readWitness(dom, false) || { available: false },
     ...(visual_patch ? { visual_patch } : {}), ...(position ? { scroll: position } : {}) };
 }
 

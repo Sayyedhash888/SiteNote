@@ -566,7 +566,9 @@ function renderNotes() {
       renderLiveDrafts();
     }
     const pin = note.livePin || note.pin;
+    if (pin?.element) card.append(node('code', 'cloud-selector', pin.element.selector));
     function openPin() {
+      if (pin?.element && cloud?.locate(note.id)) return;
       if (hasEvidence) {
         compare(evidenceTitle, note.after);
         return;
@@ -1596,6 +1598,32 @@ window.addEventListener('storage', event => {
   }
 });
 
+let cloud, sourceRevision = 0;
+async function openPreview(url, local) {
+  const revision = ++sourceRevision;
+  cloud?.stop();
+  cloud = undefined;
+  if (!url || local || !account?.cloudEnabled()) return preview.setSource(url, local);
+  try {
+    const { createCloud } = await import(resolveMod('./cloud.js'));
+    if (revision !== sourceRevision) return;
+    cloud = createCloud({
+      url, room: state.roomId, managed: !!state.notebookId, guardViewChange,
+      request: reviewFetch, root, notify: statusMessage,
+      notes: () => state.notes,
+      source: show => preview.setSource(show ? url : '', false),
+      async save(body) {
+        const { note } = await sendReviewNote(body, () => {});
+        if (revision === sourceRevision && !state.notes.some(item => item.id === note.id)) {
+          render({ ...state, notes: [...state.notes, note] });
+        }
+      }
+    });
+  } catch {
+    if (revision === sourceRevision) preview.setSource(url, false);
+  }
+}
+
 function render(next) {
   const previous = state;
   state = next;
@@ -1742,12 +1770,13 @@ function render(next) {
     else $('client-open-preview').removeAttribute('href');
     $('refresh').disabled = !url;
     $('viewport-size').disabled = !url;
-    preview.setSource(url, state.local);
+    void openPreview(url, state.local);
     renderPreviewStatus();
   }
   if (!previous || previous.notebookId !== state.notebookId || JSON.stringify(previous.notes) !== JSON.stringify(state.notes) ||
       (historyMode === 'sessions' && JSON.stringify(previous.sessions) !== JSON.stringify(state.sessions))) renderNotes();
   renderLiveDrafts();
+  cloud?.pins();
   watchActionVersion();
   syncFixReview();
 }
@@ -2217,7 +2246,7 @@ function showReviewUnavailable(ended = false) {
   clearTimeout(retrySync);
   clearTimeout(reconnect);
   socket?.close();
-  preview.setSource('', state?.local ?? false);
+  void openPreview('', state?.local ?? false);
   for (const dialog of document.querySelectorAll('dialog[open]')) dialog.close();
   if (previewFullscreen()) {
     showPreviewFullscreen(false);

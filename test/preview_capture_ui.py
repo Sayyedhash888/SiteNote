@@ -8,6 +8,7 @@ No screen sharing or external site access is used.
 """
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+import base64
 import io
 import os
 from pathlib import Path
@@ -67,6 +68,73 @@ class BrowserCapture(unittest.TestCase):
         page.goto(self.origin + ("/r/" if role == "guest" else "/owner/") + self.room[role], wait_until="networkidle")
         expect(page.frame_locator("#preview").get_by_role("heading", name="Phone review")).to_be_visible()
         self.assertFalse(page.evaluate("!!navigator.mediaDevices.getDisplayMedia"))
+
+    def test_cloud_pin_and_cache(self):
+        self.create(True)
+        page = self.new_page(False)
+        # Supply just the cloud capability in local mode. Room writes still use the Worker.
+        def enable(route):
+            response = route.fetch()
+            route.fulfill(response=response, body=response.text().replace(
+                "!!authConfig?.cloudCapture && signedIn()", "true"))
+        page.route("**/account.js", enable)
+        page.route(TARGET, lambda route: route.fulfill(body="<h1>Phone review</h1>", content_type="text/html"))
+        calls = []
+        modes = []
+        buffer = io.BytesIO()
+        Image.new("RGB", (1280, 2400), "white").save(buffer, "PNG")
+
+        def capture(route):
+            calls.append(route.request.post_data_json)
+            route.fulfill(json={"ok": True, "pageSize": {"width": 1280, "height": 2400},
+                "screenshotBase64": base64.b64encode(buffer.getvalue()).decode(),
+                "elements": [{"selector": "nav > button.cta", "role": "button", "tag": "button",
+                              "name": "Sign up", "box": {"x": 640, "y": 1200, "width": 128, "height": 48}}],
+                "quality": {"usable": len(calls) > 1, "pageState": "login_wall"},
+                "errorTriage": {"signalLevel": "third_party_noise"},
+                "failedRequests": [{"url": "https://metrics.example.org/", "status": 404}],
+                "consoleErrors": ["ignored noise"]})
+
+        def mode(route):
+            modes.append(route.request.post_data_json)
+            route.fulfill(json={"mode": "cloud_browser" if len(modes) > 1 else "iframe"})
+
+        page.route("**/api/capture/mode", mode)
+        page.route("**/api/capture", capture)
+        self.open(page, None)
+        page.locator("#preview").dispatch_event("error")
+        expect(page.locator("#cloud-warning")).to_contain_text("login_wall")
+        self.assertTrue(modes[1]["remember"])
+        page.locator("#cloud-retry").click()
+        expect(page.locator("#cloud-warning")).to_be_hidden()
+        page.locator("#cloud-diagnostics").click()
+        self.assertTrue(calls[-1]["noCache"])
+        expect(page.locator("#cloud-logs")).not_to_contain_text("ignored noise")
+        page.locator("#cloud-raw").check()
+        expect(page.locator("#cloud-logs")).to_contain_text("404")
+        page.locator("#cloud-diagnostics").click()
+        page.locator("#cloud-zoom").select_option("1.5")
+        box = page.get_by_role("button", name="Pin Sign up")
+        box.hover()
+        expect(box.locator("span")).to_be_visible()
+        box.press("Enter")
+        expect(page.locator("#cloud-note")).to_be_focused()
+        page.locator("#cloud-cancel").click()
+        box.click()
+        page.locator("#cloud-note").fill("Check button")
+        with page.expect_response(lambda r: r.url.endswith("/notes")) as saved:
+            page.locator("#cloud-form button.dark").click()
+        self.assertTrue(saved.value.ok, saved.value.text())
+        note = saved.value.json()["note"]
+        self.assertEqual(note["pin"]["element"]["selector"], "nav > button.cta")
+        self.assertAlmostEqual(note["pin"]["point"][0], 55, places=1)
+        self.assertAlmostEqual(note["pin"]["point"][1], 51, places=1)
+        self.assertTrue(note["before"]["bytes"])
+        page.reload(wait_until="networkidle")
+        expect(page.locator(".cloud-marker")).to_be_visible()
+        self.assertEqual(len(calls), 2)
+        page.locator("#cloud-toggle").click()
+        expect(page.frame_locator("#preview").get_by_role("heading")).to_be_visible()
 
     def test_opt_in_helper_loaded_after_iframe_is_ready(self):
         self.create(True)

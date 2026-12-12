@@ -22,6 +22,17 @@ export function notebookFields(input, rawSource, manifest) {
 function notFound() { return new ReviewError(404, 'This notebook could not be found.'); }
 
 export class DeveloperRegistryDO extends DurableObject {
+  async cloudMode(hostname, remember) {
+    const key = 'capture_mode:' + hostname;
+    if (remember) {
+      await this.ctx.storage.put(key, { mode: 'cloud_browser', expires: Date.now() + 7 * 86400000 });
+      return true;
+    }
+    const entry = await this.ctx.storage.get(key);
+    if (entry && entry.expires <= Date.now()) await this.ctx.storage.delete(key);
+    return entry?.mode === 'cloud_browser' && entry.expires > Date.now();
+  }
+
   constructor(ctx, env) {
     super(ctx, env);
     this.sql = ctx.storage.sql;

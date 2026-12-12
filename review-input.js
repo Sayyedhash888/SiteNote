@@ -55,4 +55,4 @@ function agentFixInput(body) {
   return { ...body, status: 'fixed' };
 }
 
-module.exports = { creationInput, agentFixInput };
+module.exports = { publicUrl, creationInput, agentFixInput };

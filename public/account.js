@@ -4,6 +4,7 @@ const status = document.getElementById('account-status');
 const accountNav = document.getElementById('account-nav');
 let clerk, authConfig, inlineAuthActive = false;
 export let mode;
+export const cloudEnabled = () => !!authConfig?.cloudCapture && signedIn();
 const returnKey = 'sitenote.account.return';
 const temporaryIntentKey = 'sitenote.account.temporary-intent';
 const ownerPath = /^\/owner\/[a-f0-9]{32}[\w-]{24}\/?$/;

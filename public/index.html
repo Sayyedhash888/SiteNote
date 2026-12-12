@@ -1449,6 +1449,7 @@
           <div class="preview-label"><span class="state-dot" id="preview-dot"></span><span class="preview-label-text"><span id="preview-status" role="status">Waiting for preview</span><small id="preview-capture-status" role="status" hidden></small></span></div>
           <div class="preview-actions">
             <div class="preview-viewport-tools" role="group" aria-label="Preview navigation">
+              <button id="cloud-toggle" class="button" type="button" aria-pressed="false" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 19a5 5 0 0 1-1-10 7 7 0 0 1 13 1 4.5 4.5 0 0 1 0 9Z"/></svg>Cloud Render</button>
               <label class="sr-only" for="viewport-size">Preview width</label>
               <select id="viewport-size" title="Preview width"><option value="fit">Fit</option><option value="mobile">390 px</option></select>
               <button class="button icon-button" id="refresh" type="button" aria-label="Reload preview" title="Reload preview"><svg aria-hidden="true"><use href="#i-refresh"/></svg></button>
@@ -1473,6 +1474,23 @@
               <p id="preview-empty-text">Connect a project to start reviewing.</p>
               <button id="open-setup" class="button" type="button" hidden>Show bridge setup</button>
             </div>
+            <section id="cloud" aria-label="Cloud Render" hidden>
+              <div class="cloud-row">
+                <button class="button" id="cloud-pin" aria-pressed="true"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 22S5 14 5 9a7 7 0 1 1 14 0c0 5-7 13-7 13Z"/><circle cx="12" cy="9" r="2"/></svg>Pin mode</button>
+                <select id="cloud-zoom" aria-label="Snapshot zoom"><option value="0">Fit width</option><option value=".5">50%</option><option value="1">100%</option><option value="1.5">150%</option><option value="2">200%</option></select>
+                <button class="button" id="cloud-diagnostics" aria-expanded="false" aria-controls="cloud-logs">Diagnostics <code id="cloud-signal"></code></button>
+                <button class="button" id="cloud-refresh">Refresh</button>
+              </div>
+              <div id="cloud-logs" hidden><label><input id="cloud-raw" type="checkbox"> Show All Raw Logs</label><pre></pre></div>
+              <div class="cloud-row" id="cloud-warning" hidden><span role="alert"></span><button class="button" id="cloud-retry">Retry Fresh</button></div>
+              <p id="cloud-status" role="status"></p>
+              <div id="cloud-scroll" tabindex="0" aria-label="Scrollable snapshot"><div id="cloud-page"></div></div>
+              <form class="cloud-row" id="cloud-form" hidden>
+                <code id="cloud-target"></code>
+                <input id="cloud-note" required maxlength="500" aria-label="Pin comment" placeholder="Describe the change">
+                <button class="button dark">Share note</button><button type="button" class="button" id="cloud-cancel">Cancel</button>
+              </form>
+            </section>
             <div class="preview-surface">
               <iframe id="preview" title="Website preview" referrerpolicy="no-referrer" allow="display-capture 'none'; camera 'none'; microphone 'none'; geolocation 'none'" hidden></iframe>
             </div>

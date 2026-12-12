@@ -19,7 +19,7 @@ To use Google and GitHub with the same notebook library, sign in to the account 
 
 | Preview source | What to connect |
 | --- | --- |
-| **Live URL** | Enter a public HTTPS address that allows browser embedding. The preview loads from its original host. |
+| **Live URL** | Enter a public HTTPS address. The live preview loads directly. Signed-in owners can also review a still with Cloud Render when configured. |
 | **Localhost** | Enter the port where your development server is running, then run the bridge command SiteNote provides on the same computer. |
 | **File / folder** | Run the bridge with a supported HTML, PDF, or image file, or point it at a static folder with an `index.html`. |
 
@@ -29,6 +29,16 @@ To use Google and GitHub with the same notebook library, sign in to the account 
 4. After applying a fix, reload the preview, choose **Mark fixed**, and attach an after image. Send the **Review fixes** link so the client can compare the images and choose **Looks good** or **Needs more work**.
 
 Browsers enforce each site's framing and cookie rules. Use **Open site** to view a URL separately when it blocks embedding. The local bridge relays HTTP requests and scopes server-set cookies to the current preview. Apps that depend on upstream WebSockets, JavaScript cookie access, or persistent browser storage can have limited preview support. [Preview setup and troubleshooting](docs/SETUP.md#connect-a-preview)
+
+## Cloud Render on Workers
+
+Set the optional Worker secrets with `npx wrangler secret put BROWSER_WORKER_URL` and `npx wrangler secret put BROWSER_WORKER_TOKEN`. Use the HTTPS service origin and the raw bearer token for your Playwright + LiquidAI/d1-2B service. For local Worker development, put both in the ignored `.dev.vars` and use Clerk sign-in. Run `npm run build` to type-check the cloud modules and dry-run the Worker build.
+
+Only signed-in owners get the Cloud Render controls. Guest links, standalone Node, local bridges and files keep their usual preview paths. Guests can review the shared WebP and note. Cloud Render sends the public Live URL, including its query and fragment, to the service. Avoid URLs with secrets. The service does not receive your browser session, notebook credentials or Clerk token. Configure browser-worker network isolation to block private destinations at connection time, including DNS changes, redirects and subresources. SiteNote's URL checks alone cannot enforce that boundary inside Playwright.
+
+For public HTTPS on port 443, SiteNote checks the account's hostname preference and probes framing headers before opening the live iframe. Restricted hosts, manual Cloud Render selections and detected frame failures set a seven-day preference. Turning off Cloud Render returns to the live site for this view. Probe latency depends on the site and network. A slow frame can trigger fallback after 12 seconds. A cross-origin page can also appear loaded while blank or blocked. Use **Cloud Render** manually in that case.
+
+Use **Pin mode** to select an element by pointer, touch or keyboard and share a comment. The snapshot is a still of the configured URL. Use the live iframe for navigation and drawing. **Refresh** and **Retry Fresh** request a new capture. The full capture and its diagnostics stay in the room's local IndexedDB cache until replaced or cleared. The notebook shares a bounded WebP and pin metadata. Diagnostics use the service's capture-wide signal. **Show All Raw Logs** reveals the console and request lists, including third-party noise.
 
 ## Connect a coding agent
 
