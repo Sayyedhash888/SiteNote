@@ -820,7 +820,7 @@
         </div>
         <div class="account-skip">
           <a id="account-skip" class="button" href="/" aria-describedby="account-skip-warning">Continue without signing in</a>
-          <p id="account-skip-warning">Temporary sessions aren’t saved. Sign in to keep your notebook and create client links.</p>
+          <p id="account-skip-warning">Temporary Slate notebooks expire after one hour or sooner if the server restarts. Sign in to save your work.</p>
         </div>
       </div>
       <div class="account-intro">
@@ -981,7 +981,7 @@
                       <span class="ob-tag">SIGN IN</span>
                     </div>
                     <h2 class="ob-title">Welcome to SiteNote</h2>
-                    <p class="ob-lead">Sign in to sync your review notebooks, share Zephyr links, and persist annotations.</p>
+                    <p class="ob-lead">Already have notebooks? Use your original sign-in method. Separate Google and GitHub accounts keep separate libraries.</p>
                     <div id="ob-clerk-host" class="ob-clerk-host"></div>
                     <div id="ob-auth-fallback" class="ob-auth-fallback">
                       <a class="ob-pill-dark" href="/?auth=signin">Sign in with SiteNote</a>
@@ -1462,9 +1462,8 @@
           </div>
         </div>
         <div id="temporary-review-note" class="temporary-review-note" hidden>
-          <p>This temporary notebook is kept in memory and can expire.</p>
+          <p role="status"><strong>Temporary Slate · <span id="temporary-expiry">Expires in one hour</span></strong><br>Notes and snapshots disappear at expiry or if the server restarts. Finish drafts before saving.</p>
           <button id="save-temporary-notebook" class="button" type="button">Sign in to save</button>
-          <button id="dismiss-temporary-notice" class="button icon-button" type="button" aria-label="Dismiss temporary notebook notice" title="Dismiss notice"><svg aria-hidden="true"><use href="#i-close"/></svg></button>
         </div>
         <div class="preview-stage">
           <div class="preview-wrap" id="preview-wrap">
@@ -1555,7 +1554,7 @@
             </form>
             <details class="panel-help" id="preview-help">
               <summary>Preview and capture help</summary>
-              <p id="local-preview-hint">The local bridge captures the visible preview and pins notes to the page.</p>
+              <p id="local-preview-hint">The bridge supports HTTP previews. Apps that need WebSockets, JavaScript cookies or persistent browser storage may behave differently. <a href="https://github.com/Sayyedhash888/SiteNote/issues/new?template=preview.yml" target="_blank" rel="noopener noreferrer">Report a preview issue</a> without sharing private links or credentials.</p>
               <p id="direct-preview-hint" class="hint" hidden>If the site appears blank or requires sign-in, use Open site to open it in a new tab.</p>
               <p id="live-capture-hint" class="hint" hidden></p>
             </details>

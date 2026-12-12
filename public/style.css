@@ -177,10 +177,12 @@ main:has(> :is(#home, #account-screen):not([hidden])) + .entry-footer {
 .connection[data-online="true"]::before, .state-dot[data-online="true"] { background: var(--ink); border-color: var(--ink); }
 .temporary-review-note {
   position: relative; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px;
-  border-bottom: 1px solid var(--rule); padding: 8px 64px 8px 12px; color: var(--muted); font-size: .84rem;
+  border-bottom: 1px solid var(--rule); padding: 8px 12px; color: var(--muted); font-size: .84rem;
   min-height: 60px;
 }
-#dismiss-temporary-notice { position: absolute; inset: 8px 12px auto auto; width: 44px; min-height: 44px; }
+.temporary-review-note p { flex: 1 1 240px; }
+.temporary-review-note strong { color: var(--ink); }
+#save-temporary-notebook { min-height: 44px; }
 
 .home {
   width: min(1170px, 100%); margin-inline: auto;

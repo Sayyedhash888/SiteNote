@@ -371,7 +371,7 @@ export class ReviewRoomDO extends DurableObject {
       mode: session.mode,
       notes: session.notes.map(note => this.canvas.reviewNote(note)),
       role,
-      ...(this.temporary ? { temporary: true } : {}),
+      ...(this.temporary ? { temporary: true, temporaryExpiresAt: this.temporary.expiresAt } : {}),
       draftId: digest(session[role]),
       ...(session.notebook ? { notebookId: this.roomId, sessions: this.sessionHistory(), canvasEnabled: true,
         ...(role === 'owner' ? { storageBytes: this.assets.used(), rawSource: session.notebook.raw_source } : {}) } : {}),
@@ -690,7 +690,7 @@ export class ReviewRoomDO extends DurableObject {
         this.roomId ??= parts[1];
         if (temporary) {
           input.mode = 'solo';
-          this.temporary ??= { images: new Map(), sockets: new Map(), timer: setTimeout(() => this.stopTemporary(true), temporaryLifetime) };
+          this.temporary ??= { expiresAt: Date.now() + temporaryLifetime, images: new Map(), sockets: new Map(), timer: setTimeout(() => this.stopTemporary(true), temporaryLifetime) };
         }
         return json(this.store.create(input));
       }

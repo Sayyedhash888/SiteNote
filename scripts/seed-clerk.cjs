@@ -1,7 +1,7 @@
 const { createClerkClient } = require('@clerk/backend');
 
 const emails = ['hashir@sayyed', 'hashir@sayyed.dev'];
-const password = '12345678';
+const password = require('node:crypto').randomBytes(24).toString('base64url');
 
 function loadDevelopmentEnv() {
   for (const path of ['.dev.vars', '.env']) {
@@ -34,7 +34,7 @@ async function seed() {
       let created = false;
       if (!user) {
         try {
-          user = await users.createUser({ emailAddress: [email], password, skipPasswordChecks: true, skipPasswordRequirement: false });
+          user = await users.createUser({ emailAddress: [email], password });
           created = true;
         } catch (error) {
           if (error.status !== 422 || emailRejected(error)) throw error;

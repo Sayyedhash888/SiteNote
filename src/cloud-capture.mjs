@@ -84,6 +84,9 @@ export async function captureRequest(request, env, registry, mode) {
     if (data?.ok !== true || typeof data.screenshotBase64 !== 'string' || !data.screenshotBase64 ||
         ![data.pageSize?.width, data.pageSize?.height].every(n => Number.isInteger(n) && n > 0 && n <= 100000) ||
         data.pageSize.width * data.pageSize.height > 80000000) throw Error();
+    // Reject unexpected landing URLs before returning or caching the snapshot.
+    // The browser service must independently enforce network policy before connecting.
+    if (data.finalUrl !== undefined) validate(data.finalUrl, origin);
     // Do not forward debug fields, response headers or echoed credentials.
     const { ok, cacheHit, workerId, title, finalUrl, viewport, pageSize, quality, errorTriage,
       screenshotBase64, elements, consoleErrors, failedRequests } = data;
