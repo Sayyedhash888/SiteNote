@@ -155,7 +155,7 @@ function createClientReview({ preview, send, storage, saved, onUnavailable, auth
             await remember(entry, true);
             if (entry.canvas) getCanvas()?.accepted(entry.canvas, false);
             if (captureRetry?.id === entry.id) captureRetry.note = result.note;
-            saved(result.note);
+            saved(result.note, entry.id);
             pendingChanged();
             savedStatus(!!entry.body.snapshot);
             break;

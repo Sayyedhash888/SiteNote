@@ -127,6 +127,10 @@ export function trackLiveMarkup(preview, capture, changed) {
 
   return {
     visible,
+    linkNote(operationId, noteId) {
+      const entry = references.find(reference => reference.operationId === operationId);
+      if (entry) entry.noteId = noteId;
+    },
     offsets() {
       const offsets = new Map();
       for (const entry of visible()) for (const id of entry.shapes) offsets.set(id, entry.offset);
@@ -155,7 +159,7 @@ export function trackLiveMarkup(preview, capture, changed) {
       }
       if (features.length < minimumFeatures) return;
       const { strokes, textAnnotations } = body;
-      references.push({ generation: current.generation, viewport: current.viewport, strokes, textAnnotations,
+      references.push({ operationId: body.operationId, generation: current.generation, viewport: current.viewport, strokes, textAnnotations,
         local: nearbyFeatures(features, point), shapes: new Set(ops.filter(op => op.shape).map(op => op.id)),
         features, offset: 0, missed: false });
       lastCapture = performance.now();

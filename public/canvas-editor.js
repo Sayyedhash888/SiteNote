@@ -36,7 +36,7 @@ const presets = [
 ];
 
 export function createCanvasEditor({ wrap, dock, primary, preview, getRoute, getPins, onChange, browse, begin, sendLaser, canEdit, load, visualOffsets,
-  simpleOnPhone = false, hideInBrowse = () => false }) {
+  simpleOnPhone = false, hideShape = () => false }) {
   const layer = add('div', wrap, { className: 'shape-layer' });
   const savedDrawings = document.getElementById('view-saved-drawings');
   const canvas = add('canvas', layer, { className: 'shape-canvas', tabIndex: -1 });
@@ -81,7 +81,7 @@ export function createCanvasEditor({ wrap, dock, primary, preview, getRoute, get
     ...(v.pageScroll ? { pageScroll: true } : {}) });
   const point = event => { const bounds = canvas.getBoundingClientRect(); return [event.clientX - bounds.left, event.clientY - bounds.top]; };
   const percent = (p, v) => [p[0] * 100 / v.width, p[1] * 100 / v.height].map(clean);
-  const canvasShapes = () => {
+  const canvasShapes = (includeHidden = false) => {
     const map = preview.hookConnected() ? new Map(base) : new Map();
     if (tool === 'browse' && preview.isDirect() && !preview.capturedView()) {
       const viewport = preview.viewport();
@@ -98,6 +98,9 @@ export function createCanvasEditor({ wrap, dock, primary, preview, getRoute, get
     for (const [id, shape] of changes) {
       if (shape) map.set(id, shape);
       else map.delete(id);
+    }
+    if (!includeHidden) for (const [id, shape] of map) {
+      if (hideShape(shape)) map.delete(id);
     }
     return map;
   };
@@ -783,16 +786,14 @@ export function createCanvasEditor({ wrap, dock, primary, preview, getRoute, get
       if (canvas.width !== width || canvas.height !== height) { canvas.width = width; canvas.height = height; }
       ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
       ctx.clearRect(0, 0, v.width, v.height);
-      const shapes = canvasShapes(), pin = pins(v);
+      const shapes = canvasShapes(true), pin = pins(v);
       for (const shape of gesture?.preview || []) shapes.set(shape.id, shape);
       if (route !== routePath(getRoute())) return;
-      // Keep the full map for visible arrows bound to an approved drawing.
-      const included = tool === 'browse'
-        ? new Set([...shapes.values()].filter(shape => !hideInBrowse(shape)).map(shape => shape.id))
-        : undefined;
+      // Keep the full map for visible arrows bound to a resolved drawing.
+      const included = new Set([...shapes.values()].filter(shape => !hideShape(shape)).map(shape => shape.id));
       if (!hidden) paintShapes(ctx, shapes, v, id => pin[id], gesture?.erased, included);
       if (!hidden && tool === 'select') {
-        const group = handles(shapes, v);
+        const group = handles(new Map([...shapes].filter(([id]) => included.has(id))), v);
         if (group) {
           const { h } = group;
           ctx.beginPath();

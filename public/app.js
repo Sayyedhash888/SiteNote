@@ -54,7 +54,8 @@ if (key) {
 }
 let draftKey, clientReview;
 let canvasEditor, canvasModules, visualMarkup;
-let approvedCanvasMarks = new Map();
+let resolvedCanvasMarks = new Map();
+const showOnPreview = note => note.status !== "fixed" && note.status !== "approved" || preview.shownNote() === "note:" + note.id;
 let state, filter = 'all', toastTimer, createRequest;
 let guestName = '';
 try { guestName = localStorage.getItem('sitenote.guestName.v1') || ''; } catch {}
@@ -574,6 +575,7 @@ function renderNotes() {
       }
       if (!pin) return;
       if (pin.route === currentNotebookRoute() && pinMatches.has(note.id)) {
+        if (!showOnPreview(note)) preview.showNote('note:' + note.id);
         if (pin.dom?.key && preview.focusTarget({ ...pin.dom, notebookPin: true })) {
           pulsePin(note.id);
         } else pulsePin(note.id);
@@ -872,7 +874,8 @@ async function setupDrawing() {
     draftChanged: refreshAiAction,
     trackView: visualMarkup.add,
     persistent: !state.temporary,
-    saved: note => {
+    saved: (note, operationId) => {
+      if (note && operationId) visualMarkup?.linkNote(operationId, note.id);
       if (note && state && !state.notes.some(item => item.id === note.id)) render({ ...state, notes: [...state.notes, note] });
       void refreshState();
     },
@@ -897,7 +900,11 @@ async function setupDrawing() {
   const guest = state.role === 'guest';
   canvasEditor = createCanvasEditor({ wrap: $('preview-wrap'), dock: $(guest ? 'client-drawing-tools' : 'owner-drawing-tools'),
     preview, getRoute: currentNotebookRoute, visualOffsets: visualMarkup.offsets,
-    hideInBrowse: shape => !shape.pending && approvedCanvasMarks.get(shape.id) === (shape.review_version ?? shape.version),
+    hideShape: shape => {
+      const resolved = resolvedCanvasMarks.get(shape.id);
+      return !shape.pending && !!resolved && resolved.version === (shape.review_version ?? shape.version) &&
+        !resolved.notes.has(preview.shownNote());
+    },
     primary: { browse: $(guest ? 'client-browse' : 'browse'), draw: $(guest ? 'client-mark' : 'marker'),
       text: $(guest ? 'client-text' : 'text-mode') },
     simpleOnPhone: state.role === 'guest',
@@ -1625,17 +1632,19 @@ async function openPreview(url, local) {
 function render(next) {
   const previous = state;
   state = next;
-  approvedCanvasMarks = new Map();
+  resolvedCanvasMarks = new Map();
   for (const note of state.notes) {
-    if (note.status !== 'approved') continue;
+    if (note.status !== 'approved' && note.status !== 'fixed') continue;
     for (const { id, version } of note.canvasMarks || []) {
-      approvedCanvasMarks.set(id, Math.max(approvedCanvasMarks.get(id) || 0, version));
+      const mark = resolvedCanvasMarks.get(id);
+      if (!mark || version > mark.version) resolvedCanvasMarks.set(id, { version, notes: new Set(['note:' + note.id]) });
+      else if (version === mark.version) mark.notes.add('note:' + note.id);
     }
   }
-  // An open or fixed note may still refer to a drawing edited in another note.
+  // An open note can share a drawing with a resolved note.
   for (const note of state.notes) {
-    if (note.status === 'approved') continue;
-    for (const { id } of note.canvasMarks || []) approvedCanvasMarks.delete(id);
+    if (note.status === 'approved' || note.status === 'fixed') continue;
+    for (const { id } of note.canvasMarks || []) resolvedCanvasMarks.delete(id);
   }
   if (previous && state.role === 'guest') {
     const changed = state.notes.filter(note => (note.replies || []).some(reply => reply.role === 'owner' && !(previous.notes.find(item => item.id === note.id)?.replies || []).some(old => old.id === reply.id)));
@@ -1947,8 +1956,7 @@ function renderLiveDrafts() {
   const saved = (state?.notes || []).flatMap(item => {
     if (!(item.strokes?.length || item.textAnnotations?.length || item.textPosition)) return [];
     if (!preview.hookConnected() && !matchesViewport(item)) return [];
-    const fix = [...(item.history || [])].reverse().find(event => event.to === 'fixed' && !event.evidence);
-    if (item.status === 'approved' || (item.status === 'fixed' && (fix?.agent || fix?.summary))) return [];
+    if (!showOnPreview(item)) return [];
     return [{ id: 'note:' + item.id, item }];
   });
   const pending = direct ? (clientReview?.pendingNotes() || []).filter(matchesViewport).map(item => ({
@@ -2010,8 +2018,8 @@ function renderLiveDrafts() {
           ? { point: pin.point, match_state: 'reanchored', confidence: 1 } : undefined);
       if (!match?.point.every(n => n >= 0 && n <= 100)) continue;
       pinMatches.set(item.id, match);
-      // Approved pins remain available from Review notes, not the live overlay.
-      if (item.status === 'approved') continue;
+      // Keep resolved pins locatable without painting them by default.
+      if (!showOnPreview(item)) continue;
       const control = node('button', 'markup-badge', '#' + (state.notes.indexOf(item) + 1));
       control.type = 'button';
       control.dataset.livePin = item.id;
@@ -2066,7 +2074,8 @@ function renderLiveDrafts() {
     }
   }
   let offscreen = false;
-  for (const { strokes: originalStrokes, textAnnotations, offset } of visualMarkup?.visible() || []) {
+  for (const { noteId, strokes: originalStrokes, textAnnotations, offset } of visualMarkup?.visible() || []) {
+    if (noteId && !state?.notes.some(note => note.id === noteId && showOnPreview(note))) continue;
     const shift = ([x, y]) => [x, y + offset];
     const strokes = originalStrokes.map(mark => ({ ...mark, points: mark.points.map(shift) }));
     const labels = (textAnnotations || []).map(mark => ({ ...mark, position: shift(mark.position), alignment: mark.position }));
