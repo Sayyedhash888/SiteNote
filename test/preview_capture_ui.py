@@ -334,6 +334,53 @@ class BrowserCapture(unittest.TestCase):
     def test_owned_slate_desktop(self):
         self.verify(True, mobile=False)
 
+    def test_local_canvas_guest_and_owner(self):
+        index = self.local_bridge(False)
+        Image.new("RGB", (16, 16), "#1746b8").save(index.parent / "tile.png")
+        index.write_text(FIXTURE.replace('background:#1746b8;', 'background:black;position:relative;')
+                         .replace('</article>', """<canvas width="400" height="420"
+            style="position:absolute;inset:0;width:100%;height:100%"></canvas></article>
+            <script>
+              const tile = new Image();
+              tile.onload = () => {
+                document.querySelector('canvas').getContext('2d').drawImage(tile,0,0,400,420);
+                document.body.dataset.drawn = 'yes';
+              };
+              tile.src = '/tile.png';
+            </script>"""), encoding="utf-8")
+        # Simulate a phone that silently emits PNG for WebP and lacks bitmap decoding.
+        self.phone.add_init_script("""const encode = HTMLCanvasElement.prototype.toBlob;
+          HTMLCanvasElement.prototype.toBlob = function(cb,type,q) {
+            return encode.call(this, cb, type === 'image/webp' ? 'image/png' : type, q);
+          };
+          if (self === top) window.createImageBitmap = undefined;""")
+        self.open(self.phone, None, "guest")
+        frame = self.phone.frame_locator("#preview")
+        expect(frame.locator("body")).to_have_attribute("data-drawn", "yes")
+        note = self.mark_and_save(self.phone, True, True)
+        self.check_image("before", note, True)
+        owner = self.new_page(False)
+        self.open(owner, None)
+        game = owner.frame_locator("#preview")
+        expect(game.locator("body")).to_have_attribute("data-drawn", "yes")
+        game.locator("body").evaluate("() => window.scrollTo(0, 180)")
+        self.wait_scroll(owner, 180)
+        if not owner.get_by_role("button", name="Mark fixed").is_visible():
+            owner.locator("#toggle-notes").click()
+        owner.get_by_role("button", name="Mark fixed").click()
+        owner.locator("#capture-preview-button").click()
+        owner.locator("#confirm-crop").check()
+        with owner.expect_response(lambda r: r.request.method == "POST" and r.url.endswith("/notes/" + note["id"])) as saved:
+            owner.locator("#confirm-action").click()
+        self.assertTrue(saved.value.ok)
+        after = saved.value.json()["note"]["after"]
+        response = self.phone.request.get(self.origin + "/api/rooms/" + self.room["notebook_id"] +
+            "/snapshots/" + after["id"], headers={"Authorization": "Bearer " + self.room["guest"]})
+        pic = Image.open(io.BytesIO(response.body()))
+        self.assertEqual(pic.format, "WEBP")
+        r, _, b = pic.convert("RGB").getpixel((pic.width // 2, pic.height // 4))
+        self.assertGreater(b - r, 100)
+
     def test_local_zephyr_mobile(self):
         self.verify(False, local=True)
 

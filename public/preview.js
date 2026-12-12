@@ -73,10 +73,25 @@ function createPreview({ changed, moved, resized, notify, health, editingText, l
       };
       // Cold renders of long pages can take longer than a relay asset fetch.
       const timer = setTimeout(() => finish(null), 12000);
-      function receive(event) {
+      async function receive(event) {
         if (event.source !== frame.contentWindow || event.origin !== origin ||
             event.data?.type !== resultType || event.data.id !== id) return;
-        const image = event.data.image;
+        let image = event.data.image;
+        if (relayed && image?.pixels instanceof ImageData) {
+          const { pixels } = image;
+          if (Math.max(pixels.width, pixels.height) > 1920) return finish(null);
+          window.removeEventListener('message', receive);
+          try {
+            const { encodeSnapshot, webpDataUrl } = await import('./snapshot-encoding.js');
+            const surface = document.createElement('canvas');
+            surface.width = pixels.width;
+            surface.height = pixels.height;
+            surface.getContext('2d').putImageData(pixels, 0, 0);
+            const result = await encodeSnapshot(surface, { x: 0, y: 0, width: pixels.width, height: pixels.height },
+              managed ? 'live' : 'live-legacy');
+            image = { url: await webpDataUrl(result.blob), width: result.width, height: result.height };
+          } catch { return finish(null); }
+        }
         finish(image && typeof image.url === 'string' && image.url.length <= (managed ? 699080 : 163863) &&
           /^data:image\/webp;base64,[A-Za-z0-9+/]+={0,2}$/.test(image.url) &&
           Number.isInteger(image.width) && Number.isInteger(image.height) &&

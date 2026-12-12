@@ -84,8 +84,26 @@ if (typeof window !== 'undefined') (() => {
         ? value.replace(/(^|,\s*)((?:\/(?!\/)|https?:\/\/)[^\s,]+)/gi, (_, start, url) => start + rebase(url))
         : value;
     }
-    function rebaseAttribute(name, value, keepRelative = false) {
-      return name === 'srcset' ? rebaseSrcset(value) : rebase(value, keepRelative);
+    // A sandbox has an opaque origin even for its own relay assets. Ask the
+    // relay for anonymous CORS before an image can taint a game's canvas.
+    const automaticCors = new WeakSet();
+    function rebaseAttribute(name, value, keepRelative = false, element) {
+      if (name === 'srcset') return rebaseSrcset(value);
+      const next = rebase(value, keepRelative);
+      if (name === 'src' && element instanceof HTMLImageElement) {
+        let local = false;
+        try {
+          const url = new URL(next, document.baseURI);
+          local = url.origin === proxyOrigin && url.pathname.startsWith(prefix + '/');
+        } catch {}
+        if (local && !element.hasAttribute('crossorigin') && !element.hasAttribute('srcset')) {
+          element.crossOrigin = 'anonymous';
+          automaticCors.add(element);
+        } else if (!local && automaticCors.delete(element) && element.crossOrigin === 'anonymous') {
+          element.removeAttribute('crossorigin');
+        }
+      }
+      return next;
     }
     // Dynamic DOM updates, links, forms, and media can assign root-relative URLs after load.
     for (const [prototype, attributes, keepRelative] of [
@@ -108,7 +126,7 @@ if (typeof window !== 'undefined') (() => {
         if (!descriptor?.set) continue;
         Object.defineProperty(prototype, name, {
           ...descriptor,
-          set(value) { descriptor.set.call(this, rebaseAttribute(name.toLowerCase(), value, keepRelative)); }
+          set(value) { descriptor.set.call(this, rebaseAttribute(name.toLowerCase(), value, keepRelative, this)); }
         });
       }
     }
@@ -118,7 +136,7 @@ if (typeof window !== 'undefined') (() => {
       if (/^(IMG|SOURCE|VIDEO|AUDIO|A|AREA|FORM|BUTTON|INPUT|SCRIPT|LINK|IFRAME|BASE)$/.test(this.tagName) &&
           /^(src|srcset|poster|href|action|formaction|data)$/.test(attribute)) {
         const keepRel = /^(A|AREA|FORM|BUTTON|INPUT|BASE)$/.test(this.tagName);
-        value = rebaseAttribute(attribute, value, keepRel);
+        value = rebaseAttribute(attribute, value, keepRel, this);
       }
       return setAttribute.call(this, name, value);
     };
@@ -434,11 +452,12 @@ if (typeof window !== 'undefined') (() => {
       const { id, point } = event.data;
       const kind = event.data.kind === 'context' ? 'context' : 'legacy';
       loadSnapshot()
-        .then(module => module.viewportSnapshot(undefined, { preserveScroll: watchScroll && event.data.preserve === true,
+        .then(module => module.viewportSnapshot(undefined, { transferPixels: true, preserveScroll: watchScroll && event.data.preserve === true,
           kind, point: kind === 'context' && Array.isArray(point) && point.length === 2 &&
             point.every(n => Number.isFinite(n) && n >= 0 && n <= 100) ? point : undefined }))
         .catch(() => null)
-        .then(image => parentWindow.postMessage({ type: 'scopeshield:snapshot-result', id, image }, event.origin));
+        .then(image => parentWindow.postMessage({ type: 'scopeshield:snapshot-result', id, image }, event.origin,
+          image?.pixels ? [image.pixels.data.buffer] : []));
       return;
     }
     if (event.data.type === 'scopeshield:scroll-now') { if (watchScroll) reportScroll(); return; }

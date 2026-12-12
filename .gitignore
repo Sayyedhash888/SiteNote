@@ -8,6 +8,7 @@ data.json.snapshots/
 /.wrangler/
 /src/bundles/
 /public/clerk.bundle.js
+/public/webp-encoder.bundle.js
 /.env*
 !/.env.example
 /.dev.vars*

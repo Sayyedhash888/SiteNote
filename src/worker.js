@@ -271,6 +271,12 @@ async function fetchWorker(request, env) {
       /^\/(api|preview|relay|_create|_temporary)(\/|$)/.test(path)) return notFound();
 
   if (request.method === 'GET' || request.method === 'HEAD') {
+    if (path === '/webp-encoder.js') {
+      const encoder = await env.ASSETS.fetch(new URL('/webp-encoder.bundle.js', url));
+      return reply(request.method === 'HEAD' ? null : encoder.body, encoder.status, {
+        ...javascript, 'Content-Security-Policy': "default-src 'none'; script-src 'wasm-unsafe-eval'"
+      });
+    }
     if (path === '/bridge.js') return reply(request.method === 'HEAD' ? null : bridge, 200, javascript);
     if (path === '/sitenote-widget.js') return reply(request.method === 'HEAD' ? null : widget, 200, javascript);
   }
