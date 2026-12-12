@@ -45,7 +45,7 @@ function enablePreviewCapture(notebookOrigin) {
     if (event.source !== window.parent || event.origin !== notebookOrigin) return;
     const { type, id, kind, point } = event.data || {};
     if (type === 'sitenote:preview-capture-probe') {
-      event.source.postMessage({ type: 'sitenote:preview-capture-ready' }, notebookOrigin);
+      event.source.postMessage({ type: 'sitenote:preview-capture-ready', generation: event.data.generation }, notebookOrigin);
       if (Number.isSafeInteger(event.data.generation)) {
         generation = event.data.generation;
         reportView();
@@ -65,6 +65,9 @@ function enablePreviewCapture(notebookOrigin) {
     }
     event.source.postMessage({ type: 'sitenote:preview-snapshot-result', id, image }, notebookOrigin);
   });
+  // Hydrated and deferred integrations may start after the iframe load probe.
+  // Announce availability only to the configured notebook; wait for its probe.
+  window.parent.postMessage({ type: 'sitenote:preview-capture-available' }, notebookOrigin);
 }
 
 function mount() {

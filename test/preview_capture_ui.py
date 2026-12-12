@@ -1,0 +1,291 @@
+"""Saved evidence in desktop/mobile Chromium, using a disposable Worker only.
+
+Run from the repository root with a local Wrangler dev server, DISABLE_AUTH=true
+and SITENOTE_TEST_ORIGIN=http://127.0.0.1:<port>. Requires Playwright + Pillow.
+The local source runs through the actual bridge. The public source is mocked
+only at the HTTPS site boundary; its script is the Worker's own widget bundle.
+No screen sharing or external site access is used.
+"""
+from functools import partial
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+import io
+import os
+from pathlib import Path
+import secrets
+import subprocess
+import tempfile
+from threading import Thread
+import unittest
+from uuid import uuid4
+
+from PIL import Image
+from playwright.sync_api import expect, sync_playwright
+
+
+TARGET = "https://preview.example.org/phone-check/"
+FIXTURE = """<!doctype html><html><head><meta name="viewport" content="width=device-width"></head>
+<body style="margin:0;min-height:300vh;background:#f7f5f0"><div style="height:220px"></div>
+<article style="height:420px;background:#1746b8;color:white"><h1 style="margin:0">Phone review</h1>
+</article></body></html>"""
+
+
+class BrowserCapture(unittest.TestCase):
+    def setUp(self):
+        self.origin = os.getenv("SITENOTE_TEST_ORIGIN", "http://127.0.0.1:8787")
+        self.assertRegex(self.origin, r"^http://127\.0\.0\.1:[0-9]+$")
+        self.browser = self.enterContext(sync_playwright()).chromium.launch(
+            executable_path=os.getenv("SITENOTE_TEST_CHROMIUM"))
+        self.addCleanup(self.browser.close)
+        self.phone = self.new_page()
+        self.script = self.origin + "/sitenote-widget.js"
+
+    def new_page(self, mobile=True):
+        viewport = {"width": 436, "height": 848} if mobile else {"width": 1200, "height": 880}
+        page = self.browser.new_page(viewport=viewport, device_scale_factor=2 if mobile else 1,
+                                     has_touch=mobile, is_mobile=mobile)
+        page.set_default_timeout(8000)
+        page.add_init_script("""Object.defineProperty(navigator.mediaDevices,'getDisplayMedia',{value:undefined});
+            addEventListener('message',e => {
+              if(e.data?.type === 'sitenote:preview-view') window.reportedY = e.data.y;
+              if(e.data?.type === 'sitenote:scroll') window.reportedY = e.data.scrollY;
+            })""")
+        return page
+
+    def create(self, solo, port=None):
+        response = self.phone.request.post(self.origin + "/api/notebooks/open-or-create",
+               headers={"Authorization": "Bearer sn_dev_" + secrets.token_urlsafe(32), "Idempotency-Key": str(uuid4())},
+               data={"project_name":"Disposable browser check","mode":"flight_deck" if solo else "client_review",
+                     "preview_source":"localhost" if port else "live_url","raw_source":str(port) if port else TARGET})
+        self.assertTrue(response.ok)
+        self.room = response.json()
+
+    def open(self, page, html, role="owner"):
+        if html:
+            response = page.request.get(self.script)
+            page.route(self.script, lambda route: route.fulfill(response=response))
+            page.route(TARGET, lambda route: route.fulfill(content_type="text/html", body=html))
+        page.goto(self.origin + ("/r/" if role == "guest" else "/owner/") + self.room[role], wait_until="networkidle")
+        expect(page.frame_locator("#preview").get_by_role("heading", name="Phone review")).to_be_visible()
+        self.assertFalse(page.evaluate("!!navigator.mediaDevices.getDisplayMedia"))
+
+    def test_opt_in_helper_loaded_after_iframe_is_ready(self):
+        self.create(True)
+        self.open(self.phone, '<body style="background:#1746b8"><h1>Phone review</h1></body>')
+        expect(self.phone.locator("#live-capture-hint")).to_contain_text("cannot take a page snapshot")
+        # A script loaded by the page itself after the initial load event misses a one-shot probe.
+        self.phone.frame_locator("#preview").locator("body").evaluate("""(body, src) => new Promise((resolve,reject) => {
+          const script = document.createElement('script');
+          script.src = src; script.dataset.previewCapture = ''; script.onload = () => resolve(); script.onerror = reject;
+          body.append(script);
+        })""", self.script)
+        expect(self.phone.locator("#live-capture-hint")).to_contain_text("Page capture is connected",timeout=2400)
+        self.wait_scroll(self.phone, 0)
+
+    def authorized_page(self):
+        script = f'<script src="{self.script}" data-preview-capture defer></script>'
+        return FIXTURE.replace("</head>", script + "</head>")
+
+    def wait_scroll(self, page, y):
+        for _ in range(80):
+            if page.evaluate("() => window.reportedY") == y:
+                return
+            page.wait_for_timeout(50)
+        self.fail("Preview did not report expected scroll")
+
+    def mark_and_save(self, phone, guest, mobile):
+        self.wait_scroll(phone, 0)
+        frame = phone.frame_locator("#preview")
+        frame.locator("body").evaluate("() => window.scrollTo(0, 180)")
+        self.wait_scroll(phone, 180)
+        if not mobile:
+            phone.locator("[data-tool=draw]").click()
+            box = phone.locator(".shape-canvas").bounding_box()
+            phone.mouse.move(box["x"] + 80, box["y"] + 150)
+            phone.mouse.down()
+            phone.mouse.move(box["x"] + 175, box["y"] + 180, steps=10)
+            phone.mouse.up()
+            phone.locator("[data-tool=text]").click()
+            phone.locator(".shape-canvas").click(position={"x": 170, "y": 240})
+            phone.get_by_role("textbox", name="Drawing text").fill("Change this card")
+            with phone.expect_response(lambda r: r.request.method == "POST" and r.url.endswith("/notes")) as saved:
+                phone.locator("[data-tool=browse]").click()
+            self.assertTrue(saved.value.ok)
+            return saved.value.json()["note"]
+        phone.locator("#client-mark" if guest else "#marker").tap()
+        box = phone.locator(".shape-canvas").bounding_box()
+        cdp = phone.context.new_cdp_session(phone)
+        for kind, points in (("touchStart", [(80, 150)]), ("touchMove", [(120, 185)]),
+                             ("touchMove", [(175, 160)]), ("touchEnd", [])):
+            cdp.send("Input.dispatchTouchEvent", {"type": kind, "touchPoints": [
+                {"x": box["x"] + x, "y": box["y"] + y} for x, y in points]})
+        expect(phone.locator("#client-batch")).to_have_attribute("data-phase", "MARKUP_DIRTY")
+        if guest:
+            phone.locator("#client-text").click()
+            expect(phone.locator("#client-text")).to_have_attribute("aria-pressed", "true")
+            phone.locator("#place-text").tap(position={"x": 170, "y": 240})
+            editor = phone.get_by_role("textbox", name="Canvas text")
+            editor.fill("Change this card")
+            editor.press("Enter")
+        with phone.expect_response(lambda r: r.request.method == "POST" and r.url.endswith("/notes")) as saved:
+            phone.locator("#client-batch-share").click()
+        self.assertTrue(saved.value.ok)
+        note = saved.value.json()["note"]
+        self.assertTrue(note["canvasComposited"])
+        if guest:
+            self.assertEqual(note["text"], "Change this card")
+        self.assertGreater(note["before"]["bytes"], 0)
+        self.assertEqual(note["pin"]["scroll"]["y"], 180)
+        return note
+
+    def check_image(self, field, note, guest):
+        key = self.room["guest" if guest else "owner"]
+        meta = note[field]
+        url = self.origin + "/api/rooms/" + self.room["notebook_id"] + "/snapshots/" + meta["id"]
+        response = self.phone.request.get(url, headers={"Authorization": "Bearer " + key})
+        self.assertTrue(response.ok)
+        pic = Image.open(io.BytesIO(response.body())).convert("RGB")
+        self.assertEqual(pic.size, (meta["width"], meta["height"]))
+        r, _, b = pic.getpixel((int(pic.width*.82), int(pic.height*.25)))
+        self.assertGreater(b - r if field == "before" else r - b, 100)
+        scale = pic.width / meta["viewport"]["width"]
+        # A fresh render at scroll=0 would put the card at y=220, not y=40.
+        # The original page margin must still be visible over the scrolled card.
+        self.assertGreater(min(pic.getpixel((int(pic.width*.82), round(12*scale)))), 210)
+        r, _, b = pic.getpixel((int(pic.width*.82), round(76*scale)))
+        self.assertGreater(b - r if field == "before" else r - b, 100)
+        if field == "before":
+            # The gesture crosses an otherwise solid blue area. Check for the
+            # composited ink/outline, not just JSON metadata or a page reload.
+            ink = pic.crop(tuple(round(x*scale) for x in (70, 142, 188, 193)))
+            self.assertTrue(any(max(rgb) < 90 or min(rgb) > 195 for _, rgb in ink.getcolors(ink.width * ink.height)))
+
+    def local_bridge(self, solo):
+        directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        page = directory / "index.html"
+        page.write_text(FIXTURE, encoding="utf-8")
+        upstream = self.enterContext(ThreadingHTTPServer(("127.0.0.1", 0),
+                    partial(SimpleHTTPRequestHandler, directory=directory)))
+        thread = Thread(target=upstream.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(thread.join)
+        self.addCleanup(upstream.shutdown)
+        self.create(solo, upstream.server_port)
+        bridge = subprocess.Popen(["node", "public/bridge.js", str(upstream.server_port),
+                                   self.room["owner"], self.origin], stdout=subprocess.PIPE, text=True)
+        def stop():
+            bridge.terminate()
+            try:
+                bridge.wait(2)
+            except subprocess.TimeoutExpired:
+                bridge.kill()
+                bridge.wait()
+            bridge.stdout.close()
+        self.addCleanup(stop)
+        self.assertIn("Preview connected", bridge.stdout.readline())
+        return page
+
+    def verify(self, solo, local=False, mobile=True):
+        if local:
+            index = self.local_bridge(solo)
+            html = None
+        else:
+            self.create(solo)
+            html = self.authorized_page()
+        client = self.phone if mobile else self.new_page(False)
+        self.open(client, html, "owner" if solo else "guest")
+        frame = client.locator("#preview")
+        if local:
+            # Only SiteNote's first-party relay URL is hosted at the notebook
+            # origin. Its sandbox still isolates the preview's document.
+            self.assertTrue(frame.evaluate("f => new URL(f.src).origin === location.origin && "
+                                           "new URL(f.src).pathname.startsWith('/preview/') && "
+                                           "!f.sandbox.contains('allow-same-origin') && !f.contentDocument"))
+        else:
+            self.assertTrue(frame.evaluate("f => new URL(f.src).origin !== location.origin && !f.contentDocument"))
+        before = self.mark_and_save(client, not solo, mobile)
+        self.assertEqual(before["pin"]["scroll"]["y"], 180)
+        self.assertGreater(before["before"]["bytes"], 0)
+        self.check_image("before", before, not solo)
+        if local:
+            index.write_text(index.read_text().replace("#1746b8", "#ae191e"))
+        owner = self.new_page(mobile)
+        self.open(owner, html and html.replace("#1746b8", "#ae191e"))
+        self.wait_scroll(owner, 0)
+        if not owner.get_by_role("button", name="Mark fixed").is_visible():
+            owner.locator("#toggle-notes").click()
+        expect(owner.get_by_role("button", name="Mark fixed")).to_be_visible()
+        # Client and developer layouts reserve different space. Match the saved
+        # pane, including the desktop notes sidebar, before marking fixed.
+        for _ in range(0 if solo and not mobile else 4):
+            box = owner.locator("#preview").bounding_box()
+            dx = before["viewport"]["width"] - round(box["width"])
+            dy = before["viewport"]["height"] - round(box["height"])
+            if not dx and not dy:
+                break
+            owner.set_viewport_size({"width": owner.viewport_size["width"] + dx,
+                                     "height": owner.viewport_size["height"] + dy})
+        owner.frame_locator("#preview").locator("body").evaluate("() => window.scrollTo(0, 180)")
+        self.wait_scroll(owner, 180)
+        owner.get_by_role("button", name="Mark fixed").click()
+        if solo and not mobile:
+            pane = owner.locator("#preview").bounding_box()
+            self.assertEqual(round(pane["width"]), before["viewport"]["width"])
+            self.assertEqual(round(pane["height"]), before["viewport"]["height"])
+        owner.locator("#capture-preview-button").click()
+        owner.locator("#confirm-crop").check()
+        with owner.expect_response(lambda r: r.request.method == "POST" and r.url.endswith("/notes/" + before["id"])) as saved:
+            owner.locator("#confirm-action").click()
+        self.assertTrue(saved.value.ok)
+        note = saved.value.json()["note"]
+        self.assertEqual(note["before"]["id"], before["before"]["id"])
+        self.assertEqual(note["status"], "fixed")
+        self.assertEqual(note["role"], "owner" if solo else "guest")
+        self.assertEqual(note["after"]["viewport"], note["before"]["viewport"])
+        self.check_image("after", note, not solo)
+        fresh = self.new_page(mobile)
+        self.open(fresh, html, "owner" if solo else "guest")
+        if not fresh.get_by_role("button", name="Compare snapshots").is_visible():
+            fresh.locator("#toggle-notes" if solo else "#client-notes").click()
+        fresh.get_by_role("button", name="Compare snapshots").click()
+        images = fresh.locator("#compare-body img")
+        expect(images).to_have_count(2)
+        self.assertTrue(images.evaluate_all("async imgs => {await Promise.all(imgs.map(img=>img.decode()));return imgs.every(img=>img.naturalWidth>0)}"))
+
+    def test_owned_zephyr_guest_before_and_owner_after(self):
+        self.verify(False)
+
+    def test_owned_slate_before_and_after(self):
+        self.verify(True)
+
+    def test_local_slate_mobile(self):
+        self.verify(True, local=True)
+
+    def test_local_slate_desktop(self):
+        self.verify(True, local=True, mobile=False)
+
+    def test_owned_slate_desktop(self):
+        self.verify(True, mobile=False)
+
+    def test_local_zephyr_mobile(self):
+        self.verify(False, local=True)
+
+    def test_local_zephyr_desktop(self):
+        self.verify(False, local=True, mobile=False)
+
+    def test_owned_zephyr_desktop(self):
+        self.verify(False, mobile=False)
+
+    def test_ordinary_framed_desktop_without_tab_permission(self):
+        self.create(False)
+        page = self.new_page(False)
+        self.open(page, "<h1>Phone review</h1><p>Ordinary preview.</p>", "guest")
+        self.assertTrue(page.locator("#preview").evaluate("frame => frame.contentDocument === null"))
+        page.locator("[data-tool=text]").click()
+        page.locator(".shape-canvas").click(position={"x": 170, "y": 240})
+        page.get_by_role("textbox", name="Drawing text").fill("Desktop URL")
+        with page.expect_response(lambda r: r.request.method == "POST" and r.url.endswith("/notes")) as saved:
+            page.locator("[data-tool=browse]").click()
+        self.assertTrue(saved.value.ok)
+        note = saved.value.json()["note"]
+        self.assertEqual(note["text"], "Desktop URL")
+        self.assertFalse(note.get("before"))

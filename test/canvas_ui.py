@@ -135,6 +135,43 @@ class CanvasReviewTest(unittest.TestCase):
         self.assertFalse(painted(95, 130, 100, 40), "marker appeared on an unrelated page")
         self.assertFalse(painted(220, 190, 160, 45), "text appeared on an unrelated page")
 
+    def test_live_url_phone_text_stays_visible_above_the_keyboard_and_draft_controls(self):
+        self.notebook("live_url")
+        phone = self.browser.new_page(viewport={"width": 390, "height": 780}, has_touch=True, is_mobile=True)
+        phone.route("https://example.com/example", lambda route: route.fulfill(
+            content_type="text/html", body="<h1>Canvas preview fixture</h1>"))
+        phone.add_init_script("Object.defineProperty(navigator.mediaDevices, 'getDisplayMedia', {value: undefined})")
+        self.open_party("guest", phone)
+        phone.locator("#client-text").tap()
+        phone.locator("#place-text").tap(position={"x": 175, "y": 240})
+        editor = phone.get_by_role("textbox", name="Canvas text")
+        expect(editor).to_be_focused()
+        # Chromium emulation does not open an OS keyboard. Simulate Android's
+        # smaller visual viewport with its layout viewport left unchanged.
+        phone.evaluate('''() => {
+            Object.defineProperty(visualViewport, 'height', { value: 510, configurable: true });
+            visualViewport.dispatchEvent(new Event('resize'));
+        }''')
+        phone.keyboard.insert_text("Visible draft")
+        expect(editor).to_have_value("Visible draft")
+        expect(editor).to_be_focused()
+        editor_box = editor.bounding_box()
+        self.assertGreaterEqual(editor_box["x"], 0)
+        self.assertLessEqual(editor_box["x"] + editor_box["width"], 390)
+        self.assertLessEqual(editor_box["y"] + editor_box["height"],
+                             phone.locator("#client-batch").bounding_box()["y"])
+        self.assertTrue(editor.evaluate('''el => {
+            const r = el.getBoundingClientRect();
+            return document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2) === el;
+        }'''))
+        editor.press("Enter")
+        phone.evaluate("delete visualViewport.height; visualViewport.dispatchEvent(new Event('resize'))")
+        phone.locator("#client-batch-share").tap()
+        expect(phone.locator("#client-notes-count")).to_have_text("1")
+        note, = self.notes()
+        self.assertEqual(note["text"], "Visible draft")
+        self.assertIsNone(note.get("before"))
+
     def test_live_url_phone_marks_follow_document_scroll_with_widget(self):
         self.notebook("live_url")
         page = self.browser.new_page(viewport={"width": 390, "height": 750}, has_touch=True)
@@ -420,6 +457,41 @@ class CanvasReviewTest(unittest.TestCase):
                .get_by_role("img", name="Drawing saved with this note")).to_be_visible()
         self.assertEqual(self.errors, [])
 
+    def test_mobile_guest_plain_url_warns_in_draft_and_keeps_mark_and_text(self):
+        self.notebook("live_url")
+        phone = self.browser.new_page(viewport={"width": 436, "height": 848}, has_touch=True, is_mobile=True)
+        self.addCleanup(phone.close)
+        phone.add_init_script("Object.defineProperty(navigator.mediaDevices,'getDisplayMedia',{value:undefined})")
+        phone.route("https://example.com/example", lambda route: route.fulfill(
+            content_type="text/html", body="<h1>Canvas preview fixture</h1>"))
+        self.open_party("guest", phone)
+        self.assertTrue(phone.locator("#preview").evaluate("f => f.contentDocument === null"))
+        phone.locator("#client-mark").tap()
+        box = phone.locator("#preview").bounding_box()
+        cdp = phone.context.new_cdp_session(phone)
+        for kind, points in (("touchStart", [(80, 95)]), ("touchMove", [(170, 115)]),
+                             ("touchMove", [(80, 135)]), ("touchEnd", [])):
+            cdp.send("Input.dispatchTouchEvent", {"type": kind, "touchPoints": [
+                {"x": box["x"] + x, "y": box["y"] + y} for x, y in points]})
+        expect(phone.locator("#client-batch")).to_have_attribute("data-phase", "MARKUP_DIRTY")
+        phone.locator("#client-text").click()
+        phone.locator("#place-text").tap(position={"x": 115, "y": 190})
+        phone.get_by_role("textbox", name="Canvas text").fill("Naah")
+        expect(phone.locator("#client-batch-message")).to_contain_text("No snapshot")
+        self.assertEqual(phone.locator("#preview").bounding_box(), box)
+        phone.locator("#client-batch-share").tap()
+        expect(phone.locator("#client-notes-count")).to_have_text("1")
+        note, = self.notes()
+        self.assertIsNone(note.get("before"))
+        self.assertTrue(note["strokes"])
+        self.assertEqual(note["textAnnotations"][0]["text"], "Naah")
+        phone.reload(wait_until="networkidle")
+        phone.locator("#client-notes").tap()
+        phone.get_by_role("button", name="View markup").tap()
+        dialog = phone.get_by_role("dialog", name="Saved markup")
+        expect(dialog.get_by_text("No snapshot was saved for this view.")).to_be_visible()
+        expect(dialog.locator(".snapshot-text")).to_have_text("Naah")
+
     def test_mobile_slate_plain_url_keeps_sketch_without_offering_impossible_capture(self):
         self.notebook("live_url", "flight_deck")
         phone = self.browser.new_page(viewport={"width": 390, "height": 780}, has_touch=True, is_mobile=True)
@@ -436,6 +508,7 @@ class CanvasReviewTest(unittest.TestCase):
                              ("touchMove", [(145, 130)]), ("touchEnd", [])):
             cdp.send("Input.dispatchTouchEvent", {"type": kind, "touchPoints": [
                 {"x": box["x"] + x, "y": box["y"] + y} for x, y in points]})
+        expect(phone.locator("#client-batch-message")).to_contain_text("No snapshot")
         # Chromium can suppress a synthesized tap immediately after a CDP drag.
         expect(phone.locator("#client-batch-share")).to_be_visible()
         phone.wait_for_timeout(500)

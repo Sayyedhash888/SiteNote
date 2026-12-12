@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.9 - 2026-12-12
+
+- Verify Before/After capture through Local Bridge, approved capture-enabled previews, and supported desktop tab sharing.
+- Reconnect an approved page capture helper that loads after the preview. Keep phone draft text visible above the keyboard.
+- Plain cross-origin phone previews can still save and reopen pins and markup. Show **Draft · No snapshot** before sharing when the browser cannot capture the page.
+
 ## 0.4.6 - 2026-12-04
 
 - Live URL marks follow the matching content in Browse during a supported tab share. If SiteNote cannot match the first marked view after sharing starts, it keeps that view visible until you choose **Browse** again.

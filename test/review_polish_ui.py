@@ -122,6 +122,7 @@ class ReviewPolishTests(unittest.TestCase):
         self.assertGreaterEqual(guest_status.bounding_box()["y"], before["y"] + before["height"])
         self.draw_guest_mark(guest)
         expect(guest_status).to_be_hidden()
+        expect(guest.locator("#client-batch-message")).to_have_text("Draft · No snapshot")
         expect(guest.locator("#client-batch-share")).to_be_visible()
         self.assertEqual(stage.bounding_box(), before)
         guest.wait_for_timeout(500)

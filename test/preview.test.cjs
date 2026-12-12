@@ -4,6 +4,17 @@ const { buildSync } = require('esbuild');
 const { runInNewContext } = require('node:vm');
 const { readFileSync } = require('node:fs');
 
+test('direct Live URLs cannot target the notebook host; a local bridge is a separate source', () => {
+  const { creationInput } = require('../review-input');
+  const host = 'notebook.example.org';
+  const direct = raw_source => creationInput({ name: 'Review', preview_source: 'live_url', raw_source }, host);
+  for (const path of ['/', '/r/disposable', '/owner/disposable', '/preview/disposable/']) {
+    assert.throws(() => direct('https://' + host + path), /public HTTPS preview URL/);
+  }
+  assert.equal(direct('https://preview.example.org/').source, 'url');
+  assert.equal(creationInput({ name: 'Review', preview_source: 'localhost', raw_source: '3000' }, host).source, 'local');
+});
+
 test('anchor projection scales around the live element point when the viewport halves', () => {
   const { text } = buildSync({ entryPoints: ['public/preview-hook.js'], bundle: true, format: 'cjs', write: false }).outputFiles[0];
   const module = { exports: {} };

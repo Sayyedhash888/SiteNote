@@ -21,6 +21,15 @@ Open [localhost:3000](http://localhost:3000). To develop against the Cloudflare 
 
 Keep the developer URL private and use **Invite client → Copy client link** for reviewers. For reviews across devices or networks, use a SiteNote deployment that reviewers can reach over HTTPS. [Product guide](PRODUCT.md)
 
+### Which previews can save a snapshot?
+
+- **Localhost and files:** Keep the Local Bridge connected. SiteNote serves the preview on its own host under `/preview/`, but the sandbox isolates the document. The bridge’s capture hook renders the marked view on a phone or desktop; it does not share your screen.
+- **Authorized Live URL:** A public staging page you control can [opt in to iframe capture](PRODUCT.md#review-on-your-staging-site). The helper can connect even if it loads after the iframe. The rendered image comes from that page’s current viewport, not from reopening the URL on a server.
+- **Ordinary cross-origin Live URL:** Allowing an iframe does not grant access to its pixels. On a supported desktop browser, select **This Tab** when prompted. Without tab capture or a connected helper, including on phones without screen sharing, you can still share, pin and reopen markup. **Draft · No snapshot** means no page image will accompany that note. A saved drawing alone is not a screenshot.
+- **Direct links back to the SiteNote host:** Notebook creation rejects its own host as a Live URL. A first-party bridge preview is not permission to embed the SiteNote app, a private notebook, or an arbitrary same-host URL.
+
+For an accurate comparison, return to the same scroll position and preview size before **Mark fixed**, check the displayed after image and confirm it. DOM-based capture omits private fields and nested frames; unsupported media or cross-origin resources can render differently.
+
 ### Run the local bridge
 
 1. Open **Show bridge setup** in the developer review. You can also use **Settings → Preview & Local Bridge**.
