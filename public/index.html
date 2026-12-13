@@ -1908,6 +1908,18 @@
       <form method="dialog" class="dialog-actions"><button class="button">Close</button></form>
     </div>
   </dialog>
+  <dialog id="cloud-confirm" aria-labelledby="cloud-confirm-title">
+    <form class="dialog-card" method="dialog">
+      <h2 id="cloud-confirm-title">Check the Cloud Render snapshot</h2>
+      <p id="cloud-reason"></p>
+      <p>This is a fresh view of the room URL. Check that the page and scroll position match your marks.</p>
+      <img alt="Cloud Render preview">
+      <div class="dialog-actions">
+        <button type="submit" value="skip" class="button">Skip snapshot</button>
+        <button type="submit" value="use" class="button dark">Use snapshot</button>
+      </div>
+    </form>
+  </dialog>
   <dialog id="compare-dialog" aria-labelledby="compare-title">
     <form class="dialog-card" method="dialog">
       <button class="button icon-button close-dialog" aria-label="Close comparison" value="close"><svg aria-hidden="true"><use href="#i-close"/></svg></button>

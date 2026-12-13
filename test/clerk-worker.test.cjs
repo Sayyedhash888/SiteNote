@@ -89,7 +89,25 @@ test('Clerk sessions own Worker notebooks while guest, bridge and agent credenti
   const notebook = '/api/notebooks/' + board.notebook_id;
   const owner = '/api/session/' + board.owner;
   const guest = '/api/session/' + board.guest;
-  assert.equal((await read(call(guest))).url, 'https://example.com/');
+  const guestView = await read(call(guest));
+  assert.equal(guestView.url, 'https://example.com/');
+  assert.equal(guestView.guestCloudCapture, true);
+  const render = '/api/rooms/' + board.notebook_id + '/capture';
+  const frame = { url: guestView.url, width: 1280, height: 720 };
+  for (const auth of [undefined, alice, board.owner, board.guest.slice(0, -2) + '!!']) {
+    await read(call(render, { auth, body: frame }), auth?.endsWith('!!') ? 401 : 404);
+  }
+  await read(call('/api/rooms/' + '0'.repeat(32) + '/capture', { auth: board.guest, body: frame }), 404);
+  await read(call(render, { auth: board.guest, body: frame, headers: { Origin: 'https://other.example.org' } }), 403);
+  for (const change of [{ url: frame.url + '?other' }, { url: 'https://other.example.org/' }, { noCache: true }]) {
+    await read(call(render, { auth: board.guest, body: { ...frame, ...change } }), 403);
+  }
+  // Exercise durable admission without sending a real browser service request.
+  for (let i = 0; i < 7; i++) {
+    await read(call(render, { auth: board.guest, body: { ...frame, width: 1 } }), i === 6 ? 429 : 400);
+  }
+  await read(call('/api/dev/active-notebook', { auth: alice, body: { notebook_id: board.notebook_id } }));
+  await read(call('/api/dev/active-notebook', { auth: bob, body: { notebook_id: board.notebook_id } }), 404);
   assert.equal((await read(call(owner), 401)).code, 'SIGN_IN_REQUIRED');
   await read(call(owner, { auth: bob }), 404);
   await read(call(owner + '/client-access', { auth: bob, body: { action: 'revoke' } }), 404);
@@ -383,6 +401,8 @@ test('Clerk sessions own Worker notebooks while guest, bridge and agent credenti
   const revoked = await call('/api/session/' + localBook.urls.client.split('/').at(-1));
   assert.equal(revoked.status, 410);
   await revoked.body.cancel();
+  await read(call('/api/rooms/' + localBook.notebook_id + '/capture',
+    { auth: localBook.urls.client.split('/').at(-1), body: frame }), 410);
   assert.deepEqual(canonical(await tool('get_notebook')), canonical(updated));
   assert.deepEqual(canonical(await read(call(bookPath, { auth: localBook.owner_key, method: 'PATCH', body: {
     raw_source: 'localhost:' + port, mode: 'zephyr'

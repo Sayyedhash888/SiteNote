@@ -455,9 +455,10 @@ if (typeof window !== 'undefined') (() => {
         .then(module => module.viewportSnapshot(undefined, { transferPixels: true, preserveScroll: watchScroll && event.data.preserve === true,
           kind, point: kind === 'context' && Array.isArray(point) && point.length === 2 &&
             point.every(n => Number.isFinite(n) && n >= 0 && n <= 100) ? point : undefined }))
-        .catch(() => null)
         .then(image => parentWindow.postMessage({ type: 'scopeshield:snapshot-result', id, image }, event.origin,
-          image?.pixels ? [image.pixels.data.buffer] : []));
+          image?.pixels ? [image.pixels.data.buffer] : []))
+        .catch(error => parentWindow.postMessage({ type: 'scopeshield:snapshot-result', id,
+          error: error?.message || 'Preview capture failed.' }, event.origin));
       return;
     }
     if (event.data.type === 'scopeshield:scroll-now') { if (watchScroll) reportScroll(); return; }

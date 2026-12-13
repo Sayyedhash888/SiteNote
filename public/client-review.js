@@ -21,6 +21,11 @@ function createClientReview({ preview, send, storage, saved, onUnavailable, auth
   const items = () => tracks().length + (getCanvas()?.draft().changes.length || 0) + Number(!!getText().trim());
   const dirty = () => !!tracks().length || !!getCanvas()?.isDirty() || !!getText().trim();
   const beforeunload = event => { event.preventDefault(); event.returnValue = ''; };
+  function report(stage, error) {
+    const message = stage + ': ' + String(error?.message || error).replace(/https?:\/\/\S+|\/(?:preview|owner|r|api\/session)\/\S+/gi, '[URL]').slice(0, 480);
+    console.error('SiteNote', message);
+    return message;
+  }
   function paint() {
     const active = phase === phaseNames.dirty;
     draftChanged(active && !stopped);
@@ -33,10 +38,9 @@ function createClientReview({ preview, send, storage, saved, onUnavailable, auth
     // visible at the point of sharing, not only after the note is committed.
     const draftMessage = recovered ? 'Recovered unsaved draft' :
       preview.isDirect?.() && !canRetryCapture() ? 'Draft · No snapshot' : 'Draft · Only you can see this';
-    const message = committing ? 'Preparing note…' : failed ? failed.blocked || 'Couldn’t share note. Retry when connected.' :
+    const message = committing ? 'Preparing note…' : failed ? failed.blocked || failed.reason || 'Couldn’t share note. Retry when connected.' :
       active ? draftMessage :
-        queue.size ? 'Saving note…' : captureRetry?.note ? (retryable ?
-          'Note saved without a page snapshot. You can retry capture.' : 'Note saved without a page snapshot.') :
+        queue.size ? 'Saving note…' : captureRetry?.note ? 'Note saved without a page snapshot. ' + captureRetry.reason :
           captured ? 'Choose Browse to return to the live page.' : status || '';
     if (message !== lastMessage) {
       $('client-batch-message').textContent = message;
@@ -68,14 +72,14 @@ function createClientReview({ preview, send, storage, saved, onUnavailable, auth
     try {
       if (data == null) localStorage.removeItem(key);
       else localStorage.setItem(key, serialized ?? JSON.stringify(data));
-    } catch {}
-    void storage.then(db => db.notebookMeta(key, data)).catch(() => {});
+    } catch (error) { notify(report('Local draft storage', error)); }
+    void storage.then(db => db.notebookMeta(key, data)).catch(error => notify(report('Draft storage', error)));
   }
   async function localGet(key) {
     try {
       const value = localStorage.getItem(key);
       if (value !== null) return JSON.parse(value);
-    } catch {}
+    } catch (error) { notify(report('Local draft recovery', error)); }
     return (await storage).notebookMeta(key);
   }
   function persistDraft() {
@@ -129,13 +133,14 @@ function createClientReview({ preview, send, storage, saved, onUnavailable, auth
       const key = 'sitenote.pending:' + namespace + ':' + entry.id;
       if (remove) sessionStorage.removeItem(key);
       else sessionStorage.setItem(key, JSON.stringify(entry));
-    } catch {}
-    try { await (await storage).storePendingCommit(namespace, entry, remove); } catch {}
+    } catch (error) { notify(report('Session storage', error)); }
+    try { await (await storage).storePendingCommit(namespace, entry, remove); }
+    catch (error) { notify(report('Draft storage', error)); }
   }
-  function savedStatus(withSnapshot = true) {
-    status = withSnapshot ? label() : label() + ' without a page snapshot.';
+  function savedStatus(withSnapshot = true, reason = '') {
+    status = withSnapshot ? label() : 'Note saved without a page snapshot. ' + reason;
     clearTimeout(statusTimer);
-    statusTimer = setTimeout(() => { status = undefined; paint(); }, 2500);
+    statusTimer = setTimeout(() => { status = undefined; paint(); }, withSnapshot ? 2500 : 15000);
   }
   async function drain() {
     if (stopped || drainPromise || !queue.size) return drainPromise;
@@ -157,13 +162,19 @@ function createClientReview({ preview, send, storage, saved, onUnavailable, auth
             if (captureRetry?.id === entry.id) captureRetry.note = result.note;
             saved(result.note, entry.id);
             pendingChanged();
-            savedStatus(!!entry.body.snapshot);
+            const confirmed = !!result.note?.before?.id;
+            if (entry.body.snapshot && !confirmed) {
+              entry.reason = report('Snapshot storage', 'The server did not confirm a saved image.');
+              notify(entry.reason);
+            }
+            savedStatus(confirmed, entry.reason);
             break;
           } catch (error) {
             entry.failed = true;
+            entry.reason = report('Note upload', error);
             if (error.status >= 400 && error.status < 500 && error.status !== 410 && error.status !== 429) {
               entry.blocked = error.status === 409 ? 'A drawing changed before this draft could be shared.' :
-                'SiteNote couldn’t accept this draft.';
+                entry.reason;
             }
             await remember(entry);
             if (error.status === 410) { onUnavailable(error.code || 'LINK_EXPIRED'); return; }
@@ -221,8 +232,9 @@ function createClientReview({ preview, send, storage, saved, onUnavailable, auth
           const sameView = live.key === current.key || (tabCapture && live.generation === current.generation && getRoute() === route &&
             Math.abs(live.viewport.width - viewport.width) <= viewport.width * .03 &&
             Math.abs(live.viewport.height - viewport.height) <= viewport.height * .1);
-          if (!source || ((!chosen || isRetry) && !sameView)) return;
-          if (!chosen && !isRetry && hasMarks) {
+          if (!source) throw Error('No preview image was returned.');
+          if ((!chosen || isRetry) && !sameView) throw Error('The preview changed before capture finished.');
+          if (!chosen && !source.cloud && !isRetry && hasMarks) {
             try { tracked = await trackView?.(source, body, canvas.ops, live, position); } catch { /* Evidence can still be saved. */ }
           }
           const cropped = !isRetry && chosen && !hasMarks && imageViewport;
@@ -233,17 +245,18 @@ function createClientReview({ preview, send, storage, saved, onUnavailable, auth
           source?.close?.();
         }
       }
-      let evidence;
+      let evidence, reason;
       try {
         evidence = await prepareEvidence();
-      } catch { /* The note can keep its own markup when both capture paths fail. */ }
+      } catch (error) { reason = report('Snapshot', error); }
       const stillOnPage = preview.clientView().generation === current.generation && getRoute() === route;
       const needsHeldView = preview.isDirect?.() && !current.scroll && hasMarks && !tracked && stillOnPage;
       const holdView = ((keepView && (!current.scroll || !evidence)) || needsHeldView) && !afterCapture &&
         (evidence || (stillOnPage && preview.isReady?.() !== false)) && !!viewport.width && !!viewport.height;
       let display = evidence?.image;
       if (holdView && !display) {
-        try { display = await composite(null, canvas, data, managed(), true); } catch {}
+        try { display = await composite(null, canvas, data, managed(), true); }
+        catch (error) { notify(report('Markup rendering', error)); }
       }
       if (evidence) {
         body.snapshot = evidence.snapshot;
@@ -255,7 +268,7 @@ function createClientReview({ preview, send, storage, saved, onUnavailable, auth
         body.pin = pinFor(body, { ...current, page: route }, position);
         if (evidence?.patch) body.pin.visual_patch = evidence.patch;
       }
-      const entry = { id, order: ++nextOrder, body, canvas: { ops: canvas.ops, route_path: canvas.route_path } };
+      const entry = { id, reason, order: ++nextOrder, body, canvas: { ops: canvas.ops, route_path: canvas.route_path } };
       queue.set(id, entry);
       // Keep a recoverable copy synchronously before removing the active draft.
       void remember(entry);
@@ -268,7 +281,7 @@ function createClientReview({ preview, send, storage, saved, onUnavailable, auth
       pendingChanged();
       if (holdView && display) {
         preview.showCapturedView?.(display, evidence?.snapshot.id);
-        if (!evidence && attachBefore) captureRetry = { id, key: preview.clientView().key, prepareEvidence };
+        if (!evidence && attachBefore) captureRetry = { id, reason, key: preview.clientView().key, prepareEvidence };
       }
       return true;
     })();
@@ -287,7 +300,10 @@ function createClientReview({ preview, send, storage, saved, onUnavailable, auth
   async function start(id) {
     namespace = id;
     if (!persistent) { update(); return; }
-    const stored = await (await storage).listPendingCommits(id).catch(() => []);
+    const stored = await (await storage).listPendingCommits(id).catch(error => {
+      notify(report('Draft recovery', error));
+      return [];
+    });
     for (const item of stored) queue.set(item.id, item);
     try {
       for (let i = 0; i < sessionStorage.length; i++) {
@@ -297,7 +313,7 @@ function createClientReview({ preview, send, storage, saved, onUnavailable, auth
           queue.set(entry.id, entry);
         }
       }
-    } catch {}
+    } catch (error) { notify(report('Session recovery', error)); }
     const ordered = [...queue.values()].sort((a, b) => (a.order || 0) - (b.order || 0));
     queue.clear();
     for (const item of ordered) {
@@ -402,6 +418,7 @@ function createClientReview({ preview, send, storage, saved, onUnavailable, auth
       const evidence = retry.evidence ||= await retry.prepareEvidence(true);
       if (!evidence) throw Error('The original preview changed before capture finished.');
       const updated = await attachBefore(retry.note, evidence.snapshot, retry.id);
+      if (!updated?.before?.id) throw Error('The server did not confirm the saved image.');
       if (stopped || captureRetry !== retry) return;
       captureRetry = undefined;
       preview.showCapturedView(evidence.image, evidence.snapshot.id);
@@ -409,7 +426,7 @@ function createClientReview({ preview, send, storage, saved, onUnavailable, auth
       savedStatus();
     })();
     paint();
-    try { await committing; } catch (error) { notify(error.message); }
+    try { await committing; } catch (error) { retry.reason = report('Retry', error); notify(retry.reason); }
     finally { committing = undefined; paint(); }
   };
   recover.onclick = () => void resolveBlocked(true);

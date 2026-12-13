@@ -236,6 +236,19 @@ async function fetchWorker(request, env) {
       apiError(403, 'Use the current widget invitation on the configured staging site.', undefined, headers);
   }
 
+  const guestCapture = /^\/api\/rooms\/([a-f0-9]{32})\/capture$/.exec(path);
+  if (guestCapture) {
+    if (request.method !== 'POST') return apiError(405, 'Use POST.');
+    requireSameHost(request);
+    // Both room token types have the same format. Only the room can
+    // distinguish an active guest link from an owner or revoked link.
+    if (auth.actorType !== 'owner_key' || auth.scopedNotebookId !== guestCapture[1]) return notFound();
+    if (request.headers.get('Content-Type')?.split(';')[0].trim() !== 'application/json') {
+      return apiError(415, 'Send a JSON capture request.');
+    }
+    return forward(guestCapture[1]);
+  }
+
   const snapshot = /^\/api\/rooms\/([a-f0-9]{32})\/snapshots\/[\w-]+$/.exec(path);
   if (snapshot) {
     if (auth.actorType === 'anonymous' || (auth.scopedNotebookId && auth.scopedNotebookId !== snapshot[1])) return notFound();

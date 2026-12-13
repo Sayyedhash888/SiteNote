@@ -123,11 +123,22 @@ test('a failed automatic capture still shares the draft with its viewport and op
   assert.deepEqual(h.actions, ['flush', 'capture', 'browse']);
   assert.equal(h.client.phase(), 'BROWSE_IDLE');
   assert.equal(h.sent.length, 1);
+  assert.match(h.elements.get('client-batch-message').textContent, /without a page snapshot.*Capture unavailable/);
   assert.equal(h.sent[0].text, 'Keep this markup');
   assert.deepEqual(h.sent[0].viewport, { width: 400, height: 600 });
   assert.ok(h.sent[0].operationId);
   assert.equal(h.sent[0].snapshot, undefined);
   assert.equal(h.sent[0].canvas_composited, undefined);
+});
+
+test('a successful note response without evidence does not confirm a snapshot', async t => {
+  const h = harness(t, { capture: () => ({}), send: async () => ({ note: { id: 'note' } }) });
+  await h.client.start('tab');
+  h.input('Keep this markup');
+  await h.client.browse();
+  await tick();
+  assert.ok(h.sent[0].snapshot);
+  assert.match(h.elements.get('client-batch-message').textContent, /server did not confirm a saved image/);
 });
 
 test('Browse shares a captured Live URL draft without freezing the preview', async t => {

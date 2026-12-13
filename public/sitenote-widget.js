@@ -56,14 +56,14 @@ function enablePreviewCapture(notebookOrigin) {
         !['legacy', 'context'].includes(kind) ||
         (point !== undefined && (!Array.isArray(point) || point.length !== 2 ||
           !point.every(value => Number.isFinite(value) && value >= 0 && value <= 100)))) return;
-    let image;
+    let image, error = capturing ? 'Widget capture already in progress.' : undefined;
     if (!capturing) {
       capturing = true;
       try { image = await viewportSnapshot(document.querySelector('[data-sitenote-widget]'), { kind, point }); }
-      catch { /* The notebook can still save the markup. */ }
+      catch (cause) { error = cause.message || 'Widget capture failed.'; }
       finally { capturing = false; }
     }
-    event.source.postMessage({ type: 'sitenote:preview-snapshot-result', id, image }, notebookOrigin);
+    event.source.postMessage({ type: 'sitenote:preview-snapshot-result', id, image, error }, notebookOrigin);
   });
   // Hydrated and deferred integrations may start after the iframe load probe.
   // Announce availability only to the configured notebook; wait for its probe.

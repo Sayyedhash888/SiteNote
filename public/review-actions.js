@@ -2,7 +2,10 @@ const noteDialog = $('action-dialog');
 let action, candidate, fileUrl, saving = false;
 const captureAction = type => type === 'add' || type === 'fixed';
 
-function showActionError(message) { $('action-error').textContent = message; }
+function showActionError(message) {
+  if (message) console.error('SiteNote review action', message);
+  $('action-error').textContent = message;
+}
 function resetFile() {
   if (fileUrl) URL.revokeObjectURL(fileUrl);
   fileUrl = null;
@@ -13,7 +16,7 @@ function resetFile() {
 function syncActionCapture() {
   if (!action || !captureAction(action.type)) return;
   const readiness = !preview.isReady() ? 'opening' : preview.canSnapshot() ? 'connected' :
-    screenshots.canCapturePreview() ? 'tab' : 'unavailable';
+    screenshots.canCapturePreview() ? 'tab' : canRenderRoom() ? 'cloud' : 'unavailable';
   $('capture-preview-button').hidden = readiness === 'opening' || readiness === 'unavailable';
   if (action.captureReadiness === readiness) return;
   action.captureReadiness = readiness;
@@ -21,6 +24,7 @@ function syncActionCapture() {
   if (action.capturing || action.restoring || action.retryDraft || candidate || fileUrl || saving) return;
   changeText($('capture-hint'), readiness === 'opening' ? 'The preview is not ready to capture.' :
     readiness === 'connected' ? 'Capture the visible preview without sharing your screen.' :
+    readiness === 'cloud' ? 'Check the Cloud Render image before attaching it.' :
     readiness === 'tab' ? 'For Capture preview, choose This Tab when your browser asks.' :
     action.type === 'fixed' ? 'This browser cannot capture this preview. An after snapshot is required to save the fix.' :
     'This browser cannot capture this preview.');
@@ -168,13 +172,18 @@ async function automaticEvidence(type) {
   for (let attempt = 0; attempt < 2; attempt++) {
     const context = captureContext(type);
     const view = preview.clientView().key;
-    const image = await preview.takeSnapshot();
+    let image;
+    try { image = await preview.takeSnapshot(); }
+    catch (error) {
+      if (!attempt) continue;
+      if (!screenshots.canCapturePreview() && !canRenderRoom()) throw error;
+    }
     if (view !== preview.clientView().key) continue;
     if (image && screenshots.matches(image.width, image.height, context.viewport)) return { image, context };
     if (!attempt) await new Promise(resolve => setTimeout(resolve, 250));
   }
   const context = captureContext(type);
-  const image = await screenshots.capturePreview(preview.frame, context.viewport, state.notebookId ? 'context' : 'legacy');
+  const image = await captureWithTabFallback(context.viewport, state.notebookId ? 'context' : 'legacy');
   return { image, context };
 }
 
@@ -194,8 +203,7 @@ $('capture-preview-button').onclick = async event => {
   showActionError('');
   try {
     const context = captureContext();
-    const image = (preview.canSnapshot() && await preview.takeSnapshot()) ||
-      await screenshots.capturePreview(preview.frame, context.viewport, state.notebookId ? 'context' : 'legacy');
+    const image = await captureWithTabFallback(context.viewport, state.notebookId ? 'context' : 'legacy');
     if (action !== current) return;
     if (generation !== preview.generation()) throw Error('The preview changed. Capture it again.');
     resetFile();

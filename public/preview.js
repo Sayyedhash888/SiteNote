@@ -65,21 +65,26 @@ function createPreview({ changed, moved, resized, notify, health, editingText, l
     const managed = notebook();
     const origin = relayed ? 'null' : stagingOrigin;
     const resultType = relayed ? 'scopeshield:snapshot-result' : 'sitenote:preview-snapshot-result';
-    return new Promise(resolve => {
-      const finish = image => {
+    return new Promise((resolve, reject) => {
+      const finish = (image, error) => {
         clearTimeout(timer);
         window.removeEventListener('message', receive);
-        resolve(preserve || generation === current ? image : null);
+        if (!preserve && generation !== current) error = 'Preview changed during capture.';
+        if (image && !error) return resolve(image);
+        const reason = String(error || 'Invalid preview image.').replace(/https?:\/\/\S+|\/preview\/\S+/gi, '[URL]').slice(0, 240);
+        console.error('SiteNote DOM capture', reason);
+        reject(Error(reason));
       };
       // Cold renders of long pages can take longer than a relay asset fetch.
-      const timer = setTimeout(() => finish(null), 12000);
+      const timer = setTimeout(() => finish(null, 'Preview capture timed out after 12 seconds.'), 12000);
       async function receive(event) {
         if (event.source !== frame.contentWindow || event.origin !== origin ||
             event.data?.type !== resultType || event.data.id !== id) return;
+        if (typeof event.data.error === 'string') return finish(null, event.data.error);
         let image = event.data.image;
         if (relayed && image?.pixels instanceof ImageData) {
           const { pixels } = image;
-          if (Math.max(pixels.width, pixels.height) > 1920) return finish(null);
+          if (Math.max(pixels.width, pixels.height) > 1920) return finish(null, 'Preview pixels exceed 1920px.');
           window.removeEventListener('message', receive);
           try {
             const { encodeSnapshot, webpDataUrl } = await import('./snapshot-encoding.js');
@@ -90,7 +95,7 @@ function createPreview({ changed, moved, resized, notify, health, editingText, l
             const result = await encodeSnapshot(surface, { x: 0, y: 0, width: pixels.width, height: pixels.height },
               managed ? 'live' : 'live-legacy');
             image = { url: await webpDataUrl(result.blob), width: result.width, height: result.height };
-          } catch { return finish(null); }
+          } catch (error) { return finish(null, error.message); }
         }
         finish(image && typeof image.url === 'string' && image.url.length <= (managed ? 699080 : 163863) &&
           /^data:image\/webp;base64,[A-Za-z0-9+/]+={0,2}$/.test(image.url) &&
