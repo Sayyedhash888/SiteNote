@@ -10,6 +10,7 @@ import { developerReview } from '../review-developer.js';
 import { createReviewMcp } from '../review-mcp.js';
 import { packetZip } from '../review-export.js';
 import { creationInput } from '../review-input.js';
+import { captureRequest } from './cloud-capture.mjs';
 import { PreviewRelay } from './preview-relay.js';
 import { apiError, bearer, failure, json, livePath, privateHeaders, readJson, reply, requireSameHost, widgetHeaders } from './worker-http.js';
 import { developerRegistry, notebookFields } from './developer-registry.js';
@@ -364,6 +365,8 @@ export class ReviewRoomDO extends DurableObject {
   view(session, role) {
     return {
       roomId: this.roomId,
+      ...(role === 'guest' && !session.local && this.env.BROWSER_WORKER_URL && this.env.BROWSER_WORKER_TOKEN
+        ? { guestCloudCapture: true } : {}),
       name: session.name,
       url: session.local ? (this.relay.bridge ? '/preview/' +
         ((role === 'guest' && session.guestPreviewId) || session.previewAccessId || session.previewId) + '/' : '') : session.url,
@@ -718,6 +721,36 @@ export class ReviewRoomDO extends DurableObject {
           return new Response(result.body, { status: result.status, headers });
         }
         return await this.notebookApi(request, parts.slice(3));
+      }
+
+      if (parts[1] === 'rooms' && parts[2] === this.roomId && parts[3] === 'capture' && parts.length === 4 && method === 'POST') {
+        const key = bearer(request);
+        const allowed = () => {
+          const session = this.store.find(key);
+          if (!key || !session || session.guest !== key || session.local || !session.url || this.purged) {
+            throw this.guestError(key) || invalidLink();
+          }
+          return session.url;
+        };
+        const target = allowed();
+        const body = await readJson(request);
+        if (allowed() !== target || body.url !== target || Object.keys(body).some(k => !['url', 'width', 'height'].includes(k))) {
+          return apiError(403, 'Cloud Render is restricted to this room’s Live URL.');
+        }
+        // Synchronous durable storage serializes admission across all guests
+        // and tabs, including after hibernation and invitation rotation.
+        const now = Date.now();
+        const recent = (this.kv.get('guestCaptures') || []).filter(time => time > now - 60000);
+        if (recent.length >= 6 || this.guestRendering) {
+          return apiError(429, 'Room capture limit reached. Retry in a minute.', undefined, { 'Retry-After': '60' });
+        }
+        this.kv.put('guestCaptures', [...recent, now]);
+        this.guestRendering = true;
+        try {
+          const result = await captureRequest(request, this.env, null, false, { ...body, url: target });
+          if (allowed() !== target) throw invalidLink();
+          return result;
+        } finally { this.guestRendering = false; }
       }
 
       if (parts[1] === 'rooms' && parts[3] === 'snapshots' && parts.length === 5 && ['GET', 'HEAD'].includes(method)) {

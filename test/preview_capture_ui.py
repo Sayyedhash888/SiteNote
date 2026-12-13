@@ -4,7 +4,8 @@ Run from the repository root with a local Wrangler dev server, DISABLE_AUTH=true
 and SITENOTE_TEST_ORIGIN=http://127.0.0.1:<port>. Requires Playwright + Pillow.
 The local source runs through the actual bridge. The public source is mocked
 only at the HTTPS site boundary; its script is the Worker's own widget bundle.
-No screen sharing or external site access is used.
+The non-CORS cases use a deterministic response unless SITENOTE_REAL_LOGO=1
+selects the actual Python.org PNG. The explicit tab test accepts only its own tab.
 """
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -34,7 +35,8 @@ class BrowserCapture(unittest.TestCase):
     def setUp(self):
         self.origin = os.getenv("SITENOTE_TEST_ORIGIN", "http://127.0.0.1:8787")
         self.assertRegex(self.origin, r"^http://127\.0\.0\.1:[0-9]+$")
-        self.browser = self.enterContext(sync_playwright()).chromium.launch(
+        self.playwright = self.enterContext(sync_playwright())
+        self.browser = self.playwright.chromium.launch(
             executable_path=os.getenv("SITENOTE_TEST_CHROMIUM"))
         self.addCleanup(self.browser.close)
         self.phone = self.new_page()
@@ -334,19 +336,160 @@ class BrowserCapture(unittest.TestCase):
     def test_owned_slate_desktop(self):
         self.verify(True, mobile=False)
 
+    def logo_page(self, markup, tab=False):
+        index = self.local_bridge(False)
+        Image.new("RGB", (32, 32), "red").save(index.parent / "fallback.png")
+        url = "https://www.python.org/static/img/python-logo.png"
+        index.write_text('<h1>Phone review</h1>' + markup.replace("LOGO", url), encoding="utf-8")
+        if tab:
+            browser = self.playwright.chromium.launch(channel="chromium", args=["--auto-accept-this-tab-capture"])
+            self.addCleanup(browser.close)
+            page = browser.new_page(viewport={"width": 1200, "height": 900})
+        else:
+            page = self.new_page(False)
+        if os.getenv("SITENOTE_REAL_LOGO") != "1":
+            data = io.BytesIO()
+            Image.new("RGB", (580, 164), "#2255aa").save(data, "PNG")
+            page.route(url, lambda route: route.fulfill(content_type="image/png", body=data.getvalue()))
+        with page.expect_response(lambda r: r.url == url) as response:
+            page.goto(self.origin + "/r/" + self.room["guest"], wait_until="networkidle")
+        self.assertTrue(response.value.ok)
+        self.assertNotIn("access-control-allow-origin", response.value.headers)
+        return page
+
+    def test_external_picture(self):
+        page = self.logo_page("""
+            <img id="direct" src="LOGO"><img id="set" srcset="LOGO 1x, LOGO 2x">
+            <picture><source srcset="/fallback.png 2x, LOGO 1x"><img id="mixed" src="/fallback.png"></picture>
+            <picture><source src="LOGO"><img id="src" src="/fallback.png"></picture>
+            <picture><img id="later" src="/fallback.png"><source srcset="LOGO"></picture>
+            <picture><source srcset="/fallback.png"><img id="local" src="/fallback.png"></picture>""")
+        frame = page.frame_locator("#preview")
+        for selector in ["#direct", "#set", "#mixed", "#src", "#later"]:
+            img = frame.locator(selector)
+            self.assertIsNone(img.get_attribute("crossorigin"))
+            if selector in ["#direct", "#set", "#mixed"]:
+                expect(img).to_have_js_property("naturalWidth", 580)
+                expect(img).to_be_visible()
+        expect(frame.locator("#local")).to_have_attribute("crossorigin", "anonymous")
+
+    def share_logo_note(self, page):
+        page.locator("[data-tool=text]").click()
+        page.locator(".shape-canvas").click(position={"x": 640, "y": 260})
+        page.get_by_role("textbox", name="Drawing text").fill("Check logos")
+        with page.expect_response(lambda r: r.request.method == "POST" and r.url.endswith("/notes"), timeout=20000) as saved:
+            page.locator("[data-tool=browse]").click()
+        self.assertTrue(saved.value.ok)
+        return saved.value.json()["note"]
+
+    def test_relay_assets_embed_without_tab(self):
+        index = self.local_bridge(False)
+        Image.new("RGB", (60, 60), "#1255cc").save(index.parent / "blue.png")
+        index.write_text("""<style>body{margin:0} img,div{display:block;width:120px;height:120px}</style>
+            <picture><source srcset="/blue.png"><img src="/blue.png"></picture>
+            <div style="background-image:url('/blue.png')"></div>
+            <h1>Phone review</h1>""", encoding="utf-8")
+        page = self.new_page(False)
+        self.open(page, None, "guest")
+        note = self.share_logo_note(page)
+        res = page.request.get(self.origin + "/api/rooms/" + self.room["notebook_id"] +
+            "/snapshots/" + note["before"]["id"], headers={"Authorization": "Bearer " + self.room["guest"]})
+        self.assertTrue(res.ok)
+        image = Image.open(io.BytesIO(res.body())).convert("RGB")
+        for y in (50, 170):
+            red, _, blue = image.getpixel((50, y))
+            self.assertGreater(blue - red, 100)
+
+    def test_non_cors_logo_without_tab(self):
+        page = self.logo_page('<img src="LOGO">')
+        expect(page.frame_locator("#preview").locator("img")).to_have_js_property("naturalWidth", 580)
+        self.assertFalse(self.share_logo_note(page).get("before"))
+        expect(page.locator("#client-batch-message")).to_contain_text("Visible image could not be captured")
+
+    def test_non_cors_background_without_tab(self):
+        page = self.logo_page('<div style="width:580px;height:164px;background:url(LOGO)"></div>')
+        self.assertFalse(self.share_logo_note(page).get("before"))
+        expect(page.locator("#client-batch-message")).to_contain_text("Visible background image could not be captured")
+
+    def test_non_cors_logos_current_tab_pixels(self):
+        page = self.logo_page("""<style>body{margin:0} h1{display:none}img,div{display:block;width:580px;height:164px}</style>
+            <img src="LOGO"><img srcset="LOGO 1x, LOGO 2x">
+            <picture><source srcset="LOGO"><img src="/fallback.png"></picture>
+            <div style="background:url(LOGO)"></div>""", tab=True)
+        errors = []
+        page.on("console", lambda m: errors.append(m.text) if m.type == "error" else None)
+        for img in page.frame_locator("#preview").locator("img").all():
+            expect(img).to_have_js_property("naturalWidth", 580)
+        note = self.share_logo_note(page)
+        self.assertTrue(any("Incomplete snapshot" in message for message in errors))
+        res = page.request.get(self.origin + "/api/rooms/" + self.room["notebook_id"] +
+            "/snapshots/" + note["before"]["id"], headers={"Authorization": "Bearer " + self.room["guest"]})
+        self.assertTrue(res.ok)
+        image = Image.open(io.BytesIO(res.body()))
+        self.assertEqual(image.format, "WEBP")
+        if output := os.getenv("SITENOTE_LOGO_WEBP"):
+            Path(output).write_bytes(res.body())
+        for row in range(4):
+            region = image.convert("RGB").crop((0, row*164, 580, (row+1)*164))
+            self.assertGreater(sum(count for count, (r, g, b) in region.getcolors(580*164) if b-r > 35), 2000, row)
+
+    def test_unreadable_visible_canvas_reports_failure(self):
+        index = self.local_bridge(False)
+        Image.new("RGB", (16, 16), "#1746b8").save(index.parent / "tile.png")
+        index.write_text("""<h1>Phone review</h1><canvas></canvas>
+          <img id="explicit" crossorigin="use-credentials" hidden src="/tile.png">
+          <script>
+            const tile = new Image();
+            tile.onload = () => {
+              const context = document.querySelector('canvas').getContext('2d');
+              context.drawImage(tile, 0, 0);
+              try { context.getImageData(0,0,1,1); }
+              catch { document.body.dataset.tainted = 'yes'; }
+            };
+            // Simulate a page loading an image without CORS after parsing.
+            tile.setAttributeNS(null, 'src', new URL('tile.png', location.href).href);
+          </script>""", encoding="utf-8")
+        page = self.new_page(False)
+        errors = []
+        page.on("console", lambda m: errors.append(m.text) if m.type == "error" else None)
+        self.open(page, None, "guest")
+        frame = page.frame_locator("#preview")
+        expect(frame.locator("#explicit")).to_have_attribute("crossorigin", "use-credentials")
+        expect(frame.locator("body")).to_have_attribute("data-tainted", "yes")
+        page.locator("[data-tool=text]").click()
+        page.locator(".shape-canvas").click(position={"x": 170, "y": 240})
+        page.get_by_role("textbox", name="Drawing text").fill("Unreadable canvas")
+        with page.expect_response(lambda r: r.request.method == "POST" and r.url.endswith("/notes")) as saved:
+            page.locator("[data-tool=browse]").click()
+        self.assertTrue(saved.value.ok)
+        self.assertFalse(saved.value.json()["note"].get("before"))
+        expect(page.locator("#client-batch-message")).to_contain_text("Cannot read visible canvas")
+        self.assertTrue(any("Cannot read visible canvas" in item for item in errors))
+
+    def test_parser_canvas(self):
+        self.canvas_guest_and_owner('<img hidden id="tile" src="/tile.png">')
+
+    def test_parser_srcset_canvas(self):
+        self.canvas_guest_and_owner('<img hidden id="tile" srcset="/tile.png 1x, /tile.png 2x">')
+
     def test_local_canvas_guest_and_owner(self):
+        self.canvas_guest_and_owner("")
+
+    def canvas_guest_and_owner(self, markup):
         index = self.local_bridge(False)
         Image.new("RGB", (16, 16), "#1746b8").save(index.parent / "tile.png")
         index.write_text(FIXTURE.replace('background:#1746b8;', 'background:black;position:relative;')
                          .replace('</article>', """<canvas width="400" height="420"
             style="position:absolute;inset:0;width:100%;height:100%"></canvas></article>
-            <script>
-              const tile = new Image();
-              tile.onload = () => {
+            """ + markup + """<script>
+              const tile = document.getElementById('tile') || new Image();
+              const paint = () => {
                 document.querySelector('canvas').getContext('2d').drawImage(tile,0,0,400,420);
                 document.body.dataset.drawn = 'yes';
               };
-              tile.src = '/tile.png';
+              tile.onload = paint;
+              if (!tile.id) tile.src = '/tile.png';
+              else if (tile.complete) paint();
             </script>"""), encoding="utf-8")
         # Simulate a phone that silently emits PNG for WebP and lacks bitmap decoding.
         self.phone.add_init_script("""const encode = HTMLCanvasElement.prototype.toBlob;

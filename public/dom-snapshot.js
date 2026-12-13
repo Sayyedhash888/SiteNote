@@ -4,33 +4,95 @@ import { cssFrame, extractPatch } from './visual-patch.mjs';
 
 const blankImage = 'data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 width=%221%22 height=%221%22/%3E';
 
+// Only the isolated document can inspect its canvases. The renderer can
+// silently substitute a blank clone when both canvas readback methods fail.
+function verifyCanvases() {
+  const probe = document.createElement('canvas');
+  probe.width = probe.height = 1;
+  const context = probe.getContext('2d');
+  for (const canvas of document.querySelectorAll('canvas')) {
+    const box = canvas.getBoundingClientRect();
+    if (!canvas.width || !canvas.height || !box.width || !box.height || box.bottom <= 0 ||
+        box.right <= 0 || box.top >= innerHeight || box.left >= innerWidth ||
+        getComputedStyle(canvas).visibility !== 'visible' || canvas.closest('[data-sitenote-private]')) continue;
+    try {
+      context.drawImage(canvas, 0, 0, 1, 1);
+      context.getImageData(0, 0, 1, 1);
+    } catch (error) {
+      throw Error('Cannot read visible canvas. ' + error.message);
+    }
+  }
+}
+
 export async function viewportSnapshot(excluded, { preserveScroll = false, transferPixels = false, kind = 'legacy', point } = {}) {
   const root = document.documentElement;
   const { innerWidth: width, innerHeight: height, scrollX, scrollY } = window;
   if (!width || !height || Math.max(width, height) > 10000 || root.querySelectorAll('*').length > 50000) {
     throw Error('Preview is too large to capture');
   }
-  // The renderer makes lazy images eager. Keep offscreen layout boxes, but don't fetch
-  // their image sources just to crop them out of the result.
-  const visibleSources = new Set();
-  for (const image of document.images) {
-    const { left, right, top, bottom } = image.getBoundingClientRect();
-    if (right > 0 && left < width && bottom > 0 && top < height) {
-      visibleSources.add(image.currentSrc || image.src);
+  // modern-screenshot catches image fetch failures internally, including CSS
+  // URLs. Keep our own inventory of the visible assets it must embed.
+  const required = new Map();
+  const pending = new Set();
+  const failures = new Map();
+  function requireAsset(url, type) {
+    if (!url || url.startsWith('data:')) return;
+    required.set(url, type);
+    pending.add(url);
+  }
+  function background(style) {
+    for (const match of style.backgroundImage.matchAll(/url\(\s*(?:"([^"]+)"|'([^']+)'|([^)]*?))\s*\)/gi)) {
+      const url = match[1] ?? match[2] ?? match[3];
+      if (!url.startsWith('#')) requireAsset(new URL(url, document.baseURI).href, 'background image');
     }
   }
-  async function renderCanvas(fallback = false) {
+  for (const node of [root, ...root.querySelectorAll('*')]) {
+    const box = node.getBoundingClientRect();
+    if (!box.width || !box.height || box.right <= 0 || box.left >= width || box.bottom <= 0 || box.top >= height ||
+        excluded?.contains(node) || node.closest('[data-sitenote-private], [contenteditable]')) continue;
+    const style = getComputedStyle(node);
+    if (style.visibility !== 'visible' || style.opacity === '0') continue;
+    if (node.localName === 'img') {
+      const src = node.currentSrc || node.src;
+      if (src && (!node.complete || !node.naturalWidth)) throw Error('Visible image has not loaded.');
+      requireAsset(src, 'image');
+    }
+    background(style);
+    for (const pseudo of ['::before', '::after']) {
+      const extra = getComputedStyle(node, pseudo);
+      if (extra.content !== 'none' && extra.display !== 'none') background(extra);
+    }
+  }
+
+  async function fetchAsset(url) {
+    if (!required.has(url)) return undefined; // Use the renderer for nonessential assets.
+    try {
+      const response = await fetch(url, { credentials: 'omit', mode: 'cors', signal: AbortSignal.timeout(2200) });
+      if (!response.ok) throw Error('HTTP ' + response.status);
+      const data = await webpDataUrl(await response.blob());
+      const image = new Image();
+      image.src = data;
+      await image.decode();
+      pending.delete(url);
+      return data;
+    } catch (error) {
+      failures.set(url, error.message);
+      throw error;
+    }
+  }
+
+  async function renderCanvas() {
     const context = await createContext(root, {
       width, height, scale: Math.min(window.devicePixelRatio || 1, 4096 / Math.max(width, height)),
       timeout: 2200,
       // The renderer's web-font loader injects a style element that strict page CSP can block.
       font: false,
-      ...(fallback ? { fetchFn: () => Promise.resolve(blankImage) } :
-        { fetch: { requestInit: { credentials: 'omit' }, placeholderImage: blankImage } }),
+      fetchFn: fetchAsset,
+      fetch: { requestInit: { credentials: 'omit' }, placeholderImage: null },
       filter: node => node !== excluded && !node.matches?.('script, iframe, object, embed, input, textarea, select, [contenteditable], [data-sitenote-private]'),
       onCloneEachNode(clone) {
         // The renderer turns canvas pixels, including the PDF and image viewers, into inline images.
-        if (clone.localName === 'img' && !clone.src.startsWith('data:') && (fallback || !visibleSources.has(clone.src))) {
+        if (clone.localName === 'img' && !clone.src.startsWith('data:') && !required.has(clone.src)) {
           clone.removeAttribute('srcset');
           clone.src = blankImage;
         }
@@ -49,9 +111,18 @@ export async function viewportSnapshot(excluded, { preserveScroll = false, trans
     try { return await domToCanvas(context); }
     finally { destroyContext(context); }
   }
+  verifyCanvases();
   let canvas;
   try { canvas = await renderCanvas(); }
-  catch { canvas = await renderCanvas(true); }
+  finally {
+    // A renderer success can still mean a blank image or a skipped CSS URL.
+    if (pending.size) {
+      const url = failures.keys().next().value ?? pending.values().next().value;
+      const reason = failures.get(url) || 'Renderer did not embed the resource.';
+      throw Error('Incomplete snapshot. Visible ' + required.get(url) + ' could not be captured. ' + reason);
+    }
+  }
+  verifyCanvases();
   if (width !== innerWidth || height !== innerHeight ||
       (!preserveScroll && (scrollX !== window.scrollX || scrollY !== window.scrollY))) throw Error('Viewport changed');
   const image = await encodeSnapshot(canvas, { x: 0, y: 0, width: canvas.width, height: canvas.height },

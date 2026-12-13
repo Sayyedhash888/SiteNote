@@ -1,0 +1,62 @@
+--- a/server.js
++++ b/server.js
+@@ -2,2 +2,4 @@
+-import dns from "node:dns/promises";
+-import net from "node:net";
++import { guardedPage, networkPolicy } from "./network-policy.mjs";
++const { BROWSER_EGRESS, BROWSER_BLOCKED_CIDRS } = process.env;
++if (!BROWSER_EGRESS || !BROWSER_BLOCKED_CIDRS) throw Error("Missing browser isolation configuration");
++const destination = networkPolicy({ docker: BROWSER_BLOCKED_CIDRS.split(",") });
+@@ -46,30 +47,0 @@
+-function isPrivateIp(ip) {
+-  if (net.isIPv4(ip)) {
+-    const [a, b] = ip.split(".").map(Number);
+-    if ([10, 127, 0].includes(a)) return true;
+-    if (a === 169 && b === 254) return true;
+-    if (a === 172 && b >= 16 && b <= 31) return true;
+-    if (a === 192 && b === 168) return true;
+-    return false;
+-  }
+-  if (net.isIPv6(ip)) {
+-    const l = ip.toLowerCase();
+-    return ["::1", "fc", "fd", "fe80:"].some((prefix) => l.startsWith(prefix));
+-  }
+-  return true;
+-}
+-
+-async function assertPublicUrl(rawUrl) {
+-  const parsed = new URL(rawUrl);
+-  if (!["http:", "https:"].includes(parsed.protocol)) throw new Error("Only http/https allowed");
+-  const host = parsed.hostname.toLowerCase();
+-  if (host === "localhost" || host.endsWith(".local") || host.endsWith(".internal")) throw new Error("Blocked internal host");
+-  if (net.isIP(host)) {
+-    if (isPrivateIp(host)) throw new Error("Blocked private IP");
+-    return parsed.toString();
+-  }
+-  const recs = await dns.lookup(host, { all: true });
+-  if (!recs.length || recs.some((r) => isPrivateIp(r.address))) throw new Error("Blocked private DNS");
+-  return parsed.toString();
+-}
+-
+@@ -80,0 +53 @@
++      redirect: "manual",
+@@ -178 +151,2 @@
+-  const browser = await chromium.launch({ headless: true, args: ["--no-sandbox", "--disable-dev-shm-usage"] });
++  const browser = await chromium.launch({ headless: true,
++    proxy: { server: BROWSER_EGRESS }, args: ["--disable-dev-shm-usage", "--disable-quic", "--proxy-bypass-list=<-loopback>"] });
+@@ -194 +168 @@
+-  const safeUrl = await assertPublicUrl(url);
++  const safeUrl = (await destination(url)).url.href;
+@@ -209,2 +183,3 @@
+-    context = await worker.browser.newContext({ viewport: { width: vw, height: vh } });
+-    const page = await context.newPage();
++    const guarded = await guardedPage(worker.browser, { viewport: { width: vw, height: vh } }, destination);
++    context = guarded.context;
++    const { page, verify } = guarded;
+@@ -216 +191,2 @@
+-    await page.goto(safeUrl, { waitUntil: "networkidle", timeout: 25000 }).catch(() => {});
++    await page.goto(safeUrl, { waitUntil: "domcontentloaded", timeout: 25000 });
++    await verify();
+@@ -302,0 +279,2 @@
++    await verify();
++    if (page.url() !== finalUrl) throw Error("Document changed during capture");

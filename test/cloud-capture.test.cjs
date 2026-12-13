@@ -45,8 +45,8 @@ test('capture forwards only approved options and masks upstream failures', async
   t.mock.method(global, 'fetch', async (target, options) => {
     count++;
     assert.equal(target.href, 'https://browser.example.org/capture');
-    assert.equal(options.redirect, 'error');
-    assert.deepEqual(options.headers, { Authorization: 'Bearer private-token', 'Content-Type': 'application/json' });
+    assert.equal(options.redirect, 'manual');
+    assert.deepEqual(options.headers, { Authorization: 'Bearer private-token', 'Accept-Encoding': 'identity', 'Content-Type': 'application/json' });
     assert.deepEqual(JSON.parse(options.body), { url: 'https://www.example.com/', width: 1280, height: 720,
       fullPage: true, waitMs: 500, noCache: true });
     return count === 1 ? Response.json({ ok: true, pageSize: { width: 1280, height: 2400 }, screenshotBase64: 'abc' })
@@ -81,4 +81,53 @@ test('a disallowed reported landing URL never reaches the viewer', async t => {
   const response = await captureRequest(request({}), env, {}, false);
   assert.equal(response.status, 502);
   assert.doesNotMatch(await response.text(), /sensitive|localhost/);
+});
+
+test('public redirects are allowed for accounts, guests only receive their exact room image', async t => {
+  const url = 'https://www.example.com/path?review=1';
+  let finalUrl = 'https://www.example.org/landing';
+  t.mock.method(global, 'fetch', async (_, options) => {
+    assert.equal(options.headers.Authorization, 'Bearer private-token');
+    const sent = JSON.parse(options.body);
+    assert.equal(sent.url, url);
+    assert.equal(sent.fullPage, false);
+    return Response.json({ ok: true, finalUrl, screenshotBase64: 'image', pageSize: { width: 800, height: 600 },
+      elements: [{ name: 'private' }], consoleErrors: ['private'] });
+  });
+  const guest = () => captureRequest(request({}), env, null, false, { url });
+  assert.equal((await captureRequest(request({ url, viewportOnly: true }), env, {}, false)).status, 200);
+  assert.equal((await guest()).status, 403);
+  finalUrl = undefined;
+  assert.equal((await guest()).status, 502);
+  finalUrl = url;
+  assert.deepEqual(await (await guest()).json(), { screenshotBase64: 'image' });
+});
+
+test('workerd reaches the browser service without following service redirects', async t => {
+  const { Miniflare, convertV4MiniflareOptions, Response: WorkerResponse } = require('miniflare');
+  const script = buildSync({
+    stdin: { resolveDir: process.cwd(), contents: `
+      import { captureRequest } from './src/cloud-capture.mjs';
+      export default { fetch(request, env) { return captureRequest(request, env, null, false); } };
+    ` },
+    banner: { js: "import { createRequire } from 'node:module'; const require = createRequire('/test.mjs');" },
+    bundle: true, platform: 'node', format: 'esm', write: false
+  }).outputFiles[0].text;
+  const calls = [];
+  const mf = new Miniflare(convertV4MiniflareOptions({
+    modules: true, script, compatibilityDate: '2026-11-29', compatibilityFlags: ['nodejs_compat'],
+    bindings: env, outboundService: async req => {
+      calls.push(req.url);
+      if (calls.length === 1) return WorkerResponse.redirect('https://other.example.org/', 302);
+      return WorkerResponse.json({ ok: true, finalUrl: 'https://www.example.com/',
+        screenshotBase64: 'image', pageSize: { width: 1280, height: 720 } });
+    }
+  }));
+  t.after(() => mf.dispose());
+  const capture = () => mf.dispatchFetch(origin, { method: 'POST', body: JSON.stringify({ url: 'https://www.example.com/' }) });
+  const redirect = await capture();
+  assert.equal(redirect.status, 502);
+  assert.match((await redirect.json()).message, /endpoint redirected/);
+  assert.equal((await capture()).status, 200);
+  assert.deepEqual(calls, Array(2).fill('https://browser.example.org/capture'));
 });

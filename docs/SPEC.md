@@ -50,6 +50,8 @@ The workspace contains a preview, Browse, Marker, and Text tools, and a thread o
 
 The Worker checks the signed-in account's SQLite-backed registry for `capture_mode:{hostname}` with a seven-day expiration. On a miss, probe framing headers without cookies and revalidate redirect destinations. Use direct embedding unless blocked. Detect iframe errors, timeouts, accessible blank navigations and a `sitenote:frame-blocked` message from the target frame and origin. Cross-origin failures can remain silent. Keep the manual toolbar switch available.
 
+When direct capture and tab sharing fail, the configured Worker can render the public URL for review before attachment. Guest requests use the active invitation as a bearer credential, must match the room URL and final landing URL exactly, and return only image data. The room allows one in-flight render and six attempts per rolling minute. A fresh render does not carry browser state. Confirm that it matches the marked view before attaching it.
+
 The viewer uses a room-scoped IndexedDB key containing the normalized URL and requested dimensions. Map element boxes against the full page. Store the original full-page percentage point and selector, role, name and tag in the note pin. Scale the page dimensions proportionally for the existing 10,000-unit viewport limit. Keep images and raw diagnostic lists out of room metadata. A fresh retry bypasses both caches.
 
 ## Before and after snapshots

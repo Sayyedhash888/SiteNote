@@ -57,7 +57,10 @@ export async function prepareSnapshot(image, managed = false, persistent = true)
 
 export async function cacheSnapshot(id, blob) {
   try { await transaction('readwrite', store => store.put(blob, id)); }
-  catch { /* Cross-device access still works if the browser blocks its cache. */ }
+  catch (error) {
+    console.error('SiteNote snapshot cache', error.message);
+    window.dispatchEvent(new CustomEvent('sitenote-cache-error', { detail: error.message }));
+  }
 }
 
 export async function notebookMeta(id, value) {

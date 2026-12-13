@@ -890,7 +890,7 @@ async function setupDrawing() {
       return result.note;
     },
     capturePreview: captureReviewViewport,
-    canRetryCapture: () => preview.isReady() && (preview.canSnapshot() || screenshots.canCapturePreview()),
+    canRetryCapture: () => preview.isReady() && (preview.canSnapshot() || screenshots.canCapturePreview() || canRenderRoom()),
     composite: (image, canvas, legacy, managed, transparent) => compositeEvidence(image, canvas.view, canvas.shapes, canvas.pins, legacy, managed,
       (image || transparent) && new Set(canvas.ops?.map(op => op.id)), transparent),
     pinFor: pinPosition, send: sendReviewNote });
@@ -925,18 +925,93 @@ async function setupDrawing() {
       return (await response.json()).shapes;
     } });
 }
+window.addEventListener('sitenote-cache-error', event => statusMessage('Snapshot cache: ' + event.detail));
+
+function canRenderRoom() {
+  return !!state?.url && !state.local && (state.role === 'guest' ? state.guestCloudCapture : account?.cloudEnabled());
+}
+
+async function cloudFallback(viewport, errors, kind) {
+  const reason = errors.join(' ');
+  console.warn('SiteNote browser capture', reason);
+  if (!canRenderRoom()) throw Error(reason);
+  const { width, height } = viewport;
+  const guest = state.role === 'guest';
+  const headers = { 'Content-Type': 'application/json' };
+  const body = { url: state.url, width, height };
+  if (guest) headers.Authorization = 'Bearer ' + key;
+  else body.viewportOnly = true;
+  statusMessage('Requesting Cloud Render…');
+  try {
+    const path = guest ? '/api/rooms/' + state.roomId + '/capture' : '/api/capture';
+    const response = await reviewFetch(root + path, { method: 'POST', headers,
+      body: JSON.stringify(body), signal: AbortSignal.timeout(35000) });
+    const result = await response.json();
+    if (!response.ok) throw Error(result.message || 'HTTP ' + response.status);
+    const raw = result.screenshotBase64.replace(/^data:image\/(png|jpeg|webp);base64,/, '');
+    const dialog = $('cloud-confirm');
+    const image = dialog.querySelector('img');
+    image.src = 'data:image/' + (raw.startsWith('/9j') ? 'jpeg' : raw.startsWith('UklG') ? 'webp' : 'png') + ';base64,' + raw;
+    await image.decode();
+    if (image.naturalWidth !== width || image.naturalHeight < height) throw Error('Rendered viewport does not match this preview.');
+    const crop = { x: 0, y: 0, width, height };
+    const encoded = await screenshots.encode(image, crop, kind === 'legacy' ? 'live-legacy' : 'live');
+    const { webpDataUrl } = await import(resolveMod('./snapshot-encoding.js'));
+    const url = await webpDataUrl(encoded.blob);
+    image.src = url;
+    await image.decode();
+    $('cloud-reason').textContent = reason;
+    dialog.returnValue = '';
+    dialog.showModal();
+    await new Promise(resolve => dialog.addEventListener('close', resolve, { once: true }));
+    if (dialog.returnValue !== 'use') throw Error('Reviewer skipped the cloud image.');
+    return { ...encoded, url, cloud: true };
+  } catch (error) {
+    throw Error(reason + ' Cloud Render: ' + error.message);
+  } finally { $('cloud-confirm').querySelector('img').removeAttribute('src'); }
+}
+
+function explainCaptureFallback(error) {
+  // The helper rejects incomplete renders. Keep the reason visible while
+  // asking for a current-tab still, even when that fallback succeeds.
+  statusMessage(error.message);
+  return error.message;
+}
+
+async function captureWithTabFallback(viewport, kind = 'legacy') {
+  let reason;
+  if (preview.canSnapshot()) {
+    try {
+      const image = await preview.takeSnapshot();
+      if (image && screenshots.matches(image.width, image.height, viewport)) return image;
+      reason = 'Preview size changed.';
+    } catch (error) { reason = explainCaptureFallback(error); }
+  }
+  try { return await screenshots.capturePreview(preview.frame, viewport, kind); }
+  catch (error) { return cloudFallback(viewport, [reason, error.message].filter(Boolean), kind); }
+}
+
 async function captureReviewViewport(viewport, point, retry = false) {
   // Prefer tab capture immediately on retry to preserve the click. Without it,
   // a connected page helper can still retry the same held view.
+  const errors = [];
   if ((!retry || !screenshots.canCapturePreview()) && (state.local || preview.canSnapshot())) {
     try {
       const image = await preview.takeSnapshot({ point });
       if (image && screenshots.matches(image.width, image.height, viewport)) return image;
-    } catch {}
+      errors.push(image ? 'Preview size changed.' : 'Preview helper is unavailable.');
+    } catch (error) { errors.push(explainCaptureFallback(error)); }
   }
-  if (!preview.isReady()) return null;
+  if (!preview.isReady()) {
+    errors.push('Preview is not ready.');
+    return cloudFallback(viewport, errors, state.notebookId ? 'context' : 'legacy');
+  }
   const readViewport = preview.isDirect() && !preview.clientView().scroll ? preview.viewport : undefined;
-  return screenshots.grabPreview(preview.frame, viewport, { readViewport });
+  try { return await screenshots.grabPreview(preview.frame, viewport, { readViewport }); }
+  catch (error) {
+    errors.push('Tab capture: ' + error.message);
+    return cloudFallback(viewport, errors, state.notebookId ? 'context' : 'legacy');
+  }
 }
 window.addEventListener('keydown', event => {
   if (!clientReview || event.defaultPrevented || event.isComposing || event.altKey ||
@@ -1495,7 +1570,7 @@ function renderPreviewStatus() {
   const directCapture = ready && preview.canSnapshot();
   const tabCapture = ready && screenshots.canCapturePreview();
   const captureStatus = ready && !directCapture ?
-    (tabCapture ? 'Snapshots need tab sharing' : 'Sketch only · No page snapshots') : '';
+    (canRenderRoom() ? 'Cloud Render fallback' : tabCapture ? 'Snapshots need tab sharing' : 'Sketch only · No page snapshots') : '';
   for (const id of ['preview-capture-status', 'client-capture-status']) {
     const status = $(id);
     status.hidden = !captureStatus;
@@ -1504,7 +1579,8 @@ function renderPreviewStatus() {
   $('live-capture-hint').hidden = !live;
   changeText($('live-capture-hint'),
     !ready ? 'Opening the preview…' : directCapture ?
-      'Page capture is connected. Share a note to save a snapshot of this view.' : tabCapture ?
+      'Page capture is connected. Share a note to save a snapshot of this view.' : canRenderRoom() ?
+        'If browser capture fails, check the Cloud Render image before sharing.' : tabCapture ?
         'Share this tab to capture the marked view.' :
         'This browser can save marks, but cannot take a page snapshot of this Live URL.');
   if ($('owner-settings-dialog').open) updateSettingsContext();
@@ -1814,7 +1890,12 @@ async function sendReviewNote(body, beforeSend) {
     body.pin = details.pin;
     beforeSend();
     const result = await api(path, details, 'POST', true);
-    if (image.data) void evidenceReady.then(sync => sync.queueCrop(result.note.id, image, details.pin)).catch(() => {});
+    if (image.data && result.note?.before?.id) {
+      void evidenceReady.then(sync => sync.queueCrop(result.note.id, image, details.pin)).catch(error => {
+        console.error('SiteNote snapshot crop', error.message);
+        statusMessage('Snapshot crop: ' + error.message);
+      });
+    }
     notebooks?.changed(state.notebookId);
     return result;
   } catch (error) {
@@ -1856,8 +1937,7 @@ async function compareLiveNote(note) {
   dialog.close();
   try {
     const view = preview.clientView();
-    const image = (preview.canSnapshot() && await preview.takeSnapshot()) ||
-      await screenshots.capturePreview(preview.frame, view.viewport);
+    const image = await captureWithTabFallback(view.viewport);
     if (!image) throw Error('The current preview could not be captured.');
     const livePin = note.livePin || note.pin;
     if (livePin.route === currentNotebookRoute()) {
@@ -1991,7 +2071,7 @@ function renderLiveDrafts() {
     const unmatched = routePins.filter(({ item, pin }) => pin.visual_patch && !matched.has('pin:' + item.id)).slice(0, 20);
     if (state?.local && preview.canSnapshot() && unmatched.length) {
       pixelMatchTimer = setTimeout(async () => {
-        const image = await preview.takeSnapshot();
+        const image = await preview.takeSnapshot().catch(() => undefined); // Optional pin matching only.
         if (!image || pixelMatchKey !== currentKey) return;
         try {
           const { visualPinMatcher } = await notebookEvidenceModule;

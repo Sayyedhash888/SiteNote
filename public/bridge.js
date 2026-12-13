@@ -170,7 +170,42 @@ async function main() {
     const nonce = authorizePreviewHook(headers, helperUrl);
     const helper = '<script src="' + helperPath + anchorNamespace + '" nonce="' + nonce + '"></script>';
     let hasHead = false;
-    const tags = /<!--[\s\S]*?-->|<(script|style)\b((?:"[^"]*"|'[^']*'|[^'">])*)>([\s\S]*?)<\/\1\s*>|<([a-z][\w:-]*)((?:"[^"]*"|'[^']*'|[^'">])*)>/gi;
+    const tags = /<\/picture\s*>|<!--[\s\S]*?-->|<(script|style)\b((?:"[^"]*"|'[^']*'|[^'">])*)>([\s\S]*?)<\/\1\s*>|<([a-z][\w:-]*)((?:"[^"]*"|'[^']*'|[^'">])*)>/gi;
+    function imagePolicy(attributes) {
+      const candidates = [];
+      let explicit = false;
+      for (const [, key, dbl, single, bare] of attributes.matchAll(/\s+([^\s=/>]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?/g)) {
+        const value = dbl ?? single ?? bare ?? '';
+        switch (key.toLowerCase()) {
+          case 'crossorigin': explicit = true; break;
+          case 'src': candidates.push(value); break;
+          case 'srcset': candidates.push(...value.split(',').map(item => item.trim().split(/\s/)[0])); break;
+        }
+      }
+      const local = candidates.every(value => {
+        try {
+          const target = new URL(rebase(value, prefix), new URL(prefix + '/', origin));
+          return target.origin === origin.origin && target.pathname.startsWith(prefix + '/');
+        } catch { return false; }
+      });
+      return { explicit, local, hasSource: candidates.length > 0 };
+    }
+
+    // The img controls request mode for the entire picture. Collect even
+    // later source tags before emitting the fallback, ignoring raw script text.
+    const externalPictures = new Set();
+    let picture;
+    if (/<picture\b/i.test(html)) {
+      for (const match of html.matchAll(tags)) {
+        const tag = match[4]?.toLowerCase();
+        if (tag === 'picture') picture = match.index;
+        else if (/^<\/picture/i.test(match[0])) picture = undefined;
+        else if (tag === 'source' && picture !== undefined && !imagePolicy(match[5]).local) {
+          externalPictures.add(picture);
+        }
+      }
+    }
+    picture = undefined;
     function rewriteAttrs(attributes, tagName = '') {
       let updated = attributes.replace(/(\s(?:src|href|xlink:href|action|formaction|poster|data|srcset|style)\s*=\s*)("[^"]*"|'[^']*'|[^\s>]+)/gi,
         (all, name, quoted) => {
@@ -182,6 +217,10 @@ async function main() {
             : rebase(value, prefix);
           return name + quote + next + quote;
         });
+      if (tagName === 'img' && !externalPictures.has(picture)) {
+        const policy = imagePolicy(updated);
+        if (!policy.explicit && policy.hasSource && policy.local) updated = ' crossorigin="anonymous"' + updated;
+      }
       if (tagName === 'meta' && /\bhttp-equiv\s*=\s*(?:"refresh"|'refresh'|refresh)/i.test(updated)) {
         updated = updated.replace(/(\bcontent\s*=\s*)(["']?)(\d+\s*;\s*url\s*=\s*)([^"'\s>]+)(\2)/i,
           (_, attr, q, lead, url, qEnd) => attr + q + lead + rebase(url, prefix) + qEnd);
@@ -194,7 +233,7 @@ async function main() {
       }
       return updated;
     }
-    html = html.replace(tags, (tag, raw, rawAttrs, content, name, attrs) => {
+    html = html.replace(tags, (tag, raw, rawAttrs, content, name, attrs, offset) => {
       if (raw) {
         if (raw.toLowerCase() === 'style') content = rewriteCss(content, prefix);
         else if (raw.toLowerCase() === 'script' && /\btype\s*=\s*(?:"importmap"|'importmap'|importmap)/i.test(rawAttrs)) {
@@ -206,6 +245,8 @@ async function main() {
         return '<' + raw + rewriteAttrs(rawAttrs, raw.toLowerCase()) + '>' + content + '</' + raw + '>';
       }
       const tagName = name?.toLowerCase();
+      if (tagName === 'picture') picture = offset;
+      else if (/^<\/picture/i.test(tag)) picture = undefined;
       if (!hasHead && tagName === 'head') {
         hasHead = true;
         return tag + helper;

@@ -1,0 +1,26 @@
+# Browser isolation candidate
+
+**Staged locally only.** The files in this directory do not change the hosted service. The SiteNote Worker build does not include them. Do not enable public guest rendering on the strength of the application tests alone.
+
+## Read-only observations
+
+The inspected browser container used the bridge network sitenote-net, with two members, subnet 172.18.0.0/16 and a default gateway. The network was not marked internal. Only the browser service was inspected. The host port was bound to loopback. A loopback listener controls incoming traffic and says nothing about outbound access. The configured decision endpoint uses a local service name.
+
+The original server checks the initial HTTP(S) destination and resolves DNS once. It filters several IPv4 ranges and has a partial prefix test for IPv6. It allows Chromium to navigate independently, ignores navigation failure and can still return an image. No equivalent per-request check was present. The host firewall and the other network member were outside the inspection scope. No requests were made to metadata, host addresses or other services for isolation testing.
+
+## Application and connection controls
+
+- The zero-context server.patch targets /opt/sitenote-browser/server.js at SHA-256 e41a977a41dded809d9e85918fdacc5aa9ff8063957983ccca390cfd4a070ba4. It was generated and syntax-checked locally. Recheck the hash before applying it to a disposable build copy. Include network-policy.mjs alongside server.js in the candidate image. Keep the current image and running service untouched until cutover is approved.
+- Supply BROWSER_EGRESS as the fixed private HTTP proxy address and BROWSER_BLOCKED_CIDRS as a comma-separated list covering the actual Docker, host and management networks, including any globally routed host addresses. Never derive this list from a capture request. The guard checks every DNS answer for each intercepted request. Chromium receives an explicit proxy with loopback bypass removed. Service workers and WebSockets are disabled, popup pages are closed and redirected requests on the primary page are checked through CDP. Browser-local data and blob resources do not necessarily generate network requests. The isolated network must cover all traffic, including frames or browser activity outside the primary CDP target.
+- Run egress.mjs in a separate restricted proxy container. Its browserEgress factory takes the single browser peer IPv4 address and an independent networkPolicy function with the same deny list. Bind the returned server only to the private ingress interface, publish no proxy port, and permit no other client. It independently validates the hostname and every resolution, then dials a numeric IP for HTTP port 80 or HTTPS CONNECT port 443. The original hostname stays in the HTTP Host header or browser TLS handshake. No fallback to direct connections. Discard pre-policy cached captures.
+
+## Network proposal requiring a separate staging environment
+
+1. Put the renderer on a new dedicated internal bridge with no attachment to sitenote-net, no host networking, no Docker socket and no network administration capabilities. Use a non-root Chromium sandbox. Keep the existing tunnel route through the trusted API entrypoint. Keep the internal decision call in trusted code outside the browser network, for example through a fixed-purpose Unix socket broker. Do not allow general connectivity to the shared bridge for that call. This separation is a prerequisite for replacing the service.
+2. In the renderer namespace default-deny new outbound traffic. Permit only the pinned proxy endpoint and a dedicated resolver. Allow replies to the API entrypoint. Deny all other host, gateway, loopback, Docker, IPv4 and IPv6 private, link-local, metadata and direct Internet traffic. Disable IPv6 if no equivalent policy is installed. No shared host firewall changes are proposed.
+3. Only the proxy joins a separate outbound network. Enforce independent destination rules there before permitting public TCP 80 and 443. Deny every local route, host address and metadata range even when DNS changes. Limit DNS to the staging resolver. Reject traffic when policy installation fails. Keep policy management outside both application containers.
+4. In an isolated staging namespace, verify using synthetic destination counters and deny logs for direct requests, mixed public/private answers, redirects, DNS changes, subresources and proxy downtime. Confirm that the public fixture succeeds and the private fixture receives no connection. Test tunnel health, decision integration and pool capacity before any replacement. Roll back only the browser service if health checks fail.
+
+The local Chromium fixture uses a non-forwarding HTTP proxy. The proxy dial tests substitute the connection functions. These tests establish the decisions made in the candidate code. They cannot establish production firewall behavior or production reachability.
+
+References include [Playwright browser context interception](https://playwright.dev/docs/api/class-browsercontext#browser-context-route), [Docker bridge networking](https://docs.docker.com/engine/network/drivers/bridge/) and [OWASP SSRF prevention](https://cheatsheetseries.owasp.org/cheatsheets/Server_Side_Request_Forgery_Prevention_Cheat_Sheet.html).
