@@ -86,7 +86,8 @@ test('preview capture crops before reading pixels, reuses permission, and clears
         return { width, height, close() {} };
       },
       document: { body: { classList: { add() {}, remove() {} } },
-        createElement: () => ({ getContext: () => ({
+        createElement: tag => tag === 'video' ? { readyState: 2, videoWidth: 800, videoHeight: 400,
+          play() {}, pause() {}, requestVideoFrameCallback(done) { queueMicrotask(done); } } : ({ getContext: () => ({
           drawImage() {}, getImageData: () => ({ data: [255, 255, 255, 255, 10, 10, 10, 255] })
         }) }) },
       navigator: { mediaDevices: {

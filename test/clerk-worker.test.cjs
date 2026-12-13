@@ -56,13 +56,18 @@ test('Clerk sessions own Worker notebooks while guest, bridge and agent credenti
 
   assert.deepEqual(await read(call('/api/auth/config')), { mode: 'clerk', publishableKey: publishable, frontend: issuer, cloudCapture: true });
   const target = { url: 'https://example.org/page' };
+  const renderConsent = { 'X-SiteNote-Cloud-Consent': '1' };
   await read(call('/api/capture', { body: target }), 401);
   await read(call('/api/capture', { body: target, auth: 'sn_dev_' + 'a'.repeat(43) }), 401);
-  await read(call('/api/capture', { body: { url: 'https://127.0.0.1/' }, auth: alice }), 400);
+  const noOwnerConsent = await read(call('/api/capture', { body: target, auth: alice }), 403);
+  assert.equal(noOwnerConsent.code, 'CLOUD_CONSENT_REQUIRED');
+  const noModeConsent = await read(call('/api/capture/mode', { body: target, auth: alice }), 403);
+  assert.equal(noModeConsent.code, 'CLOUD_CONSENT_REQUIRED');
+  await read(call('/api/capture', { body: { url: 'https://127.0.0.1/' }, auth: alice, headers: renderConsent }), 400);
   await read(call('/api/capture', { body: target, auth: alice, headers: { Origin: 'https://evil.example.org' } }), 403);
-  await read(call('/api/capture/mode', { body: { ...target, remember: true }, auth: alice }));
+  await read(call('/api/capture/mode', { body: { ...target, remember: true }, auth: alice, headers: renderConsent }));
   assert.equal((await read(call('/api/capture/mode', {
-    body: { url: 'https://example.org/another' }, auth: alice
+    body: { url: 'https://example.org/another' }, auth: alice, headers: renderConsent
   }))).mode, 'cloud_browser');
   const home = await call('/');
   assert.match(home.headers.get('Content-Security-Policy'), /script-src 'self' https:\/\/sitenote-test\.clerk\.accounts\.dev/);
@@ -102,9 +107,11 @@ test('Clerk sessions own Worker notebooks while guest, bridge and agent credenti
   for (const change of [{ url: frame.url + '?other' }, { url: 'https://other.example.org/' }, { noCache: true }]) {
     await read(call(render, { auth: board.guest, body: { ...frame, ...change } }), 403);
   }
-  // Exercise durable admission without sending a real browser service request.
+  const noGuestConsent = await read(call(render, { auth: board.guest, body: frame }), 403);
+  assert.equal(noGuestConsent.code, 'CLOUD_CONSENT_REQUIRED');
+  // An unconsented request does not use a slot in the durable guest rate limit.
   for (let i = 0; i < 7; i++) {
-    await read(call(render, { auth: board.guest, body: { ...frame, width: 1 } }), i === 6 ? 429 : 400);
+    await read(call(render, { auth: board.guest, body: { ...frame, width: 1 }, headers: renderConsent }), i === 6 ? 429 : 400);
   }
   await read(call('/api/dev/active-notebook', { auth: alice, body: { notebook_id: board.notebook_id } }));
   await read(call('/api/dev/active-notebook', { auth: bob, body: { notebook_id: board.notebook_id } }), 404);

@@ -15,20 +15,46 @@ const screenshots = (() => {
   }
 
   function canCapturePreview() {
-    return typeof ImageCapture !== 'undefined' &&
-      !!navigator.mediaDevices?.getDisplayMedia && !!navigator.mediaDevices?.setCaptureHandleConfig;
+    // Mobile browsers can expose these names without supporting current-tab capture.
+    const ua = navigator.userAgent || '';
+    const mobile = navigator.userAgentData?.mobile || /Android|iPhone|iPad|iPod/i.test(ua) ||
+      (/Macintosh/i.test(ua) || navigator.platform === 'MacIntel') && navigator.maxTouchPoints > 1;
+    return !mobile && typeof ImageCapture === 'function' &&
+      typeof navigator.mediaDevices?.getDisplayMedia === 'function' &&
+      typeof navigator.mediaDevices?.setCaptureHandleConfig === 'function';
   }
 
-  let capturing = false, activeCheck, stream, captureHandle, cropSurface, restricted, captureEpoch = 0;
+  let capturing = false, activeCheck, stream, captureHandle, cropSurface, restricted, frameReady = false, captureEpoch = 0;
   function stopCapture() {
     captureEpoch++;
     const previous = stream;
     stream = captureHandle = cropSurface = undefined;
-    restricted = false;
+    restricted = frameReady = false;
     previous?.getTracks().forEach(track => track.stop());
     if (previous) navigator.mediaDevices.setCaptureHandleConfig({ permittedOrigins: [] });
   }
   window.addEventListener('pagehide', stopCapture);
+
+  async function waitForFirstFrame(video, selected, timeout) {
+    // The permission promise resolves before the chosen tab has necessarily produced a frame.
+    video.muted = video.playsInline = true;
+    let callback, fallback;
+    try {
+      video.srcObject = selected;
+      await Promise.race([timeout, video.play()]);
+      await Promise.race([timeout, new Promise(resolve => {
+        const ready = () => video.readyState >= 2 && video.videoWidth > 0 && video.videoHeight > 0;
+        callback = video.requestVideoFrameCallback?.(() => { if (ready()) resolve(); });
+        // A static tab may not schedule another compositor callback. Fall back to
+        // checking HAVE_CURRENT_DATA, never to assuming a timer produced pixels.
+        const poll = () => { if (ready()) resolve(); else fallback = setTimeout(poll, 32); };
+        fallback = setTimeout(poll, 120);
+      })]);
+    } finally {
+      clearTimeout(fallback);
+      if (callback !== undefined) video.cancelVideoFrameCallback?.(callback);
+    }
+  }
   function emptyFrame(bitmap) {
     const sample = document.createElement('canvas');
     sample.width = sample.height = 96;
@@ -43,7 +69,7 @@ const screenshots = (() => {
   }
 
   function canCheckPreview(frame) {
-    return !!stream && cropSurface === frame.parentElement;
+    return !!stream && frameReady && cropSurface === frame.parentElement;
   }
 
   async function grabPreview(frame, viewport, { check = false, readViewport } = {}) {
@@ -54,7 +80,7 @@ const screenshots = (() => {
     if (capturing) throw Error('A preview capture is already in progress.');
     capturing = true;
     const device = navigator.mediaDevices;
-    let bitmap, timer, finishCheck, expired = false;
+    let bitmap, player, timer, finishCheck, expired = false;
     if (check) activeCheck = new Promise(resolve => { finishCheck = resolve; });
     try {
       const first = !stream;
@@ -111,43 +137,54 @@ const screenshots = (() => {
           await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
         }
       })()]);
-      if (captureEpoch !== epoch) throw Error('Tab sharing ended before the preview could be captured.');
-      const grab = () => Promise.race([timeout, Promise.resolve(new ImageCapture(track).grabFrame()).then(frame => {
-        if (expired) frame.close();
-        return frame;
-      })]);
+      const current = () => {
+        if (captureEpoch !== epoch) throw Error('Tab sharing ended before the preview could be captured.');
+        if (track.getCaptureHandle?.()?.handle !== handle) {
+          stopCapture();
+          throw Error('The selected tab changed. Capture the SiteNote tab again.');
+        }
+      };
+      current();
+      if (!frameReady) {
+        player = document.createElement('video');
+        await waitForFirstFrame(player, stream, timeout);
+      }
+      const grab = () => {
+        current();
+        return Promise.race([timeout, Promise.resolve(new ImageCapture(track).grabFrame()).then(frame => {
+          if (expired) frame.close();
+          return frame;
+        })]);
+      };
       const fits = frame => {
         const current = readViewport?.() || viewport;
         return matches(frame.width, frame.height, current);
       };
-      bitmap = await grab();
-      if (first && cropSurface === surface && (!fits(bitmap) || emptyFrame(bitmap))) {
+      for (let attempt = 0; ; attempt++) {
+        bitmap = await grab();
+        current();
+        if (cropSurface !== surface) {
+          const { left, top, right, bottom } = surface.getBoundingClientRect();
+          const sx = bitmap.width / window.innerWidth, sy = bitmap.height / window.innerHeight;
+          const x = Math.round(left * sx), y = Math.round(top * sy);
+          const width = Math.round(right * sx) - x, height = Math.round(bottom * sy) - y;
+          if (x < 0 || y < 0 || x + width > bitmap.width || y + height > bitmap.height) {
+            throw Error('Fit the entire preview inside the window before capturing it.');
+          }
+          const full = bitmap;
+          bitmap = await createImageBitmap(full, x, y, width, height);
+          full.close();
+        }
+        current();
+        const problem = !fits(bitmap) ? 'The preview changed size. Capture it again.' :
+          emptyFrame(bitmap) ? 'The captured preview is blank. Wait for the site to load, or add a screenshot.' : null;
+        if (!problem) break;
+        // One cold retry, including browsers that need a software crop.
+        if (frameReady || attempt) throw Error(problem);
         bitmap.close();
         bitmap = undefined;
-        bitmap = await grab();
       }
-      if (track.getCaptureHandle?.()?.handle !== handle) {
-        stopCapture();
-        throw Error('The selected tab changed. Capture the SiteNote tab again.');
-      }
-      if (cropSurface !== surface) {
-        const { left, top, right, bottom } = surface.getBoundingClientRect();
-        const sx = bitmap.width / window.innerWidth, sy = bitmap.height / window.innerHeight;
-        const x = Math.round(left * sx), y = Math.round(top * sy);
-        const width = Math.round(right * sx) - x, height = Math.round(bottom * sy) - y;
-        if (x < 0 || y < 0 || x + width > bitmap.width || y + height > bitmap.height) {
-          throw Error('Fit the entire preview inside the window before capturing it.');
-        }
-        const full = bitmap;
-        bitmap = await createImageBitmap(full, x, y, width, height);
-        full.close();
-      }
-      if (!fits(bitmap)) {
-        throw Error('The preview changed size. Capture it again.');
-      }
-      if (emptyFrame(bitmap)) {
-        throw Error('The captured preview is blank. Wait for the site to load, or add a screenshot.');
-      }
+      frameReady = true;
       return bitmap;
     } catch (error) {
       bitmap?.close();
@@ -158,6 +195,10 @@ const screenshots = (() => {
       throw error;
     } finally {
       clearTimeout(timer);
+      if (player) {
+        player.pause();
+        player.srcObject = null;
+      }
       document.body.classList.remove('capturing-preview');
       capturing = false;
       if (finishCheck) {

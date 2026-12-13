@@ -2,7 +2,7 @@
 import { cloudSnapshot, prepareSnapshot } from './local-snapshots.js';
 import { encodeSnapshot } from './snapshot-encoding.js';
 
-export function createCloud({ url, room, managed, request, root, source, guardViewChange, notes, save, notify }) {
+export function createCloud({ url, room, managed, request, root, source, guardViewChange, notes, save, notify, cloudConsent }) {
   const get = name => document.getElementById('cloud-' + name);
   const panel = document.getElementById('cloud');
   const frame = /** @type {HTMLIFrameElement} */ (document.getElementById('preview'));
@@ -21,10 +21,11 @@ export function createCloud({ url, room, managed, request, root, source, guardVi
   const markers = new Map();
 
   async function post(path, options) {
+    if (!cloudConsent.allowed(room)) throw Error('Cloud Render has not been allowed for this review.');
     const response = await request(root + '/api/capture' + path, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      method: 'POST', headers: { 'Content-Type': 'application/json', 'X-SiteNote-Cloud-Consent': '1' },
       body: JSON.stringify({ url, ...options }),
-      signal: AbortSignal.any([lifetime.signal, AbortSignal.timeout(path ? 5000 : 35000)])
+      signal: AbortSignal.any([lifetime.signal, AbortSignal.timeout(path ? 5000 : 50000)])
     });
     const result = await response.json();
     if (!response.ok) throw Error(result.message || 'Cloud Render is unavailable.');
@@ -255,7 +256,11 @@ export function createCloud({ url, room, managed, request, root, source, guardVi
   });
   listen(toggle, 'click', () => {
     if (!saving && form.hidden) guardViewChange(() => {
-      if (!lifetime.signal.aborted) panel.hidden ? render(false, true) : direct(false);
+      if (lifetime.signal.aborted) return;
+      if (!panel.hidden) return direct(false);
+      void Promise.resolve(cloudConsent.run(room, () => render(false, true), undefined, {
+        reconsider: true, valid: () => !lifetime.signal.aborted
+      })).catch(error => notify(error.message));
     });
     else notify('Finish or cancel your pin first.');
   });
@@ -275,7 +280,8 @@ export function createCloud({ url, room, managed, request, root, source, guardVi
   listen(get('cancel'), 'click', () => { if (!saving) cancel(); });
   toggle.hidden = false;
   pinMode(true);
-  post('/mode', {}).catch(() => ({ mode: 'iframe' })).then(result => {
+  if (!cloudConsent.allowed(room)) direct(false);
+  else post('/mode', {}).catch(() => ({ mode: 'iframe' })).then(result => {
     if (!revision) result.mode === 'cloud_browser' ? render() : direct(true);
   });
   return { pins, locate, stop() {

@@ -6,7 +6,7 @@ const vm = require('node:vm');
 const source = readFileSync('public/client-review.js', 'utf8');
 const tick = () => new Promise(resolve => setImmediate(resolve));
 
-function harness(t, { shared, send, capture, attachBefore, scroll, online = true, direct = false, marks = [] } = {}) {
+function harness(t, { shared, send, capture, scroll, online = true, direct = false, marks = [] } = {}) {
   const local = shared?.local ?? new Map(), pending = shared?.pending ?? new Map();
   const browser = { onLine: online };
   const events = new Map(), elements = new Map(), sent = [], actions = [];
@@ -40,8 +40,8 @@ function harness(t, { shared, send, capture, attachBefore, scroll, online = true
     getText: () => text, clearText: next => { text = next; }, getRoute: () => '/',
     storage: Promise.resolve(storage), getCanvas: () => undefined, managed: () => false,
     composite: async (image, canvas, legacy, managed, transparent) => image || (transparent ? { drawingOnly: true } : null),
-    label: () => 'Saved', author: () => 'Client', saved() {}, notify() {}, attachBefore,
-    capturePreview: () => { actions.push('capture'); return capture ? capture() : null; },
+    label: () => 'Saved', author: () => 'Client', saved() {}, notify() {},
+    capturePreview: (_, __, retry) => { actions.push(retry ? 'retry capture' : 'capture'); return capture ? capture() : null; },
     pinFor: () => ({}), onUnavailable: code => actions.push(code), send: async body => {
       sent.push(structuredClone(body));
       return send ? send(body) : { note: {} };
@@ -114,21 +114,83 @@ test('offline queue recovers a frozen operation ID and a 410 preserves the note 
   assert.equal((await retry.client.exportEvidence()).id, saved.body.snapshot.id);
 });
 
-test('a failed automatic capture still shares the draft with its viewport and operation ID', async t => {
+test('failed capture holds the original draft across pagehide and reload; retry sends it once', async t => {
   const h = harness(t, { capture: () => { throw Error('Capture unavailable'); } });
   await h.client.start('tab');
   h.input('Keep this markup');
-  assert.equal(await h.client.browse(), true);
+  let switched = false;
+  assert.equal(await h.client.browse({ sendToAi: true, afterCapture: () => { switched = true; } }), false);
+  h.events.get('pagehide')();
+  h.events.get('online')();
   await tick();
-  assert.deepEqual(h.actions, ['flush', 'capture', 'browse']);
-  assert.equal(h.client.phase(), 'BROWSE_IDLE');
+  assert.equal(switched, false);
+  assert.deepEqual(h.actions, ['flush', 'capture']);
+  assert.equal(h.client.phase(), 'MARKUP_DIRTY');
+  assert.equal(h.sent.length, 0);
+  assert.equal(h.pending.size, 0);
+  assert.equal(h.local.get('unsaved_draft:tab:/').text, 'Keep this markup');
+  assert.match(h.elements.get('client-batch-message').textContent, /Draft not shared.*Retry capture.*add a screenshot.*Capture unavailable/);
+  for (const id of ['client-batch-retry-capture', 'client-batch-attach']) assert.equal(h.elements.get(id).hidden, false);
+  h.client.stop();
+  const retry = harness(t, { shared: h, capture: () => ({}) });
+  await retry.client.start('tab');
+  assert.equal(retry.sent.length, 0);
+  assert.equal(retry.client.draftText(), 'Keep this markup');
+  assert.equal(retry.elements.get('client-batch-retry-capture').hidden, false);
+  assert.equal(await retry.elements.get('client-batch-retry-capture').onclick(), true);
+  await tick();
+  assert.deepEqual(retry.actions, ['text', 'flush', 'retry capture', 'browse']);
+  assert.equal(retry.sent.length, 1);
+  assert.ok(retry.sent[0].sendToAi);
+  assert.equal(retry.sent[0].text, 'Keep this markup');
+  assert.ok(retry.sent[0].snapshot?.data);
+  assert.equal(retry.client.phase(), 'BROWSE_IDLE');
+});
+
+test('file attachment can complete the private draft when capture never becomes available', async t => {
+  const h = harness(t);
+  await h.client.start('tab');
+  h.input('Keep attachment');
+  assert.equal(await h.client.browse({ sendToAi: true }), false);
+  await h.client.browse({ image: {}, imageViewport: { width: 555, height: 333 } });
+  await tick();
   assert.equal(h.sent.length, 1);
-  assert.match(h.elements.get('client-batch-message').textContent, /without a page snapshot.*Capture unavailable/);
-  assert.equal(h.sent[0].text, 'Keep this markup');
-  assert.deepEqual(h.sent[0].viewport, { width: 400, height: 600 });
-  assert.ok(h.sent[0].operationId);
-  assert.equal(h.sent[0].snapshot, undefined);
-  assert.equal(h.sent[0].canvas_composited, undefined);
+  assert.equal(h.sent[0].text, 'Keep attachment');
+  assert.deepEqual(h.sent[0].viewport, { width: 555, height: 333 });
+  assert.ok(h.sent[0].snapshot?.data);
+  assert.ok(h.sent[0].sendToAi);
+  assert.equal(h.actions.filter(x => x === 'capture').length, 1);
+});
+
+test('pagehide during capture does not submit after leaving, or switch views', async t => {
+  let complete;
+  const h = harness(t, { capture: () => new Promise(resolve => { complete = resolve; }) });
+  await h.client.start('tab');
+  h.input('Leaving while waiting');
+  let switched = false;
+  const save = h.client.browse({ afterCapture() { switched = true; } });
+  h.events.get('pagehide')();
+  complete({});
+  assert.equal(await save, false);
+  await tick();
+  assert.equal(switched, false);
+  assert.equal(h.sent.length, 0);
+  assert.equal(h.pending.size, 0);
+  assert.equal(h.local.get('unsaved_draft:tab:/').text, 'Leaving while waiting');
+});
+
+test('old stored markup-only commits require draft recovery; reconnect cannot post them', async t => {
+  const pending = new Map([['old', { id: 'old', order: 1, body: { text: 'From an older client' } }]]);
+  const h = harness(t, { shared: { pending } });
+  await h.client.start('tab');
+  await h.events.get('online')();
+  assert.equal(h.sent.length, 0);
+  assert.equal(h.elements.get('client-batch-recover').hidden, false);
+  h.elements.get('client-batch-recover').onclick();
+  await tick();
+  assert.equal(h.pending.size, 0);
+  assert.equal(h.client.draftText(), 'From an older client');
+  assert.equal(h.elements.get('client-batch-attach').hidden, false);
 });
 
 test('a successful note response without evidence does not confirm a snapshot', async t => {
@@ -166,7 +228,7 @@ test('explicitly sharing a Live URL note keeps its captured view until Browse', 
 });
 
 test('the first marked Live URL view stays visible when the browser cannot track it', async t => {
-  const h = harness(t, { direct: true, marks: [{ points: [[10, 20]], size: .5 }] });
+  const h = harness(t, { direct: true, capture: () => ({}), marks: [{ points: [[10, 20]], size: .5 }] });
   await h.client.start('tab');
   h.input('First note');
   await h.client.browse();

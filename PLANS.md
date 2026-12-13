@@ -16,7 +16,7 @@ Build the monochrome responsive workspace with custom SVGs, Browse and Marker mo
 
 ## 4. Snapshot and resolution loop
 
-Implement DOM-first preview capture through the local relay or opted-in staging widget, browser tab capture when DOM capture is unavailable, preview-only cropping, WebP compression, file attachment, and cross-device comparison and download in the thread. Save each note’s markup when both capture paths fail and support retrying from the held view. Implement Open → Fixed → Approved and Fixed → Open with durable history, optimistic concurrency, role authorization, and idempotency. Write and run state transition tests for allowed, invalid, concurrent, and retried actions.
+Implement DOM-first preview capture through the local relay or opted-in staging widget, browser tab capture when DOM capture is unavailable, preview-only cropping, WebP compression, file attachment, and cross-device comparison and download in the thread. Keep each note’s markup in an unsent draft when capture fails and support retry or manual attachment from the held view. Implement Open → Fixed → Approved and Fixed → Open with durable history, optimistic concurrency, role authorization, and idempotency. Write and run state transition tests for allowed, invalid, concurrent, and retried actions.
 
 ## 5. End-to-end readiness
 

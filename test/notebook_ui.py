@@ -271,26 +271,15 @@ class NotebookInteractionTests(unittest.TestCase):
             desktop.evaluate("window.denyTabCapture = true")
         desktop.locator("#client-batch-share").click()
         locked = desktop.locator(".captured-preview")
-        expect(locked).to_be_visible(timeout=18000)
-        expect(desktop.locator("#notes-count")).to_have_text("1")
         if not real_target:
-            original_note, = desktop.request.get(room).json()["notes"]
-            self.assertTrue(original_note["hasCanvasSketch"])
-            self.assertIsNone(original_note.get("before"))
+            expect(desktop.locator("#client-batch-message")).to_contain_text("Draft not shared", timeout=18000)
+            self.assertEqual(desktop.request.get(room).json()["notes"], [])
             desktop.evaluate("window.denyTabCapture = false")
-            desktop.evaluate("""() => {
-                window.captureMessages = [];
-                const toast = document.querySelector('#toast');
-                new MutationObserver(() => window.captureMessages.push(toast.textContent)).observe(toast, { childList: true });
-            }""")
             desktop.get_by_role("button", name="Retry capture").click()
-            try:
-                expect(desktop.locator(".captured-preview.drawing-only")).to_have_count(0, timeout=20000)
-            except AssertionError as error:
-                self.fail(f"Retry capture did not replace the held drawing: {desktop.evaluate('window.captureMessages')}\n{error}")
-            upgraded, = desktop.request.get(room).json()["notes"]
-            self.assertEqual(upgraded["id"], original_note["id"])
-            self.assertGreater(upgraded["before"]["bytes"], 0)
+        expect(locked).to_be_visible(timeout=20000)
+        expect(desktop.locator("#notes-count")).to_have_text("1")
+        captured_note, = desktop.request.get(room).json()["notes"]
+        self.assertGreater(captured_note["before"]["bytes"], 0)
         shape_route = re.sub(r"^https://[^/]+", "", preview_url) or "/"
         shapes = desktop.request.get(room + "/canvas", params={"route": shape_route}).json()["shapes"]
         shape, = [shape for shape in shapes if shape["type"] == "text"]

@@ -64,3 +64,18 @@ export function webpDataUrl(blob) {
     reader.readAsDataURL(blob);
   });
 }
+
+export async function encodeCloudSnapshot(image, payload, viewport, kind = 'live') {
+  const raw = typeof payload === 'string' ? payload.replace(/^data:image\/(png|jpeg|webp);base64,/, '') : '';
+  const mime = raw.startsWith('iVBORw0K') ? 'png' : raw.startsWith('/9j') ? 'jpeg' :
+    raw.startsWith('UklG') ? 'webp' : null;
+  if (!mime) throw Error('Cloud Render did not return a supported image.');
+  image.src = 'data:image/' + mime + ';base64,' + raw;
+  await image.decode();
+  const { width, height } = viewport;
+  if (image.naturalWidth !== width || image.naturalHeight < height) {
+    throw Error('Rendered viewport does not match this preview.');
+  }
+  const encoded = await encodeSnapshot(image, { x: 0, y: 0, width, height }, kind);
+  return { ...encoded, url: await webpDataUrl(encoded.blob) };
+}

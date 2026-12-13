@@ -558,7 +558,7 @@ function renderNotes() {
       });
       $('historical-actions').hidden = !note.pin;
       $('repin-note').hidden = state.role !== 'owner' || !state.local;
-      $('compare-live').hidden = !preview.canSnapshot() && !screenshots.canCapturePreview();
+      $('compare-live').hidden = !canRenderRoom() && !preview.canSnapshot() && !screenshots.canCapturePreview();
       $('compare-live').textContent = 'Compare with live view';
       $('compare-live').onclick = () => void compareLiveNote(note);
       $('repin-note').onclick = () => repinNote(note);
@@ -883,14 +883,8 @@ async function setupDrawing() {
     label: () => state.temporary ? 'Note added to temporary notebook' : state.mode === 'solo' ? 'Note saved' : 'Note saved & shared',
     onUnavailable: showReviewUnavailable, notify: statusMessage, managed: () => !!state.notebookId,
     stopCapture: screenshots.stopCapture,
-    attachBefore: async (note, snapshot, operationId) => {
-      const { visual_patch, ...image } = snapshot;
-      const result = await api(reviewApi + '/notes/' + encodeURIComponent(note.id) + '/before',
-        { version: note.version, snapshot: image, operationId: 'before-' + operationId }, 'POST', true);
-      return result.note;
-    },
     capturePreview: captureReviewViewport,
-    canRetryCapture: () => preview.isReady() && (preview.canSnapshot() || screenshots.canCapturePreview() || canRenderRoom()),
+    canRetryCapture: () => canRenderRoom() || preview.isReady() && (preview.canSnapshot() || screenshots.canCapturePreview()),
     composite: (image, canvas, legacy, managed, transparent) => compositeEvidence(image, canvas.view, canvas.shapes, canvas.pins, legacy, managed,
       (image || transparent) && new Set(canvas.ops?.map(op => op.id)), transparent),
     pinFor: pinPosition, send: sendReviewNote });
@@ -927,91 +921,79 @@ async function setupDrawing() {
 }
 window.addEventListener('sitenote-cache-error', event => statusMessage('Snapshot cache: ' + event.detail));
 
+const cloudConsent = createCloudConsent($('cloud-permission'), {
+  getItem: key => sessionStorage.getItem(key),
+  setItem: (key, value) => sessionStorage.setItem(key, value)
+});
+
 function canRenderRoom() {
   return !!state?.url && !state.local && (state.role === 'guest' ? state.guestCloudCapture : account?.cloudEnabled());
 }
 
-async function cloudFallback(viewport, errors, kind) {
-  const reason = errors.join(' ');
-  console.warn('SiteNote browser capture', reason);
-  if (!canRenderRoom()) throw Error(reason);
+async function captureCloudViewport(viewport, kind) {
   const { width, height } = viewport;
   const guest = state.role === 'guest';
-  const headers = { 'Content-Type': 'application/json' };
+  const headers = { 'Content-Type': 'application/json', 'X-SiteNote-Cloud-Consent': '1' };
   const body = { url: state.url, width, height };
   if (guest) headers.Authorization = 'Bearer ' + key;
   else body.viewportOnly = true;
   statusMessage('Requesting Cloud Render…');
+  const dialog = $('cloud-confirm');
+  const image = dialog.querySelector('img');
   try {
     const path = guest ? '/api/rooms/' + state.roomId + '/capture' : '/api/capture';
     const response = await reviewFetch(root + path, { method: 'POST', headers,
-      body: JSON.stringify(body), signal: AbortSignal.timeout(35000) });
+      body: JSON.stringify(body), signal: AbortSignal.timeout(50000) });
     const result = await response.json();
     if (!response.ok) throw Error(result.message || 'HTTP ' + response.status);
-    const raw = result.screenshotBase64.replace(/^data:image\/(png|jpeg|webp);base64,/, '');
-    const dialog = $('cloud-confirm');
-    const image = dialog.querySelector('img');
-    image.src = 'data:image/' + (raw.startsWith('/9j') ? 'jpeg' : raw.startsWith('UklG') ? 'webp' : 'png') + ';base64,' + raw;
+    const { encodeCloudSnapshot } = await import(resolveMod('./snapshot-encoding.js'));
+    const encoded = await encodeCloudSnapshot(image, result.screenshotBase64, viewport,
+      kind === 'legacy' ? 'live-legacy' : 'live');
+    image.src = encoded.url;
     await image.decode();
-    if (image.naturalWidth !== width || image.naturalHeight < height) throw Error('Rendered viewport does not match this preview.');
-    const crop = { x: 0, y: 0, width, height };
-    const encoded = await screenshots.encode(image, crop, kind === 'legacy' ? 'live-legacy' : 'live');
-    const { webpDataUrl } = await import(resolveMod('./snapshot-encoding.js'));
-    const url = await webpDataUrl(encoded.blob);
-    image.src = url;
-    await image.decode();
-    $('cloud-reason').textContent = reason;
+    if (terminated) throw Error('The review was closed before capture finished.');
+    $('cloud-reason').textContent = 'This is a fresh render of the review URL. Check that it matches the marked view before attaching.';
     dialog.returnValue = '';
     dialog.showModal();
     await new Promise(resolve => dialog.addEventListener('close', resolve, { once: true }));
-    if (dialog.returnValue !== 'use') throw Error('Reviewer skipped the cloud image.');
-    return { ...encoded, url, cloud: true };
+    if (dialog.returnValue !== 'use') throw Error('Cloud Render image was not attached.');
+    return { ...encoded, cloud: true };
   } catch (error) {
-    throw Error(reason + ' Cloud Render: ' + error.message);
-  } finally { $('cloud-confirm').querySelector('img').removeAttribute('src'); }
+    throw Error('Cloud Render: ' + error.message);
+  } finally { image.removeAttribute('src'); }
 }
 
-function explainCaptureFallback(error) {
-  // The helper rejects incomplete renders. Keep the reason visible while
-  // asking for a current-tab still, even when that fallback succeeds.
-  statusMessage(error.message);
-  return error.message;
-}
-
-async function captureWithTabFallback(viewport, kind = 'legacy') {
-  let reason;
-  if (preview.canSnapshot()) {
-    try {
-      const image = await preview.takeSnapshot();
-      if (image && screenshots.matches(image.width, image.height, viewport)) return image;
-      reason = 'Preview size changed.';
-    } catch (error) { reason = explainCaptureFallback(error); }
-  }
-  try { return await screenshots.capturePreview(preview.frame, viewport, kind); }
-  catch (error) { return cloudFallback(viewport, [reason, error.message].filter(Boolean), kind); }
-}
-
-async function captureReviewViewport(viewport, point, retry = false) {
-  // Prefer tab capture immediately on retry to preserve the click. Without it,
-  // a connected page helper can still retry the same held view.
-  const errors = [];
-  if ((!retry || !screenshots.canCapturePreview()) && (state.local || preview.canSnapshot())) {
-    try {
+function captureBySource(viewport, { point, kind = 'legacy', retry = false, crop = false } = {}) {
+  const readViewport = preview.isDirect() && !preview.clientView().scroll ? preview.viewport : undefined;
+  const localCapture = (preferTab = retry) => selectReviewCapture({
+    helper: preview.canSnapshot() ? async () => {
       const image = await preview.takeSnapshot({ point });
       if (image && screenshots.matches(image.width, image.height, viewport)) return image;
-      errors.push(image ? 'Preview size changed.' : 'Preview helper is unavailable.');
-    } catch (error) { errors.push(explainCaptureFallback(error)); }
-  }
-  if (!preview.isReady()) {
-    errors.push('Preview is not ready.');
-    return cloudFallback(viewport, errors, state.notebookId ? 'context' : 'legacy');
-  }
-  const readViewport = preview.isDirect() && !preview.clientView().scroll ? preview.viewport : undefined;
-  try { return await screenshots.grabPreview(preview.frame, viewport, { readViewport }); }
-  catch (error) {
-    errors.push('Tab capture: ' + error.message);
-    return cloudFallback(viewport, errors, state.notebookId ? 'context' : 'legacy');
-  }
+      image?.close?.();
+      throw Error(image ? 'Preview size changed.' : 'Preview helper is unavailable.');
+    } : null,
+    tab: preview.isReady() && screenshots.canCapturePreview() ? () => crop
+      ? screenshots.capturePreview(preview.frame, viewport, kind)
+      : screenshots.grabPreview(preview.frame, viewport, { readViewport }) : null,
+    retry: preferTab,
+    onHelperError: error => statusMessage(error.message)
+  });
+  if (!canRenderRoom()) return localCapture();
+  const { roomId, url } = state;
+  return cloudConsent.run(roomId, () => captureCloudViewport(viewport, kind), () => {
+    renderPreviewStatus();
+    return localCapture(true);
+  }, {
+    valid: () => !terminated && state?.roomId === roomId && state.url === url
+  });
+}
+
+function captureWithTabFallback(viewport, kind = 'legacy') {
+  return captureBySource(viewport, { kind, crop: true });
+}
+
+function captureReviewViewport(viewport, point, retry = false) {
+  return captureBySource(viewport, { point, retry, kind: state.notebookId ? 'context' : 'legacy' });
 }
 window.addEventListener('keydown', event => {
   if (!clientReview || event.defaultPrevented || event.isComposing || event.altKey ||
@@ -1569,8 +1551,10 @@ function renderPreviewStatus() {
   const ready = live && preview.isReady() && !localIssue;
   const directCapture = ready && preview.canSnapshot();
   const tabCapture = ready && screenshots.canCapturePreview();
-  const captureStatus = ready && !directCapture ?
-    (canRenderRoom() ? 'Cloud Render fallback' : tabCapture ? 'Snapshots need tab sharing' : 'Sketch only · No page snapshots') : '';
+  const cloud = live && canRenderRoom() && !cloudConsent.declined(state.roomId);
+  const manualLocal = available && state.local && !preview.canSnapshot() && !screenshots.canCapturePreview();
+  const captureStatus = cloud ? 'Snapshots use Cloud Render' : manualLocal ? 'Add a screenshot if capture is unavailable' :
+    ready && !directCapture ? (tabCapture ? 'Snapshots need tab sharing' : 'Add a screenshot to attach a page image') : '';
   for (const id of ['preview-capture-status', 'client-capture-status']) {
     const status = $(id);
     status.hidden = !captureStatus;
@@ -1578,11 +1562,11 @@ function renderPreviewStatus() {
   }
   $('live-capture-hint').hidden = !live;
   changeText($('live-capture-hint'),
-    !ready ? 'Opening the preview…' : directCapture ?
-      'Page capture is connected. Share a note to save a snapshot of this view.' : canRenderRoom() ?
-        'If browser capture fails, check the Cloud Render image before sharing.' : tabCapture ?
+    cloud ? 'Check the Cloud Render image before attaching it to a note.' :
+      !ready ? 'Opening the preview…' : directCapture ?
+      'Page capture is connected. Share a note to save a snapshot of this view.' : tabCapture ?
         'Share this tab to capture the marked view.' :
-        'This browser can save marks, but cannot take a page snapshot of this Live URL.');
+        'This browser cannot take a page snapshot of this Live URL. Add a screenshot to share the marked view.');
   if ($('owner-settings-dialog').open) updateSettingsContext();
   if ($('action-dialog').open) syncActionCapture();
   if (clientReview?.phase() === 'MARKUP_DIRTY') clientReview.update();
@@ -1690,7 +1674,7 @@ async function openPreview(url, local) {
     if (revision !== sourceRevision) return;
     cloud = createCloud({
       url, room: state.roomId, managed: !!state.notebookId, guardViewChange,
-      request: reviewFetch, root, notify: statusMessage,
+      request: reviewFetch, root, notify: statusMessage, cloudConsent,
       notes: () => state.notes,
       source: show => preview.setSource(show ? url : '', false),
       async save(body) {

@@ -8,9 +8,21 @@ const bundle = buildSync({ entryPoints: ['src/cloud-capture.mjs'], bundle: true,
 const { blocked, captureRequest } = Function('module', 'require', bundle + '\nreturn module.exports')({}, require);
 const origin = new URL('https://review.example.org/');
 const env = { BROWSER_WORKER_URL: 'https://browser.example.org', BROWSER_WORKER_TOKEN: 'private-token' };
-const request = args => new Request(origin, { method: 'POST',
-  headers: { Cookie: 'private', Authorization: 'Bearer session' },
+const request = (args, consent = '1') => new Request(origin, { method: 'POST',
+  headers: { Cookie: 'private', Authorization: 'Bearer session', ...(consent && { 'X-SiteNote-Cloud-Consent': consent }) },
   body: JSON.stringify({ url: 'https://www.example.com/', ...args }) });
+
+test('Cloud Render and its mode probe cannot send a URL without explicit consent', async t => {
+  const upstream = t.mock.method(global, 'fetch', async () => assert.fail('Cloud Render reached an upstream service'));
+  for (const consent of ['', '0', 'false']) {
+    for (const [mode, guest] of [[false, undefined], [true, undefined], [false, { url: 'https://www.example.com/' }]]) {
+      const response = await captureRequest(request({}, consent), env, null, mode, guest);
+      assert.equal(response.status, 403);
+      assert.equal((await response.json()).code, 'CLOUD_CONSENT_REQUIRED');
+    }
+  }
+  assert.equal(upstream.mock.callCount(), 0);
+});
 
 test('framing policy uses enforcing ancestors and exact origins', () => {
   for (const [policy, expected] of [
@@ -48,7 +60,7 @@ test('capture forwards only approved options and masks upstream failures', async
     assert.equal(options.redirect, 'manual');
     assert.deepEqual(options.headers, { Authorization: 'Bearer private-token', 'Accept-Encoding': 'identity', 'Content-Type': 'application/json' });
     assert.deepEqual(JSON.parse(options.body), { url: 'https://www.example.com/', width: 1280, height: 720,
-      fullPage: true, waitMs: 500, noCache: true });
+      fullPage: true, waitMs: 3000, noCache: true });
     return count === 1 ? Response.json({ ok: true, pageSize: { width: 1280, height: 2400 }, screenshotBase64: 'abc' })
       : new Response('private-token', { status: 500 });
   });
@@ -91,6 +103,8 @@ test('public redirects are allowed for accounts, guests only receive their exact
     const sent = JSON.parse(options.body);
     assert.equal(sent.url, url);
     assert.equal(sent.fullPage, false);
+    assert.equal(sent.waitMs, 3000);
+    assert.equal(sent.noCache, true);
     return Response.json({ ok: true, finalUrl, screenshotBase64: 'image', pageSize: { width: 800, height: 600 },
       elements: [{ name: 'private' }], consoleErrors: ['private'] });
   });
@@ -101,6 +115,17 @@ test('public redirects are allowed for accounts, guests only receive their exact
   assert.equal((await guest()).status, 502);
   finalUrl = url;
   assert.deepEqual(await (await guest()).json(), { screenshotBase64: 'image' });
+});
+
+test('full-page review stills use the server settle budget without disabling optional caching', async t => {
+  t.mock.method(global, 'fetch', async (_, options) => {
+    const sent = JSON.parse(options.body);
+    assert.equal(sent.fullPage, true);
+    assert.equal(sent.waitMs, 3000);
+    assert.equal(sent.noCache, false);
+    return Response.json({ ok: true, pageSize: { width: 1280, height: 2400 }, screenshotBase64: 'image' });
+  });
+  assert.equal((await captureRequest(request({ waitMs: 60000 }), env, {}, false)).status, 200);
 });
 
 test('workerd reaches the browser service without following service redirects', async t => {
@@ -124,7 +149,7 @@ test('workerd reaches the browser service without following service redirects', 
     }
   }));
   t.after(() => mf.dispose());
-  const capture = () => mf.dispatchFetch(origin, { method: 'POST', body: JSON.stringify({ url: 'https://www.example.com/' }) });
+  const capture = () => mf.dispatchFetch(origin, { method: 'POST', headers: { 'X-SiteNote-Cloud-Consent': '1' }, body: JSON.stringify({ url: 'https://www.example.com/' }) });
   const redirect = await capture();
   assert.equal(redirect.status, 502);
   assert.match((await redirect.json()).message, /endpoint redirected/);

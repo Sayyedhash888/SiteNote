@@ -104,9 +104,15 @@ class BrowserCapture(unittest.TestCase):
         page.route("**/api/capture/mode", mode)
         page.route("**/api/capture", capture)
         self.open(page, None)
+        self.assertEqual((calls, modes), ([], []))
         page.locator("#preview").dispatch_event("error")
+        self.assertEqual((calls, modes), ([], []))
+        page.locator("#cloud-toggle").click()
+        expect(page.locator("#cloud-permission")).to_be_visible()
+        self.assertEqual((calls, modes), ([], []))
+        page.get_by_role("button", name="Allow Cloud Render").click()
         expect(page.locator("#cloud-warning")).to_contain_text("login_wall")
-        self.assertTrue(modes[1]["remember"])
+        self.assertTrue(modes[0]["remember"])
         page.locator("#cloud-retry").click()
         expect(page.locator("#cloud-warning")).to_be_hidden()
         page.locator("#cloud-diagnostics").click()
@@ -350,7 +356,14 @@ class BrowserCapture(unittest.TestCase):
         if os.getenv("SITENOTE_REAL_LOGO") != "1":
             data = io.BytesIO()
             Image.new("RGB", (580, 164), "#2255aa").save(data, "PNG")
-            page.route(url, lambda route: route.fulfill(content_type="image/png", body=data.getvalue()))
+            # A no-CORS <img> can render while JS cannot read the same resource.
+            # Playwright may synthesize permissive headers on intercepted fetches;
+            # model the failed cross-origin read explicitly, not just an absent header.
+            def public_logo(route):
+                if route.request.resource_type in ("fetch", "xhr"):
+                    return route.abort("accessdenied")
+                route.fulfill(content_type="image/png", body=data.getvalue())
+            page.route(url, public_logo)
         with page.expect_response(lambda r: r.url == url) as response:
             page.goto(self.origin + "/r/" + self.room["guest"], wait_until="networkidle")
         self.assertTrue(response.value.ok)
@@ -373,10 +386,14 @@ class BrowserCapture(unittest.TestCase):
                 expect(img).to_be_visible()
         expect(frame.locator("#local")).to_have_attribute("crossorigin", "anonymous")
 
-    def share_logo_note(self, page):
+    def share_logo_note(self, page, expect_image=True):
         page.locator("[data-tool=text]").click()
         page.locator(".shape-canvas").click(position={"x": 640, "y": 260})
         page.get_by_role("textbox", name="Drawing text").fill("Check logos")
+        if not expect_image:
+            page.locator("[data-tool=browse]").click()
+            self.expect_private_draft(page)
+            return
         with page.expect_response(lambda r: r.request.method == "POST" and r.url.endswith("/notes"), timeout=20000) as saved:
             page.locator("[data-tool=browse]").click()
         self.assertTrue(saved.value.ok)
@@ -403,12 +420,12 @@ class BrowserCapture(unittest.TestCase):
     def test_non_cors_logo_without_tab(self):
         page = self.logo_page('<img src="LOGO">')
         expect(page.frame_locator("#preview").locator("img")).to_have_js_property("naturalWidth", 580)
-        self.assertFalse(self.share_logo_note(page).get("before"))
+        self.share_logo_note(page, expect_image=False)
         expect(page.locator("#client-batch-message")).to_contain_text("Visible image could not be captured")
 
     def test_non_cors_background_without_tab(self):
         page = self.logo_page('<div style="width:580px;height:164px;background:url(LOGO)"></div>')
-        self.assertFalse(self.share_logo_note(page).get("before"))
+        self.share_logo_note(page, expect_image=False)
         expect(page.locator("#client-batch-message")).to_contain_text("Visible background image could not be captured")
 
     def test_non_cors_logos_current_tab_pixels(self):
@@ -459,10 +476,8 @@ class BrowserCapture(unittest.TestCase):
         page.locator("[data-tool=text]").click()
         page.locator(".shape-canvas").click(position={"x": 170, "y": 240})
         page.get_by_role("textbox", name="Drawing text").fill("Unreadable canvas")
-        with page.expect_response(lambda r: r.request.method == "POST" and r.url.endswith("/notes")) as saved:
-            page.locator("[data-tool=browse]").click()
-        self.assertTrue(saved.value.ok)
-        self.assertFalse(saved.value.json()["note"].get("before"))
+        page.locator("[data-tool=browse]").click()
+        self.expect_private_draft(page)
         expect(page.locator("#client-batch-message")).to_contain_text("Cannot read visible canvas")
         self.assertTrue(any("Cannot read visible canvas" in item for item in errors))
 
@@ -533,6 +548,13 @@ class BrowserCapture(unittest.TestCase):
     def test_owned_zephyr_desktop(self):
         self.verify(False, mobile=False)
 
+    def expect_private_draft(self, page):
+        expect(page.locator("#client-batch-message")).to_contain_text("Draft not shared", timeout=20000)
+        expect(page.locator("#client-batch")).to_have_attribute("data-phase", "MARKUP_DIRTY")
+        expect(page.locator("#client-batch-retry-capture")).to_be_visible()
+        expect(page.locator("#client-batch-attach")).to_be_visible()
+        self.assertEqual(page.request.get(self.origin + "/api/session/" + self.room["owner"]).json()["notes"], [])
+
     def test_ordinary_framed_desktop_without_tab_permission(self):
         self.create(False)
         page = self.new_page(False)
@@ -541,9 +563,5 @@ class BrowserCapture(unittest.TestCase):
         page.locator("[data-tool=text]").click()
         page.locator(".shape-canvas").click(position={"x": 170, "y": 240})
         page.get_by_role("textbox", name="Drawing text").fill("Desktop URL")
-        with page.expect_response(lambda r: r.request.method == "POST" and r.url.endswith("/notes")) as saved:
-            page.locator("[data-tool=browse]").click()
-        self.assertTrue(saved.value.ok)
-        note = saved.value.json()["note"]
-        self.assertEqual(note["text"], "Desktop URL")
-        self.assertFalse(note.get("before"))
+        page.locator("[data-tool=browse]").click()
+        self.expect_private_draft(page)
