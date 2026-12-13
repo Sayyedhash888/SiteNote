@@ -141,13 +141,12 @@ body.orbit-active::before {
   z-index: 3;
 }
 
-.front-face::after {
-  content: "";
+.cov-glare {
   position: absolute;
   inset: -20%;
   background: linear-gradient(115deg, transparent 36%, rgba(255, 255, 255, .42) 50%, transparent 64%);
   mix-blend-mode: soft-light;
-  transform: translateX(calc(var(--gx, 0) * 18%));
+  transform: translateX(0%);
   pointer-events: none;
   z-index: 4;
 }

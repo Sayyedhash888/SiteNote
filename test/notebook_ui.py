@@ -139,7 +139,7 @@ class NotebookInteractionTests(unittest.TestCase):
 
     def test_create_form_adapts_to_short_and_narrow_viewports(self):
         page = self.page
-        page.goto(self.origin)
+        page.goto(self.origin + "/?homeMode=classic")
         create = page.locator("#create-button")
         for width, height in [(1350, 745), (1280, 640), (1024, 600), (768, 1024), (390, 844)]:
             with self.subTest(width=width, height=height):
@@ -169,7 +169,7 @@ class NotebookInteractionTests(unittest.TestCase):
             self.assertTrue(response.ok)
         page.reload(wait_until="networkidle")
         expect(page.locator("#notes-count")).to_have_text("4")
-        page.goto(self.origin, wait_until="networkidle")
+        page.goto(self.origin + "/?homeMode=classic", wait_until="networkidle")
         page.get_by_role("button", name="Saved notebooks").click()
         expect(page.get_by_role("option")).to_have_count(1)
         expect(page.get_by_role("option")).to_contain_text("4 notes")

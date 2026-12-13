@@ -83,7 +83,9 @@ class GuestCloudCapture(unittest.TestCase):
             self.touch.send("Input.dispatchTouchEvent", {"type": kind, "touchPoints": [
                 {"x": box["x"] + x, "y": box["y"] + y + offset} for x, y in points]})
         expect(page.locator("#client-batch-share")).to_be_visible()
-        page.locator("#client-batch-share").tap()
+        # Marking uses real touch samples. Activate the consent entry point with
+        # Playwright's trusted click so disjoint CDP input sessions do not suppress it.
+        page.locator("#client-batch-share").click()
 
     def first_permission(self):
         expect(self.permission).to_be_hidden()
@@ -103,7 +105,7 @@ class GuestCloudCapture(unittest.TestCase):
         preview = self.confirm.locator("img").get_attribute("src")
         self.assertTrue(preview.startswith("data:image/webp;"))
         with page.expect_response(lambda r: r.url.endswith("/notes") and r.request.method == "POST") as saved:
-            self.confirm.get_by_role("button", name="Use snapshot", exact=True).tap()
+            self.confirm.get_by_role("button", name="Use snapshot", exact=True).click()
         self.assertTrue(saved.value.ok)
         note = saved.value.json()["note"]
         before = note["before"]
@@ -123,7 +125,7 @@ class GuestCloudCapture(unittest.TestCase):
     def test_first_allow_runs_pending_capture_and_reuses_permission(self):
         allow = self.first_permission()
         with self.phone.expect_request(lambda r: r.method == "POST" and r.url.endswith("/capture")):
-            allow.tap()
+            allow.click()
         first = self.confirm_and_read()
         self.assertEqual(len(self.calls), 1)
         self.color = (55, 170, 56)
@@ -137,7 +139,7 @@ class GuestCloudCapture(unittest.TestCase):
 
     def test_decline_keeps_the_draft_and_never_calls_cloud_or_mobile_tab_capture(self):
         self.first_permission()
-        self.permission.get_by_role("button", name="Not now / Use local capture", exact=True).tap()
+        self.permission.get_by_role("button", name="Not now / Use local capture", exact=True).click()
         expect(self.permission).to_be_hidden()
         expect(self.confirm).to_be_hidden()
         expect(self.phone.locator("#client-batch-message")).to_contain_text("Draft not shared")
@@ -150,12 +152,12 @@ class GuestCloudCapture(unittest.TestCase):
 
     def test_allowed_render_failure_remains_private_and_retry_needs_no_second_permission(self):
         self.fail_next = True
-        self.first_permission().tap()
+        self.first_permission().click()
         expect(self.phone.locator("#client-batch-message")).to_contain_text("Draft not shared")
         expect(self.phone.locator("#client-batch-attach")).to_be_visible()
         self.assertEqual(len(self.calls), 1)
         self.assertEqual(self.posted, [])
-        self.phone.locator("#client-batch-retry-capture").tap()
+        self.phone.locator("#client-batch-retry-capture").click()
         self.confirm_and_read()
         self.assertEqual(len(self.calls), 2)
         self.assertEqual(len(self.posted), 1)

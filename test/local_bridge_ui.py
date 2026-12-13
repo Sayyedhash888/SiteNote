@@ -117,9 +117,15 @@ class LocalBridgeTests(unittest.TestCase):
         def start(command, **extra_env):
             process = subprocess.Popen(command, cwd=repo, env={**os.environ, **extra_env},
                                        stdout=subprocess.PIPE, text=True)
-            self.addCleanup(process.stdout.close)
-            self.addCleanup(process.wait, 10)
-            self.addCleanup(process.terminate)
+            def stop_process():
+                process.terminate()
+                try:
+                    process.wait(2)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    process.wait(5)
+                process.stdout.close()
+            self.addCleanup(stop_process)
             return process
 
         origin = os.environ.get("SITENOTE_TEST_ORIGIN")
@@ -222,7 +228,11 @@ class LocalBridgeTests(unittest.TestCase):
         page.wait_for_url(origin + "/workspace")
         expect(page.locator("#shelf-root")).to_be_visible()
         page.locator("#shelf-workspace-btn").tap()
-        expect(page.locator("#name")).to_be_focused()
+        title = page.locator("#ds-create-title")
+        expect(title).to_be_visible()
+        expect(title).to_be_focused()
+        page.keyboard.insert_text("Focus fixture")
+        expect(title).to_have_value("Focus fixture")
         page.close()
 
     def check_legacy_landing(self, browser, origin):
@@ -315,8 +325,15 @@ class LocalBridgeTests(unittest.TestCase):
         expect(page.locator(".saved-markup polyline").first).to_be_attached()
         page.touchscreen.tap(85, 92)
         expect(frame.locator("#under-mark")).to_have_text("Tapped tapped=1")
-        page.touchscreen.tap(9, 895)
-        expect(frame.locator("#edge")).to_have_text("OK")
+        edge = frame.locator("#edge")
+        edge_box = edge.bounding_box()
+        preview_box = iframe.bounding_box()
+        # Tap the site's actual bottom-left edge, not the notebook dock below it.
+        self.assertAlmostEqual(edge_box["x"], preview_box["x"], delta=2)
+        self.assertAlmostEqual(edge_box["y"] + edge_box["height"],
+                               preview_box["y"] + preview_box["height"] - 4, delta=2)
+        page.touchscreen.tap(edge_box["x"] + 9, edge_box["y"] + edge_box["height"] / 2)
+        expect(edge).to_have_text("OK")
         frame.get_by_role("link", name="Return to top").tap()
         document.wait_for_url(touch_url + "?from=link", wait_until="commit")
         expect(frame.locator("#drag")).to_have_text("Drag here")

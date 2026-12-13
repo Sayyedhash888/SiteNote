@@ -244,9 +244,11 @@ function createPreview({ changed, moved, resized, notify, health, editingText, l
     context.clearRect(0, 0, canvas.width, canvas.height);
     context.lineCap = 'round';
     context.lineJoin = 'round';
-    for (const stroke of visibleStrokes()) {
+    const visible = visibleStrokes();
+    const view = visible.length && (hookConnected || stagingView) ? viewport() : undefined;
+    for (const stroke of visible) {
       const pixelPoint = point => {
-        const [x, y] = strokePoint(stroke, point);
+        const [x, y] = strokePoint(stroke, point, view);
         return [x * canvas.width / 100, y * canvas.height / 100];
       };
       context.beginPath();
@@ -283,8 +285,7 @@ function createPreview({ changed, moved, resized, notify, health, editingText, l
     resizeFrame = requestAnimationFrame(() => { resizeFrame = undefined; resize(); });
   }).observe(canvas);
 
-  function locate(event) {
-    const box = canvas.getBoundingClientRect();
+  function locate(event, box = canvas.getBoundingClientRect()) {
     return [pct((event.clientX - box.left) / box.width * 100), pct((event.clientY - box.top) / box.height * 100)];
   }
 
@@ -328,8 +329,8 @@ function createPreview({ changed, moved, resized, notify, health, editingText, l
     update();
     changed();
   });
-  function appendPoint(event) {
-    const point = normalized(locate(event));
+  function appendPoint(event, bounds) {
+    const point = normalized(locate(event, bounds));
     const last = active.stroke.points.at(-1);
     if (active.count >= 3000 || Math.hypot(point.x - last.x, point.y - last.y) < .0019) return;
     active.stroke.points.push(point);
@@ -338,7 +339,8 @@ function createPreview({ changed, moved, resized, notify, health, editingText, l
   canvas.addEventListener('pointermove', event => {
     if (event.pointerId !== active?.pointer || mode !== 'marker' || !canDraw()) return;
     const samples = event.getCoalescedEvents?.();
-    for (const point of samples?.length ? samples : [event]) appendPoint(point);
+    const bounds = canvas.getBoundingClientRect();
+    for (const point of samples?.length ? samples : [event]) appendPoint(point, bounds);
     draw();
     moved();
   });
@@ -664,13 +666,13 @@ function createPreview({ changed, moved, resized, notify, health, editingText, l
     load();
   }
 
-  function strokePoint(stroke, point) {
+  function strokePoint(stroke, point, view) {
     const original = coordinates(point);
     const { witness, projection } = stroke;
     if (witness && projection) return original.map((value, index) =>
       projection.point[index] + (value - witness.point[index]) * projection.scale[index]);
     if ((hookConnected || stagingView) && stroke.scroll && stroke.viewport) {
-      const view = viewport();
+      view ??= viewport();
       return original.map((value, index) => {
         const axis = index ? 'y' : 'x', edge = index ? 'height' : 'width';
         return (value * stroke.viewport[edge] / 100 + stroke.scroll[axis] - scroll[axis]) / view[edge] * 100;
@@ -680,11 +682,12 @@ function createPreview({ changed, moved, resized, notify, health, editingText, l
   }
 
   function drawing(visible = visibleStrokes(), withWitness = false) {
+    const view = visible.length && (hookConnected || stagingView) ? viewport() : undefined;
     return visible.map(stroke => {
       const witness = withWitness && stroke.witness;
       return {
         size: stroke.width,
-        points: stroke.points.map(point => strokePoint(stroke, point).map(witness ? roundPosition : pct)),
+        points: stroke.points.map(point => strokePoint(stroke, point, view).map(witness ? roundPosition : pct)),
         ...(witness ? { witness: captureWitness(witness, stroke.projection, [stroke.x || 0, stroke.y || 0]) } : {}),
         ...(withWitness && relayed && page ? { scroll: { ...scroll, page } } : {})
       };

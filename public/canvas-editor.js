@@ -72,8 +72,7 @@ export function createCanvasEditor({ wrap, dock, primary, preview, getRoute, get
   try { styles = JSON.parse(localStorage.getItem('sitenote.canvasStyle') || '{}') || {}; } catch {}
 
   function view() {
-    const viewport = preview.viewport();
-    const scroll = preview.clientView().scroll;
+    const { viewport, scroll } = preview.clientView();
     return { ...viewport, scrollX: scroll?.x || 0, scrollY: scroll?.y || 0, pageScroll: !!scroll && preview.isDirect(),
       dpr: Math.min(10, window.devicePixelRatio || 1) };
   }
@@ -84,8 +83,7 @@ export function createCanvasEditor({ wrap, dock, primary, preview, getRoute, get
   const canvasShapes = (includeHidden = false) => {
     const map = preview.hookConnected() ? new Map(base) : new Map();
     if (tool === 'browse' && preview.isDirect() && !preview.capturedView()) {
-      const viewport = preview.viewport();
-      const scroll = preview.clientView().scroll;
+      const { viewport, scroll } = preview.clientView();
       const offsets = !scroll && visualOffsets();
       for (const [id, shape] of base) {
         if (scroll && shape.anchor.pageScroll && !viewportMismatch(shape.anchor, viewport)) map.set(id, shape);
@@ -701,7 +699,12 @@ export function createCanvasEditor({ wrap, dock, primary, preview, getRoute, get
         if (g.points.length < 4000) g.points.push([...mouse, clean(pressure)]);
         g.last = mouse;
       }
-      g.preview = [shapeAt(g, mouse, event)];
+      // Record every input point/pressure above. Only the display needs the
+      // normalized transient outline; pointerup commits directly from g.points.
+      if (g.kind === 'draw' || g.kind === 'highlight') {
+        g.inkPending = true;
+        g.shiftKey = event.shiftKey;
+      } else g.preview = [shapeAt(g, mouse, event)];
     }
     render();
   };
@@ -766,12 +769,14 @@ export function createCanvasEditor({ wrap, dock, primary, preview, getRoute, get
   function render() {
     const locked = preview.capturedView();
     for (const [name, button] of buttons) {
-      button.disabled = name !== 'browse' && locked;
-      if (name === 'browse' && locked) button.setAttribute('aria-pressed', 'false');
+      const disabled = name !== 'browse' && locked;
+      if (button.disabled !== disabled) button.disabled = disabled;
+      if (name === 'browse' && locked && button.getAttribute('aria-pressed') !== 'false') button.setAttribute('aria-pressed', 'false');
     }
-    more.disabled = locked;
+    if (more.disabled !== locked) more.disabled = locked;
     if (locked) closePopovers();
-    savedDrawings.hidden = stopped || preview.hookConnected() || !base.size || route !== routePath(getRoute());
+    const hideSaved = stopped || preview.hookConnected() || !base.size || route !== routePath(getRoute());
+    if (savedDrawings.hidden !== hideSaved) savedDrawings.hidden = hideSaved;
     const hideTools = stopped || !!phone?.matches || !preview.isReady();
     if (hideTools !== dock.hidden) {
       dock.hidden = hideTools;
@@ -786,6 +791,10 @@ export function createCanvasEditor({ wrap, dock, primary, preview, getRoute, get
       if (canvas.width !== width || canvas.height !== height) { canvas.width = width; canvas.height = height; }
       ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
       ctx.clearRect(0, 0, v.width, v.height);
+      if (gesture?.inkPending) {
+        gesture.preview = [shapeAt(gesture, gesture.point, gesture)];
+        gesture.inkPending = false;
+      }
       const shapes = canvasShapes(true), pin = pins(v);
       for (const shape of gesture?.preview || []) shapes.set(shape.id, shape);
       if (route !== routePath(getRoute())) return;
@@ -830,7 +839,8 @@ export function createCanvasEditor({ wrap, dock, primary, preview, getRoute, get
         ctx.stroke();
       }
       const drawing = gesture?.shape && gesture.preview?.[0];
-      dimensions.hidden = drawing?.type !== 'geo';
+      const hideDimensions = drawing?.type !== 'geo';
+      if (dimensions.hidden !== hideDimensions) dimensions.hidden = hideDimensions;
       if (!dimensions.hidden) {
         const b = box(drawing, v);
         dimensions.value = Math.round(b.w) + ' × ' + Math.round(b.h);

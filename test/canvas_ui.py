@@ -272,6 +272,40 @@ class CanvasReviewTest(unittest.TestCase):
         page.wait_for_function('() => markVisible([95, 130, 100, 40]) && markVisible([220, 190, 160, 45])')
         self.assertEqual(page.evaluate('capturePrompts'), 1)
 
+    def test_pointerup_before_first_paint_preserves_each_turn_and_pen_pressure(self):
+        self.notebook("live_url", "flight_deck")
+        page = self.owner
+        self.serve_scrollable_live_site(page)
+        self.open_party("owner", page)
+        self.tool(page, "draw")
+        canvas = page.locator(".shape-canvas")
+        bounds = canvas.bounding_box()
+        x, y = bounds["x"] + 75, bounds["y"] + 110
+        canvas.evaluate("""c => c.addEventListener('pointerdown', e => window.testPointer = e.pointerId, {once:true})""")
+        page.mouse.move(x, y)
+        page.mouse.down()
+        # All these moves and pointerup finish in one JS turn. There cannot be
+        # an animation-frame paint between them. Each turn must still be saved.
+        canvas.evaluate("""(c, [x,y]) => {
+          const dispatch = (type, dx, dy, pressure) => c.dispatchEvent(new PointerEvent(type, {
+            bubbles:true, pointerId:window.testPointer, pointerType:'pen', isPrimary:true,
+            clientX:x+dx, clientY:y+dy, pressure, buttons:type === 'pointerup' ? 0 : 1 }));
+          for (let i = 1; i <= 8; i++) dispatch('pointermove', i*10, i%2 ? 20 : -20, i%2 ? .2 : .8);
+          dispatch('pointerup', 80, -20, 0);
+        }""", [x,y])
+        page.mouse.up()
+        with page.expect_response(lambda r: r.request.method == "POST" and r.url.endswith("/notes")) as saved:
+            page.locator("#client-batch-share").click()
+        self.assertTrue(saved.value.ok)
+        shape, = self.load_shapes("/example")
+        self.assertEqual(shape["type"], "draw")
+        points = shape["props"]["points"]
+        self.assertEqual(len(points), 9)
+        for i, (px, py, pressure) in enumerate(points):
+            self.assertAlmostEqual(px, i / 8, places=3)
+            self.assertAlmostEqual(py, .5 if i == 0 else (1 if i % 2 else 0), places=3)
+            self.assertAlmostEqual(pressure, .65 if i == 0 else (.2 if i % 2 else .8), places=3)
+
     def test_private_drafts_composite_capture_all_shapes_and_per_actor_undo(self):
         self.client.add_init_script("""window.tabCaptureCalls = 0;
             navigator.mediaDevices.getDisplayMedia = () => { window.tabCaptureCalls++; throw Error('Unexpected tab capture'); };""")
@@ -579,18 +613,20 @@ class CanvasReviewTest(unittest.TestCase):
         bundle = phone.request.get(widget).body()
         phone.route(widget, lambda route: route.fulfill(content_type="text/javascript", body=bundle))
         held = []
-        stage = 'plain'
+        stage = 'ready'
         def serve(route):
             if stage == 'delayed':
                 held.append(route)
                 return
-            route.fulfill(content_type="text/html", body="<h1>Canvas preview fixture</h1>")
+            route.fulfill(content_type="text/html", body=f'<h1>Canvas preview fixture</h1><script src="{widget}" data-preview-capture></script>')
         phone.route("https://example.com/example", serve)
         self.open_party("owner", phone)
+        expect(phone.locator("#live-capture-hint")).to_contain_text("Page capture is connected")
         self.tool(phone, "draw")
         self.drag(phone, 60, 90, 145, 130)
         phone.locator("#client-batch-share").tap()
         expect(phone.locator("#notes-count")).to_have_text("1")
+        self.assertGreater(self.notes()[0]["before"]["bytes"], 0)
         phone.locator("#browse").tap()
         stage = 'delayed'
         with phone.expect_request("https://example.com/example"):

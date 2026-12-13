@@ -585,10 +585,17 @@ if (typeof window !== 'undefined') (() => {
     }
     if (notebookOrigin && anchors.size && innerWidth && innerHeight) {
       const changes = [];
+      // Several marks can sit on the same element. Share only this frame’s
+      // measurements: CSS animations, layout and content may change by the next.
+      const rects = new Map(), contexts = new Map();
+      function contextOf(node) {
+        if (!contexts.has(node)) contexts.set(node, targetContext(node));
+        return contexts.get(node);
+      }
       for (const [id, anchor] of anchors) {
         const witness = anchor.witness;
         if (!anchor.target?.isConnected || (witness?.page && witness.page !== page) ||
-            (check && witness?.context && targetContext(anchor.target) !== witness.context)) {
+            (check && witness?.context && contextOf(anchor.target) !== witness.context)) {
           anchor.target = check && witness ? findTarget(witness) : undefined;
         }
         if (!anchor.target) {
@@ -597,7 +604,8 @@ if (typeof window !== 'undefined') (() => {
           if (!anchor.witness) anchors.delete(id);
           continue;
         }
-        const rect = anchor.target.getBoundingClientRect();
+        let rect = rects.get(anchor.target);
+        if (!rect) rects.set(anchor.target, rect = anchor.target.getBoundingClientRect());
         const { pixels, point, scale } = projectAnchor(anchor.geometry, rect, innerWidth, innerHeight);
         const x = (point[0] - anchor.geometry.point[0]) / 100;
         const y = (point[1] - anchor.geometry.point[1]) / 100;

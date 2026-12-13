@@ -40,7 +40,7 @@ MEASURE = """async frames => {
       Scene.prototype.onAfterRender = original;
       const frontBook = books.find(o => o.userData.bookIndex === 0);
       v.set(0, 0, .1).applyMatrix4(frontBook.matrixWorld).project(camera);
-      resolve({ ...ext, count: books.length,
+      resolve({ ...ext, count: books.length, draws: renderer.info.render.calls, triangles: renderer.info.render.triangles,
         front: [r.left + (1 + v.x) * r.width / 2, r.top + (1 - v.y) * r.height / 2],
         stage: r.toJSON(), sub: document.querySelector('.nf-sub').getBoundingClientRect().toJSON(),
         title: document.querySelector('.nf-wordmark').getBoundingClientRect().toJSON() });
@@ -70,6 +70,8 @@ class MissingPageLayout(unittest.TestCase):
     def check_frame(self, page, width, height):
         m = page.evaluate(MEASURE, 5)
         self.assertEqual(m["count"], 32)
+        self.assertEqual(m["triangles"], 32 * 12)  # Every original box face, including edges, still renders.
+        self.assertLessEqual(m["draws"], 32 * 3)
         self.assertLessEqual(m["title"]["bottom"], m["sub"]["top"])
         self.assertGreaterEqual(m["stage"]["top"], m["sub"]["bottom"] + 6)
         self.assertGreaterEqual(m["left"], 3)
@@ -96,6 +98,25 @@ class MissingPageLayout(unittest.TestCase):
                 self.assertEqual(page.evaluate("window.innerWidth"), width)
                 self.assertAlmostEqual(page.evaluate("window.devicePixelRatio"), dpr, places=3)
                 self.check_frame(page, width, height)
+                if not phone:
+                    burst = page.evaluate("""async () => {
+                      const { Raycaster } = await import('/vendor/three-r160.mjs');
+                      const canvas = document.querySelector('#nf-canvas'), r = canvas.getBoundingClientRect();
+                      const original = Raycaster.prototype.intersectObjects;
+                      let hits = 0;
+                      Raycaster.prototype.intersectObjects = function(...args) {
+                        hits++; return original.apply(this, args);
+                      };
+                      try {
+                        for (let i = 0; i < 100; i++) canvas.dispatchEvent(new PointerEvent('pointermove', {
+                          clientX: r.left + 10 + i, clientY: r.top + 20, pointerType: 'mouse'
+                        }));
+                        const immediate = hits;
+                        await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+                        return [immediate, hits];
+                      } finally { Raycaster.prototype.intersectObjects = original; }
+                    }""")
+                    self.assertEqual(burst, [0, 1])
                 page.wait_for_timeout(1750)
                 front = self.check_frame(page, width, height)
                 if phone:

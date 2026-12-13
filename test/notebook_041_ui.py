@@ -45,6 +45,10 @@ def make_pdf(color):
     return pdf + f"trailer\n<< /Size 5 /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n".encode()
 
 
+# These scenarios exercise the original create form and saved-notebook list.
+CLASSIC_HOME = "/?homeMode=classic"
+
+
 class PersistentNotebookBrowserTest(unittest.TestCase):
     def test_home_settings_copies_remote_mcp_config_and_saves_defaults(self):
         origin = os.getenv('SITENOTE_TEST_ORIGIN', 'http://127.0.0.1:8787')
@@ -52,7 +56,7 @@ class PersistentNotebookBrowserTest(unittest.TestCase):
             browser = playwright.chromium.launch()
             page = browser.new_page(viewport={'width': 1280, 'height': 900},
                                     permissions=['clipboard-read', 'clipboard-write'])
-            page.goto(origin, wait_until='networkidle')
+            page.goto(origin + CLASSIC_HOME, wait_until='networkidle')
             page.get_by_role('button', name='Settings', exact=True).click()
             dialog = page.get_by_role('dialog', name='Settings')
             expect(dialog.get_by_role('tab', name='MCP setup')).to_be_focused()
@@ -126,13 +130,13 @@ class PersistentNotebookBrowserTest(unittest.TestCase):
                   return false;
                 }""", channel)
 
-            owner.goto(origin)
+            owner.goto(origin + CLASSIC_HOME)
             for extension in ("html", "htm", "pdf", "png", "jpg", "jpeg", "webp", "svg"):
                 with self.subTest(extension=extension):
                     html = extension in ("html", "htm")
                     file = Path(temp) / ("fixture." + extension)
                     file.write_bytes(content(extension))
-                    owner.goto(origin, wait_until="networkidle")
+                    owner.goto(origin + CLASSIC_HOME, wait_until="networkidle")
                     owner.get_by_label("Project name").fill("Format " + extension + " " + uuid4().hex[:8])
                     owner.locator('#create').get_by_text("File / folder", exact=True).click()
                     owner.get_by_label("File or folder name").fill(file.name)
@@ -190,9 +194,16 @@ class PersistentNotebookBrowserTest(unittest.TestCase):
                         self.assertTrue(webp_contains_color(images.nth(0), 0), f"before pixels missing for {extension}")
                         self.assertTrue(webp_contains_color(images.nth(1), 2), f"after pixels missing for {extension}")
                     finally:
-                        bridge.terminate()
-                        bridge.wait(timeout=10)
-                        bridge.stdout.close()
+                        try:
+                            bridge.terminate()
+                            bridge.wait(timeout=2)
+                        except subprocess.TimeoutExpired:
+                            # A local Workerd WebSocket can outlive this fixture's
+                            # close handshake. Reap only its disposable bridge.
+                            bridge.kill()
+                            bridge.wait(timeout=10)
+                        finally:
+                            bridge.stdout.close()
 
     def test_relay_capture_cross_browser_history_and_regeneration(self):
         origin = os.getenv("SITENOTE_TEST_ORIGIN", "http://127.0.0.1:8787")
@@ -201,7 +212,7 @@ class PersistentNotebookBrowserTest(unittest.TestCase):
             owner = browser.new_page(viewport={"width": 1350, "height": 850})
             errors = []
             owner.on("pageerror", lambda error: errors.append(str(error)))
-            owner.goto(origin, wait_until="networkidle")
+            owner.goto(origin + CLASSIC_HOME, wait_until="networkidle")
             expect(owner.locator("#developer-sync")).to_be_visible()
             name = "Studio " + uuid4().hex[:8]
             owner.get_by_label("Project name").fill(name)
@@ -216,7 +227,7 @@ class PersistentNotebookBrowserTest(unittest.TestCase):
             owner.locator("#share").click()
             share_url = owner.locator("#share-link").input_value()
             owner.keyboard.press("Escape")
-            owner.goto(origin, wait_until="networkidle")
+            owner.goto(origin + CLASSIC_HOME, wait_until="networkidle")
             combobox = owner.get_by_role("combobox", name="Project name")
             combobox.fill(name.lower())
             combobox.press("ArrowDown")
@@ -295,7 +306,7 @@ class PersistentNotebookBrowserTest(unittest.TestCase):
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch()
             owner = browser.new_page(viewport={"width": 1350, "height": 850})
-            owner.goto(origin, wait_until="networkidle")
+            owner.goto(origin + CLASSIC_HOME, wait_until="networkidle")
             owner.get_by_label("Project name").fill("Direct preview " + uuid4().hex[:8])
             real_site = os.getenv("SITENOTE_TEST_REAL_LIVE") == "1"
             target = "https://httpbin.org/html" if real_site else "https://example.com/review"

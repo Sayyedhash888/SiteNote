@@ -346,7 +346,8 @@ class BrowserCapture(unittest.TestCase):
         index = self.local_bridge(False)
         Image.new("RGB", (32, 32), "red").save(index.parent / "fallback.png")
         url = "https://www.python.org/static/img/python-logo.png"
-        index.write_text('<h1>Phone review</h1>' + markup.replace("LOGO", url), encoding="utf-8")
+        url_2x = url + "?asset-density=2"
+        index.write_text('<h1>Phone review</h1>' + markup.replace("LOGO", url).replace("RETINA", url_2x), encoding="utf-8")
         if tab:
             browser = self.playwright.chromium.launch(channel="chromium", args=["--auto-accept-this-tab-capture"])
             self.addCleanup(browser.close)
@@ -354,16 +355,20 @@ class BrowserCapture(unittest.TestCase):
         else:
             page = self.new_page(False)
         if os.getenv("SITENOTE_REAL_LOGO") != "1":
-            data = io.BytesIO()
-            Image.new("RGB", (580, 164), "#2255aa").save(data, "PNG")
+            variants = {}
+            for candidate, scale in ((url, 1), (url_2x, 2)):
+                data = io.BytesIO()
+                Image.new("RGB", (580 * scale, 164 * scale), "#2255aa").save(data, "PNG")
+                variants[candidate] = data.getvalue()
             # A no-CORS <img> can render while JS cannot read the same resource.
             # Playwright may synthesize permissive headers on intercepted fetches;
             # model the failed cross-origin read explicitly, not just an absent header.
             def public_logo(route):
                 if route.request.resource_type in ("fetch", "xhr"):
                     return route.abort("accessdenied")
-                route.fulfill(content_type="image/png", body=data.getvalue())
+                route.fulfill(content_type="image/png", body=variants[route.request.url])
             page.route(url, public_logo)
+            page.route(url_2x, public_logo)
         with page.expect_response(lambda r: r.url == url) as response:
             page.goto(self.origin + "/r/" + self.room["guest"], wait_until="networkidle")
         self.assertTrue(response.value.ok)
@@ -372,7 +377,7 @@ class BrowserCapture(unittest.TestCase):
 
     def test_external_picture(self):
         page = self.logo_page("""
-            <img id="direct" src="LOGO"><img id="set" srcset="LOGO 1x, LOGO 2x">
+            <img id="direct" src="LOGO"><img id="set" srcset="LOGO 1x, RETINA 2x">
             <picture><source srcset="/fallback.png 2x, LOGO 1x"><img id="mixed" src="/fallback.png"></picture>
             <picture><source src="LOGO"><img id="src" src="/fallback.png"></picture>
             <picture><img id="later" src="/fallback.png"><source srcset="LOGO"></picture>
@@ -394,8 +399,12 @@ class BrowserCapture(unittest.TestCase):
             page.locator("[data-tool=browse]").click()
             self.expect_private_draft(page)
             return
-        with page.expect_response(lambda r: r.request.method == "POST" and r.url.endswith("/notes"), timeout=20000) as saved:
-            page.locator("[data-tool=browse]").click()
+        try:
+            with page.expect_response(lambda r: r.request.method == "POST" and r.url.endswith("/notes"), timeout=20000) as saved:
+                page.locator("[data-tool=browse]").click()
+        except Exception as error:
+            status = page.locator("#client-batch-message").text_content()
+            raise AssertionError(f"No note was submitted: {status}") from error
         self.assertTrue(saved.value.ok)
         return saved.value.json()["note"]
 
@@ -430,7 +439,7 @@ class BrowserCapture(unittest.TestCase):
 
     def test_non_cors_logos_current_tab_pixels(self):
         page = self.logo_page("""<style>body{margin:0} h1{display:none}img,div{display:block;width:580px;height:164px}</style>
-            <img src="LOGO"><img srcset="LOGO 1x, LOGO 2x">
+            <img src="LOGO"><img srcset="LOGO 1x, RETINA 2x">
             <picture><source srcset="LOGO"><img src="/fallback.png"></picture>
             <div style="background:url(LOGO)"></div>""", tab=True)
         errors = []
