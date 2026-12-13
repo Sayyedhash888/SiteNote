@@ -134,6 +134,14 @@ test('bundled bridge relays isolated HTTP previews with binary assets and reques
       res.writeHead(302, { Location: 'https://example.org/out' });
       return res.end();
     }
+    if (req.url === '/@vite/client' || req.url === '/app/@vite/client') {
+      const viteBase = req.url === '/@vite/client' ? '/' : '/app/';
+      res.writeHead(200, { 'content-type': 'text/javascript' });
+      return res.end('const base$1 = "/" || "/";\nconst base = ' + JSON.stringify(viteBase) +
+        ' || "/";\nconst wsToken = "vite-fixture";\n' +
+        'async function importUpdatedModule({ acceptedPath, timestamp }) {\n' +
+        '  return import(/* @vite-ignore */ base + acceptedPath.slice(1) + `?t=${timestamp}`);\n}\n');
+    }
     if (req.url === '/echo?source=relay') {
       assert.equal(req.headers['content-type'], 'application/octet-stream');
       assert.equal(req.headers.authorization, undefined);
@@ -293,6 +301,14 @@ test('bundled bridge relays isolated HTTP previews with binary assets and reques
     assert.equal(externalRedirect.status, 502);
     assert.equal(externalRedirect.headers.get('location'), null);
     assert.match(await externalRedirect.text(), /outside its configured local site/);
+    for (const [route, viteBase] of [['/@vite/client', '/'], ['/app/@vite/client', '/app/']]) {
+      const runtime = await fetch(preview + route);
+      assert.equal(runtime.status, 200);
+      const source = await runtime.text();
+      assert.ok(source.includes('const base = ' + JSON.stringify(prefix + viteBase) + ' || "/";'));
+      assert.ok(source.includes('const base$1 = "/" || "/";'));
+      assert.ok(source.includes('import(/* @vite-ignore */ base + acceptedPath.slice(1)'));
+    }
     assert.match(await hook.text(), /scopeshield:anchor/);
     assert.equal(legacyHook.status, 200);
     assert.equal(isolated.status, 503);
