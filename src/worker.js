@@ -139,7 +139,9 @@ async function fetchWorker(request, env) {
     for (const header of [userHeader, agentHeader, scopeHeader, legacyCreateHeader]) headers.delete(header);
     const reviewKey = headers.get('X-SiteNote-Review');
     headers.delete('X-SiteNote-Review');
-    headers.delete('Cookie');
+    // Only the preview relay can consume cookies, and it passes only cookies
+    // whose names are scoped to this exact preview capability.
+    if (!path.startsWith('/preview/')) headers.delete('Cookie');
     if (context?.accountId && context.actorType === 'session') {
       headers.set(userHeader, context.accountId);
       headers.delete('Authorization');

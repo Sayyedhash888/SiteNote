@@ -2,34 +2,12 @@ const { randomUUID } = require('node:crypto');
 const { WebSocketServer, WebSocket } = require('ws');
 const { previewErrorPage } = require('./preview-error');
 const { readPreviewCookies, scopePreviewCookies } = require('./preview-cookies');
+const { scopedPreviewLocation, stripFrameAncestors } = require('./preview-navigation');
 
 const maxResponse = 16 * 1024 * 1024;
 const requestHeaders = ['accept', 'accept-language', 'content-type', 'range', 'if-range', 'user-agent'];
 const responseHeaders = ['content-type', 'content-language', 'content-range', 'accept-ranges',
   'content-disposition', 'content-security-policy', 'content-security-policy-report-only', 'location'];
-
-function stripFrameAncestors(value) {
-  return value.split(',').map(policy =>
-    policy.split(';').filter(part => !/^\s*frame-ancestors(?:\s|$)/i.test(part)).join(';')
-  ).filter(Boolean).join(',');
-}
-
-function rebaseLocationHeader(value, prefix, host) {
-  if (typeof value !== 'string' || !value) return value;
-  if (value === prefix || value.startsWith(prefix + '/') || value.startsWith(prefix + '?') || value.startsWith(prefix + '#')) {
-    return value;
-  }
-  if (/^\/(?![\/\\])/.test(value)) return prefix + value;
-  if (host && /^https?:\/\//i.test(value)) {
-    try {
-      const target = new URL(value);
-      if (target.host === host && target.pathname !== prefix && !target.pathname.startsWith(prefix + '/')) {
-        return prefix + target.pathname + target.search + target.hash;
-      }
-    } catch {}
-  }
-  return value;
-}
 
 function createRelay({ findPreview, findPreviewAccess, viewChanged }) {
   const sockets = new WebSocketServer({ noServer: true, maxPayload: Math.ceil(maxResponse * 4 / 3) + 65536 });
@@ -146,8 +124,11 @@ function createRelay({ findPreview, findPreviewAccess, viewChanged }) {
           if (name === 'content-security-policy' || name === 'content-security-policy-report-only') {
             value = stripFrameAncestors(value);
             if (!value) continue;
-          } else if (name === 'location' && reply.status >= 300 && reply.status < 400) {
-            value = rebaseLocationHeader(value, prefix, req.get('host'));
+          } else if (name === 'location') {
+            if (reply.status < 300 || reply.status >= 400) continue;
+            const request = new URL(prefix + req.previewPath, req.protocol + '://' + req.get('host'));
+            value = scopedPreviewLocation(value, request, prefix);
+            if (!value) throw new Error('Preview redirected outside the configured local site.');
           }
           res.set(name, value);
         }

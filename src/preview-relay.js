@@ -1,6 +1,7 @@
 import { ReviewError } from '../review-model.js';
 import { previewErrorPage } from '../preview-error.js';
 import { readPreviewCookies, scopePreviewCookies } from '../preview-cookies.js';
+import { scopedPreviewLocation, stripFrameAncestors } from '../preview-navigation.js';
 import domSnapshot from './bundles/dom-snapshot.bundle.txt';
 import previewHook from './bundles/preview-hook.bundle.txt';
 import { previewRequestLimit, previewSizeError, privateHeaders, readBytes } from './worker-http.js';
@@ -9,29 +10,6 @@ const maxResponse = 16 * 1024 * 1024;
 const requestHeaders = ['accept', 'accept-language', 'content-type', 'range', 'if-range', 'user-agent'];
 const responseHeaders = ['content-type', 'content-language', 'content-range', 'accept-ranges',
   'content-disposition', 'content-security-policy', 'content-security-policy-report-only', 'location'];
-
-function stripFrameAncestors(value) {
-  return value.split(',').map(policy =>
-    policy.split(';').filter(part => !/^\s*frame-ancestors(?:\s|$)/i.test(part)).join(';')
-  ).filter(Boolean).join(',');
-}
-
-function rebaseLocationHeader(value, prefix, origin) {
-  if (typeof value !== 'string' || !value) return value;
-  if (value === prefix || value.startsWith(prefix + '/') || value.startsWith(prefix + '?') || value.startsWith(prefix + '#')) {
-    return value;
-  }
-  if (/^\/(?![\/\\])/.test(value)) return prefix + value;
-  if (origin && /^https?:\/\//i.test(value)) {
-    try {
-      const target = new URL(value);
-      if (target.origin === origin && target.pathname !== prefix && !target.pathname.startsWith(prefix + '/')) {
-        return prefix + target.pathname + target.search + target.hash;
-      }
-    } catch {}
-  }
-  return value;
-}
 
 export class PreviewRelay {
   pending = new Map();
@@ -147,8 +125,10 @@ export class PreviewRelay {
           if (name === 'content-security-policy' || name === 'content-security-policy-report-only') {
             value = stripFrameAncestors(value);
             if (!value) continue;
-          } else if (name === 'location' && status >= 300 && status < 400) {
-            value = rebaseLocationHeader(value, prefix, url.origin);
+          } else if (name === 'location') {
+            if (status < 300 || status >= 400) continue;
+            value = scopedPreviewLocation(value, url, prefix);
+            if (!value) return send('This preview redirected outside its configured local site.', 502);
           }
           headers.set(name, value);
         }

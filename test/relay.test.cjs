@@ -113,6 +113,27 @@ test('bundled bridge relays isolated HTTP previews with binary assets and reques
       res.writeHead(200, { 'content-type': 'text/plain' });
       return res.end(req.url);
     }
+    if (req.url === '/deep/base') {
+      res.writeHead(200, { 'content-type': 'text/html' });
+      return res.end('<base href="../shop/"><a href="../info?x=1#more">Info</a><a href="//localhost:' +
+        website.address().port + '/start">Local alias</a><a href="https://example.org/out">External</a>');
+    }
+    if (req.url === '/deep/a') {
+      res.writeHead(301, { Location: '../shop/b?x=1#section' });
+      return res.end();
+    }
+    if (req.url === '/shop/b?x=1') {
+      res.writeHead(307, { Location: '//localhost:' + website.address().port + '/shop/c' });
+      return res.end();
+    }
+    if (req.url === '/shop/c') {
+      res.writeHead(308, { Location: '?done=1#anchor' });
+      return res.end();
+    }
+    if (req.url === '/shop/external-redirect') {
+      res.writeHead(302, { Location: 'https://example.org/out' });
+      return res.end();
+    }
     if (req.url === '/echo?source=relay') {
       assert.equal(req.headers['content-type'], 'application/octet-stream');
       assert.equal(req.headers.authorization, undefined);
@@ -253,6 +274,25 @@ test('bundled bridge relays isolated HTTP previews with binary assets and reques
     assert.deepEqual(Buffer.from(await asset.arrayBuffer()), bytes);
     assert.deepEqual(Buffer.from(await post.arrayBuffer()), bytes);
     assert.equal(redirected.headers.get('location'), '/preview/' + previewId + '/next?q=1');
+    const deep = await (await fetch(preview + '/deep/base')).text();
+    assert.ok(deep.includes('<base href="' + prefix + '/shop/">'));
+    assert.ok(deep.includes('href="' + prefix + '/info?x=1#more"'));
+    assert.ok(deep.includes('href="' + prefix + '/start"'));
+    assert.ok(deep.includes('href="https://example.org/out"'));
+    for (const [route, status, next] of [
+      ['/deep/a', 301, '/shop/b?x=1#section'],
+      ['/shop/b?x=1', 307, '/shop/c'],
+      ['/shop/c', 308, '/shop/c?done=1#anchor']
+    ]) {
+      const response = await fetch(preview + route, { redirect: 'manual' });
+      assert.equal(response.status, status);
+      assert.equal(response.headers.get('location'), prefix + next);
+      await response.body?.cancel();
+    }
+    const externalRedirect = await fetch(preview + '/shop/external-redirect', { redirect: 'manual' });
+    assert.equal(externalRedirect.status, 502);
+    assert.equal(externalRedirect.headers.get('location'), null);
+    assert.match(await externalRedirect.text(), /outside its configured local site/);
     assert.match(await hook.text(), /scopeshield:anchor/);
     assert.equal(legacyHook.status, 200);
     assert.equal(isolated.status, 503);
