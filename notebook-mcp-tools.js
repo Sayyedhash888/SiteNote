@@ -15,7 +15,7 @@ const NOTEBOOK_MCP_INSTRUCTIONS = [
   'Slate (flight_deck) has only urls.dev.',
   'For a dev link or owner link, return urls.dev in either mode. For a client link or share link, return urls.client.',
   'Create client reviews with mode zephyr and private coding notebooks with mode slate. Call create_notebook with project_name and one of port, raw_source (HTTPS URL), file_path or folder_path. Follow setup.next_step. For an existing notebook use get_notebook or get_bridge_setup.',
-  'For assigned work use get_ai_inbox. Use get_notes for all feedback, get_note_context for a specific item and get_annotation_snapshot for its image. Claim queued notes with claim_note, use reply_note for discussion and resolve_note with the current version and your agent ID after fixing. Release unused claims with release_note.',
+  'For assigned work use get_ai_inbox. Use get_notes for all feedback, get_note_context for a specific item and get_annotation_snapshot for its image. Use claim_note with a distinct agentId to reserve any Open note, then pass the same ID as agent_id to resolve_note. Authorized developer keys and personal API tokens can also resolve an unclaimed note directly. Use reply_note for discussion and release_note for unused claims.',
   'For discovery call list_notebooks with summary_only true. Select by exact project_name or notebook_id. Reuse the returned notebook_id for related writes so a change in active notebook cannot redirect work.',
   'Never share urls.dev, owner_key, or either bridge command in client-facing messages. They grant full developer access. When a user only asks for a client share link, call get_client_link directly with project_name or notebook_id. Skip list_notebooks and get_notebook for this request.',
   'If bridge.status is offline, the client review page still loads normally. Only the live localhost preview is unavailable.'
@@ -147,7 +147,7 @@ function registerNotebookTools(server, api, { defaultNotebookId, pinned, onSelec
     const { notes } = await api(await feedbackPath(scope));
     return { notes: status === 'all' ? notes : notes.filter(note => note.status === status) };
   });
-  register('resolve_note', 'Mark an open note fixed at its current version. Client approval requires after evidence.', {
+  register('resolve_note', 'Mark an Open note Fixed at its current version. Developer keys and personal API tokens auto-claim unclaimed notes. For an active claim, pass its agent ID. Client approval requires after evidence.', {
     ...target, note_id, version: z.number().int().positive(), summary: z.string().trim().min(1).max(500),
     agent_id: z.string().regex(agentIdPattern).optional(), status: z.enum(['fixed','open']).default('fixed').describe('Use open to reopen a Fixed Slate note.')
   }, false, async ({ note_id, version, summary, agent_id, status, ...scope }) => {
@@ -174,7 +174,7 @@ function registerNotebookTools(server, api, { defaultNotebookId, pinned, onSelec
     ...target, claimStatus: z.enum(['all','claimed','unclaimed']).default('all')
   }, true, async args => api((await feedbackPath(args)) + '?inbox=' + args.claimStatus));
   const claimFields = { ...target, noteId: note_id, agentId: z.string().regex(agentIdPattern) };
-  register('claim_note', 'Claim an Open note sent to AI. Reuse the same agentId when resolving or releasing.', {
+  register('claim_note', 'Claim any Open note in a notebook, even if it was not sent to AI. Reuse the same agentId when resolving or releasing.', {
     ...claimFields, ttlSeconds: z.number().int().min(1).max(maxLeaseSeconds).default(defaultLeaseSeconds)
   }, false, async args => api((await feedbackPath(args)) + '/' + args.noteId + '/claim', { agentId: args.agentId, ttlSeconds: args.ttlSeconds }));
   register('release_note', 'Release your claim on a note.', claimFields, false, async args =>
