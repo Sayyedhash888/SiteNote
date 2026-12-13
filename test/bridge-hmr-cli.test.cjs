@@ -32,6 +32,22 @@ function inbox(socket) {
 
 const send = (socket, type, properties = {}) => socket.send(JSON.stringify({ type, ...properties }));
 
+test('a rate-limited bridge tells the developer when to retry the same command', { timeout: 8000 }, async t => {
+  const server = createServer((request, response) => {
+    assert.equal(request.url, '/api/dev/bridge');
+    response.writeHead(429, { 'Retry-After': '17' }).end();
+  });
+  const base = await listen(server);
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  const child = spawn(process.execPath, [runner, '3210', owner, base], { stdio: ['ignore', 'ignore', 'pipe'] });
+  t.after(() => { if (child.exitCode === null) child.kill(); });
+  let stderr = '';
+  child.stderr.setEncoding('utf8').on('data', chunk => { stderr += chunk; });
+  assert.equal((await once(child, 'close'))[0], 1);
+  assert.match(stderr, /retry this same bridge command in 17 seconds/i);
+  assert.doesNotMatch(stderr, /copy a fresh|test-owner/i);
+});
+
 for (const host of ['127.0.0.1', '::1']) test('opt-in CLI multiplexes bounded HMR and reconnects for ' + host, { timeout: 16000 }, async t => {
   const local = createServer();
   const dev = new WebSocketServer({ server: local });
