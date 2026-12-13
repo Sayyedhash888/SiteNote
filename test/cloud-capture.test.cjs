@@ -86,6 +86,13 @@ test('framing probe stops before following a disallowed redirect', async t => {
   assert.deepEqual(calls, ['https://www.example.com/']);
 });
 
+test('Cloud Render timeout reports the configured 45-second budget', async t => {
+  t.mock.method(global, 'fetch', async () => { throw new DOMException('Timed out', 'TimeoutError'); });
+  const response = await captureRequest(request({}), env, {}, false);
+  assert.equal(response.status, 502);
+  assert.match((await response.json()).message, /45 seconds/);
+});
+
 test('a disallowed reported landing URL never reaches the viewer', async t => {
   t.mock.method(global, 'fetch', async () => Response.json({
     ok: true, finalUrl: 'https://localhost/', pageSize: { width: 800, height: 600 }, screenshotBase64: 'sensitive'

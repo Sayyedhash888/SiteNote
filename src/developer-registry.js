@@ -1,5 +1,5 @@
 import { DurableObject } from 'cloudflare:workers';
-import { randomBytes } from 'node:crypto';
+import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { matchNotebook, modeLabel, normalizeMode, normalizeProjectSlug, normalizeSource, notebookIdPattern } from '../public/notebook-normalize.mjs';
 import { serializeNotebook } from '../notebook-serializer.mjs';
 import { creationInput } from '../review-input.js';
@@ -208,7 +208,9 @@ export class DeveloperRegistryDO extends DurableObject {
       const method = request.method;
       const kv = this.ctx.storage.kv;
       if (path === '/_agent' && method === 'GET') {
-        return key && key === kv.get('agentKey') ? json({ accountId: kv.get('ownerId') ?? null }) :
+        const stored = kv.get('agentKey');
+        return stored && key.length === stored.length && timingSafeEqual(Buffer.from(key), Buffer.from(stored))
+          ? json({ accountId: kv.get('ownerId') ?? null }) :
           apiError(401, 'This personal API token is invalid.');
       }
       const ownerId = request.headers.get(userHeader);
@@ -227,8 +229,15 @@ export class DeveloperRegistryDO extends DurableObject {
       const scopedId = request.headers.get(scopeHeader);
       if (method !== 'GET') requireSameHost(request);
       if (path === '/api/dev/agent-key' && method === 'POST' && (ownerId || request.headers.get(legacyCreateHeader) === 'true') && !agent) {
+        const body = request.body ? await readJson(request) : {};
+        const action = body.action === undefined ? 'get' : body.action;
+        if (!['get', 'rotate', 'revoke'].includes(action)) throw new ReviewError(400, 'Choose get, rotate or revoke.');
+        if (action === 'revoke') {
+          kv.delete('agentKey');
+          return json({ revoked: true });
+        }
         let agentKey = kv.get('agentKey');
-        if (!agentKey) {
+        if (!agentKey || action === 'rotate') {
           agentKey = 'sn_agent_' + Buffer.from(hash, 'hex').toString('base64url') + '_' + randomBytes(18).toString('base64url');
           this.ctx.storage.transactionSync(() => {
             if (ownerId) kv.put('ownerId', ownerId);

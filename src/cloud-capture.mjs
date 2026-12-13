@@ -124,7 +124,7 @@ export async function captureRequest(request, env, registry, mode, guestBody = u
       screenshotBase64, elements, consoleErrors, failedRequests });
   } catch (error) {
     console.error('Cloud Render', stage, error.name, String(error.message).replace(/https?:\/\/\S+|[\w-]{20,}/gi, '[redacted]').slice(0, 160));
-    return apiError(502, error.name === 'TimeoutError' ? 'Cloud browser timed out after 30 seconds.' :
+    return apiError(502, error.name === 'TimeoutError' ? `Cloud browser timed out after ${captureRequestMs / 1000} seconds.` :
       error instanceof SyntaxError ? 'Cloud browser returned invalid JSON.' :
       error instanceof TypeError ? 'Could not connect to the cloud browser.' : 'Invalid cloud browser response.');
   }

@@ -26,8 +26,10 @@ test('browser mutation origin checks require the exact scheme, host and port', a
 test('public review destinations reject nonpublic address families and credentials', () => {
   for (const url of ['http://example.org/', 'https://localhost/', 'https://127.0.0.1/',
     'https://10.0.0.1/', 'https://[::1]/', 'https://[::ffff:127.0.0.1]/',
-    'https://[fc00::1]/', 'https://user:password@example.org/', 'https://sitenote.example.org/']) {
+    'https://[fc00::1]/', 'https://[2001:db8::1]/', 'https://[2002::1]/', 'https://[3fff::1]/',
+    'https://user:password@example.org/', 'https://sitenote.example.org/', 'https://sitenote.example.org./']) {
     assert.throws(() => publicUrl(url, 'sitenote.example.org'), { status: 400 });
   }
   assert.equal(publicUrl('https://example.org/review', 'sitenote.example.org'), 'https://example.org/review');
+  assert.equal(publicUrl('https://[2606:4700::1]/', 'sitenote.example.org'), 'https://[2606:4700::1]/');
 });

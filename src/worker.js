@@ -90,7 +90,7 @@ async function fetchWorker(request, env) {
   const reviewId = roomIdFromToken(pathCredential);
   const widgetRoute = /^\/api\/widget\/([a-f0-9]{32})\/notes$/.exec(path);
   const guestCapture = /^\/api\/rooms\/([a-f0-9]{32})\/capture$/.exec(path);
-  const probe = path === livePath || (request.method === 'GET' &&
+  const probe = path === livePath || (path === '/api/dev/agent-key' && request.method === 'POST') || (request.method === 'GET' &&
     (/^\/api\/session\/[^/]+\/?$/.test(path) || widgetRoute || path === '/api/auth/config' ||
       /^\/api\/notebooks\/[a-f0-9]{32}\/(?:links|share-link)$/.test(path) ||
       ['/api/dev/bridge', '/api/dev/bridge/health'].includes(path)));
