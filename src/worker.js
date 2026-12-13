@@ -92,7 +92,8 @@ async function fetchWorker(request, env) {
   const guestCapture = /^\/api\/rooms\/([a-f0-9]{32})\/capture$/.exec(path);
   const probe = path === livePath || (request.method === 'GET' &&
     (/^\/api\/session\/[^/]+\/?$/.test(path) || widgetRoute || path === '/api/auth/config' ||
-      /^\/api\/notebooks\/[a-f0-9]{32}\/(?:links|share-link)$/.test(path) || path === '/api/dev/bridge'));
+      /^\/api\/notebooks\/[a-f0-9]{32}\/(?:links|share-link)$/.test(path) ||
+      ['/api/dev/bridge', '/api/dev/bridge/health'].includes(path)));
   const publicWrite = (request.method === 'POST' || request.method === 'DELETE') &&
     (/^\/api\/session\/[^/]+\/notes(?:\/|$)/.test(path) || widgetRoute);
   if (probe || publicWrite) {

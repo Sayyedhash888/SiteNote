@@ -40,6 +40,10 @@ Chrome 158 also showed a wheel hit-testing issue with an active `restrictTo()` t
 1. Open **Show bridge setup** in the developer review. You can also use **Settings → Preview & Local Bridge**.
 2. Confirm the app’s loopback port, or choose the file picker, file path, or folder path.
 3. For a running app, choose **Run the bridge in the background** to check the port and relay connection and get a process ID. Copy the generated command into a terminal on the developer’s computer. In foreground mode, keep that terminal open while people review.
+
+For a private owner preview on the hosted Worker, set `SITENOTE_BRIDGE_HMR=1` in the bridge process environment before launching port mode. This enables recognized Vite, Next.js, and Webpack development sockets on that one local port; it does not enable them for client links or standalone reviews. A development server or page CSP can still block an upgrade. Refresh the preview manually in that case.
+
+With the downloaded bridge script, run `node bridge.js --check PORT OWNER_KEY NOTEBOOK_URL` for a JSON diagnostic. It tests the local port and reports the hosted bridge connection, round-trip time, and observed framing response without replacing an existing tunnel or displaying the owner key. It does not claim development HMR is working unless a development channel actually opens.
 4. Wait for **Bridge connected**. If the process stops, rerun the same command. The review links and notes remain available.
 
 For a quick Express demo, start your site on port 3210 and run `node demo.js 3210` with SiteNote already running. It creates a review, starts the bridge, and prints the review links.

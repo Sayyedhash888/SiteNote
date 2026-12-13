@@ -928,6 +928,25 @@ export class ReviewRoomDO extends DurableObject {
   }
 
   async developer(session, [resource, id, action, extra], method, body, origin) {
+    if (resource === 'bridge' && id === 'health' && !action && method === 'GET') {
+      if (!session.local) throw new ReviewError(400, 'Choose a localhost or file preview to check a bridge.');
+      const bridge = this.relay.bridge;
+      const capability = session.previewAccessId || session.previewId;
+      const start = Date.now();
+      const response = bridge && await this.relay.fetch(new Request(new URL('/preview/' + capability + '/', origin),
+        { method: 'HEAD', signal: AbortSignal.timeout(4000) }), capability);
+      const csp = response?.headers.get('Content-Security-Policy');
+      const observation = {
+        tunnel: { reachable: !!response && ![429, 499, 502, 503, 504].includes(response.status),
+          roundTripMs: response ? Date.now() - start : null, targetStatus: response?.status ?? null },
+        websocket: { upgraded: !!bridge, developmentOptIn: this.relay.hmrReady(bridge),
+          openDevelopmentChannels: this.relay.hmr.size },
+        framing: { verified: !!csp && /frame-ancestors 'self'/.test(csp) &&
+          !response.headers.has('X-Frame-Options') }
+      };
+      await response?.body?.cancel();
+      return json(observation);
+    }
     if (resource === 'bridge' && method === 'GET' && !id) {
       if (!session.local) throw new ReviewError(400, 'Choose a localhost or file preview to start a bridge.');
       return json({ role: 'owner', previewId: session.previewId, owner_key: session.owner });
