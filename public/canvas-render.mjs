@@ -125,32 +125,39 @@ function textLines(ctx, text, area) {
   return lines;
 }
 
+// Editor shapes are immutable: each edit produces a new shape and points array.
+// Keep just the last viewport's vector path per shape. Never cache bitmap pixels,
+// compositing/opacity, text metrics, or geometry that depends on another shape/pin.
+const inkPaths = new WeakMap();
+function inkPath(shape, view, thickness) {
+  const { width, height, scrollX = 0, scrollY = 0 } = view;
+  const old = inkPaths.get(shape);
+  if (old && old.width === width && old.height === height && old.scrollX === scrollX && old.scrollY === scrollY) return old.line;
+  const { points } = geometry(shape, view);
+  const line = shape.type === 'highlight' ? path(points, false, true) : path(inkOutline(points, thickness), true, true);
+  inkPaths.set(shape, { width, height, scrollX, scrollY, line });
+  return line;
+}
+
 export function paintShape(ctx, shape, view, shapes, pinPoint, dim = 1) {
   const { style } = shape.props;
-  const geom = geometry(shape, view, shapes, pinPoint);
-  const { points, curve, closed } = geom;
   const thickness = widths[style.size];
   const contrast = style.color === '#FFFFFF' || style.color === '#D97706' ? '#141413' : '#FFFFFF';
   ctx.save();
   ctx.globalAlpha = style.opacity * dim;
   ctx.lineJoin = 'round';
   ctx.lineCap = shape.type === 'highlight' ? 'butt' : 'round';
-  if (shape.type === 'text') {
-    label(ctx, shape, geom, contrast);
-    ctx.restore();
-    return;
-  }
   if (shape.type === 'highlight') {
     ctx.globalCompositeOperation = 'multiply';
     ctx.globalAlpha *= .32;
     ctx.strokeStyle = style.color === '#FFFFFF' ? '#64748B' : style.color;
     ctx.lineWidth = thickness * 4 + 7;
-    ctx.stroke(path(points, false, true));
+    ctx.stroke(inkPath(shape, view, thickness));
     ctx.restore();
     return;
   }
   if (shape.type === 'draw' && style.dash === 'draw') {
-    const outline = path(inkOutline(points, thickness), true, true);
+    const outline = inkPath(shape, view, thickness);
     if (style.halo) {
       ctx.strokeStyle = contrast;
       ctx.lineWidth = 2;
@@ -158,6 +165,13 @@ export function paintShape(ctx, shape, view, shapes, pinPoint, dim = 1) {
     }
     ctx.fillStyle = style.color;
     ctx.fill(outline);
+    ctx.restore();
+    return;
+  }
+  const geom = geometry(shape, view, shapes, pinPoint);
+  const { points, curve, closed } = geom;
+  if (shape.type === 'text') {
+    label(ctx, shape, geom, contrast);
     ctx.restore();
     return;
   }

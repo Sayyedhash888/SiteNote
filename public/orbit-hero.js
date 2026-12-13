@@ -176,12 +176,15 @@ export function initOrbitHero({
   const topbar = root.querySelector('.orbit-topbar');
   const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
   let phoneDeck = null;
+  let compactFocusGeometry = null;
   let desktopGrid = null;
   let phoneDeckDirty = false;
   let stageNeedsLayout = true;
 
   let mounted = false;
+  let awaitingReveal = false;
   let rafId = 0;
+  let lastTooltipPosition = '';
   let lastNow = performance.now();
   let phase = 0;
   let phaseV = 0;
@@ -218,6 +221,7 @@ export function initOrbitHero({
   let navigating = false;
 
   function measure() {
+    const oldW = W, oldH = H;
     W = window.innerWidth;
     H = window.innerHeight;
     const probe = books.find(book => !book.el.hidden)?.el;
@@ -229,6 +233,15 @@ export function initOrbitHero({
       BW = W < 760 ? Math.min(W * 0.30, 140) : Math.max(130, Math.min(W * 0.128, 230));
     }
     BH = BW * 1.327;
+    compactFocusGeometry = null;
+    if (probe && W <= 375 && H <= 640 && W < H) {
+      // offsetWidth is rounded; retain the real face dimensions for the tightest focus slots.
+      const face = getComputedStyle(probe);
+      compactFocusGeometry = {
+        width: parseFloat(face.width), height: parseFloat(face.height),
+        perspective: parseFloat(getComputedStyle(stage).perspective)
+      };
+    }
     const previousDeck = phoneDeck;
     const landscape = phoneLandscape.matches;
     if (W < 760 || landscape) {
@@ -249,7 +262,9 @@ export function initOrbitHero({
     const gridTop = heroContent.offsetTop + heroContent.offsetHeight + 19;
     const gridHeight = Math.max(24, H - gridTop - 58);
     desktopGrid = { x: W / 2, y: gridTop + gridHeight / 2, width: W - 44, height: gridHeight };
-    buildOrbitArcTable();
+    // The arc only depends on the viewport. A phone deck never samples it.
+    if (!phoneDeck && (!orbitSamples.length || previousDeck || W !== oldW || H !== oldH)) buildOrbitArcTable();
+    wake();
   }
 
   function buildOrbitArcTable() {
@@ -377,6 +392,9 @@ export function initOrbitHero({
         index: i,
         el: bookEl,
         shadow: shadowEl,
+        glare: frontFace.lastElementChild,
+        bookPaint: {},
+        shadowPaint: {},
         p: {
           x: W / 2,
           y: H / 2,
@@ -396,11 +414,13 @@ export function initOrbitHero({
         hoveredIdx = i;
         tooltip.textContent = `${data.title} · ${data.category}`;
         tooltip.classList.add('is-visible');
+        wake();
       });
       bookEl.addEventListener('pointerleave', () => {
         if (hoveredIdx === i) {
           hoveredIdx = -1;
           tooltip.classList.remove('is-visible');
+          wake();
         }
       });
       bookEl.addEventListener('pointerdown', event => {
@@ -421,6 +441,7 @@ export function initOrbitHero({
         bookEl.classList.add('is-grabbed');
         tooltip.classList.remove('is-visible');
         bookEl.setPointerCapture(event.pointerId);
+        wake();
       });
       bookEl.addEventListener('keydown', event => {
         if (event.key === 'Enter' || event.key === ' ') {
@@ -432,6 +453,7 @@ export function initOrbitHero({
       stage.append(shadowEl, bookEl);
       books.push(state);
     });
+    wake();
   }
 
   function isMatch(data) {
@@ -473,6 +495,7 @@ export function initOrbitHero({
   function measureFocusPreview() {
     const rect = focusPreview.getBoundingClientRect();
     focusBox = rect.width && rect.height ? rect : null;
+    wake();
   }
 
   function openFocus(idx, launcher) {
@@ -505,7 +528,10 @@ export function initOrbitHero({
 
     if (!reducedMotion.matches) {
       focusTimer = setTimeout(() => {
-        if (focusedIdx === idx) focusCoverOpen = true;
+        if (focusedIdx === idx) {
+          focusCoverOpen = true;
+          wake();
+        }
       }, 650);
     }
   }
@@ -520,6 +546,7 @@ export function initOrbitHero({
     focusOverlay.close();
     if (mounted) (focusLauncher?.isConnected ? focusLauncher : searchInput).focus({ preventScroll: true });
     focusLauncher = null;
+    wake();
   }
 
   function stepFocus(delta) {
@@ -545,6 +572,7 @@ export function initOrbitHero({
     motionBtn.hidden = reducedMotion.matches || layoutMode !== 'orbit';
     motionBtn.classList.toggle('is-paused', motionPaused);
     motionBtn.setAttribute('aria-label', motionPaused ? 'Resume book motion' : 'Pause book motion');
+    wake();
   }
 
   function syncOrbitGroupFilters() {
@@ -614,6 +642,7 @@ export function initOrbitHero({
         (chip.dataset.orbitGroup && chip.dataset.orbitGroup === activeGroupId);
       chip.setAttribute('aria-pressed', String(Boolean(pressed)));
     }
+    wake();
   }
 
   function shuffleBooks() {
@@ -628,6 +657,7 @@ export function initOrbitHero({
       [order[i], order[j]] = [order[j], order[i]];
     }
     showToast('Shelf shuffled');
+    wake();
   }
 
   function openDestination(onDone, meta = null) {
@@ -638,10 +668,12 @@ export function initOrbitHero({
     tooltip.classList.remove('is-visible');
     navigationStatus.textContent = meta?.title ? 'Opening ' + meta.title + '…' : 'Opening Workspace…';
     navigationStatus.hidden = false;
+    wake();
     const failed = () => {
       navigating = false;
       navigationStatus.hidden = true;
       showToast('Could not open the notebook. Try again.');
+      wake();
     };
     try {
       Promise.resolve(onDone()).catch(failed);
@@ -725,6 +757,7 @@ export function initOrbitHero({
     if (open) syncAccountUi();
     acctMenu.hidden = !open;
     acctBtn.setAttribute('aria-expanded', String(open));
+    wake();
   }
 
   function openOnboardingBookHelperClose() {
@@ -738,6 +771,7 @@ export function initOrbitHero({
     hoveredIdx = -1;
     tooltip.classList.remove('is-visible');
     onboardingOpen = true;
+    wake();
     document.body.classList.add('orbit-onboarding');
 
     obBook.classList.remove('is-open');
@@ -809,6 +843,7 @@ export function initOrbitHero({
     if (!onboardingOpen) return;
     clearTimeout(autoTurnTimer);
     onboardingOpen = false;
+    wake();
     authHandle?.cleanup?.();
     authHandle = null;
     obBook.classList.remove('is-open');
@@ -857,7 +892,18 @@ export function initOrbitHero({
         if (focusBox) {
           const fs = Math.max(.01, Math.min(1.25, (focusBox.height - 12) / BH, (focusBox.width - 24) / (2 * BW)));
           const x = focusBox.left + focusBox.width / 2 + (focusCoverOpen ? BW * fs * .44 : 0);
-          return { x, y: focusBox.top + focusBox.height / 2, z: 32, rx: 0, ry: 0, rz: 0, s: fs, o: 1, open: focusCoverOpen ? .92 : .06 };
+          let y = focusBox.top + focusBox.height / 2;
+          const z = 32, open = focusCoverOpen ? .92 : .06;
+          if (focusCoverOpen && compactFocusGeometry) {
+            // The lifted corner projects above the nominal rectangle. Map the slot's top edge
+            // back onto that corner's plane; only move a cover whose projected edge would clip.
+            const { width, height, perspective } = compactFocusGeometry;
+            const cornerZ = z + width * (.09 + Math.sin(158 * open * Math.PI / 180));
+            const minY = focusBox.top + (H / 2 - focusBox.top) * cornerZ / perspective +
+              (BH - height * (1 - fs)) / 2;
+            if (y < minY) y = minY + .05;
+          }
+          return { x, y, z, rx: 0, ry: 0, rz: 0, s: fs, o: 1, open };
         }
         // Leave a real gutter before the details, even just above the phone breakpoint.
         const spreadRoom = (0.57 * W - 45) / (2.15 * BW);
@@ -1001,25 +1047,39 @@ export function initOrbitHero({
     return { x: tx, y: ty, z: tz, rx: trx, ry: try_, rz: trz, s: ts, o: 1, open: topen };
   }
 
-  function tick(now) {
+  function wake() {
+    if (!mounted || awaitingReveal || rafId || document.hidden) return;
+    lastNow = performance.now();
     rafId = requestAnimationFrame(tick);
-    if (!mounted || !document.body.classList.contains('orbit-active')) return;
+  }
+
+  function paint(style, previous, prop, value) {
+    if (previous[prop] === value) return;
+    previous[prop] = value;
+    style.setProperty(prop, value);
+  }
+
+  function tick(now) {
+    rafId = 0;
+    if (!mounted || document.hidden || !document.body.classList.contains('orbit-active')) return;
 
     const reduce = reducedMotion.matches;
     const dt = Math.min(0.033, Math.max(0.001, (now - lastNow) / 1000));
     lastNow = now;
 
+    let moving = false;
     if (focusedIdx < 0 && !onboardingOpen && !navigating && layoutMode === 'orbit') {
       if (reduce) phaseV = 0;
-      const keyboardBook = document.activeElement?.matches('.book:focus-visible');
       if (!reduce && !motionPaused && activePointerId === null && hoveredIdx < 0 &&
-          !keyboardBook && searchResults.hidden && acctMenu.hidden && !document.hidden) {
+          searchResults.hidden && acctMenu.hidden && !document.activeElement?.matches('.book:focus-visible')) {
         // Keep the same continuous path, with no independent bobbing or fades.
         phase += (phoneDeck ? 0.020 : 0.012) * dt;
+        moving = true;
       }
       phase += phaseV * dt * 60;
       phaseV *= Math.pow(0.93, dt * 60);
       if (Math.abs(phaseV) < .00001) phaseV = 0;
+      if (phaseV) moving = true;
     }
 
     const activeList = displayedBooksList();
@@ -1052,45 +1112,56 @@ export function initOrbitHero({
         }
       }
 
-      for (let step = 0; step < substeps; step++) {
-        for (let kIdx = 0; kIdx < SPRING_KEYS.length; kIdx++) {
-          const k = SPRING_KEYS[kIdx];
+      for (const k of SPRING_KEYS) {
+        if (b.p[k] === target[k] && b.v[k] === 0) continue;
+        for (let step = 0; step < substeps; step++) {
           const acc = STIFFNESS[k] * (target[k] - b.p[k]) - DAMPING[k] * b.v[k];
           b.v[k] += acc * h;
           b.p[k] += b.v[k] * h;
         }
+        // Well below the finest rendered precision (scale and cover opening: 1e-4).
+        if (!moving && (Math.abs(target[k] - b.p[k]) > 1e-7 || Math.abs(b.v[k]) > 1e-7)) moving = true;
       }
 
       const { x, y, z, rx, ry, rz, s, o, open } = b.p;
-      b.el.style.transform = `translate3d(${(x - BW / 2).toFixed(2)}px, ${(y - BH / 2).toFixed(2)}px, ${z.toFixed(2)}px) rotateZ(${rz.toFixed(2)}deg) rotateX(${rx.toFixed(2)}deg) rotateY(${ry.toFixed(2)}deg) scale(${s.toFixed(4)})`;
-      b.el.style.opacity = Math.max(0, Math.min(1, o)).toFixed(3);
-      b.el.style.zIndex = String(Math.round(500 + z));
-      b.el.style.pointerEvents = o > 0.15 && !onboardingOpen && !navigating ? 'auto' : 'none';
-      b.el.style.setProperty('--open', Math.max(0, Math.min(1, open)).toFixed(4));
-      b.el.style.setProperty('--gx', (ry / 22).toFixed(3));
+      const style = b.el.style;
+      paint(style, b.bookPaint, 'transform', `translate3d(${(x - BW / 2).toFixed(2)}px, ${(y - BH / 2).toFixed(2)}px, ${z.toFixed(2)}px) rotateZ(${rz.toFixed(2)}deg) rotateX(${rx.toFixed(2)}deg) rotateY(${ry.toFixed(2)}deg) scale(${s.toFixed(4)})`);
+      paint(style, b.bookPaint, 'opacity', Math.max(0, Math.min(1, o)).toFixed(3));
+      paint(style, b.bookPaint, 'z-index', String(Math.round(500 + z)));
+      paint(style, b.bookPaint, 'pointer-events', o > 0.15 && !onboardingOpen && !navigating ? 'auto' : 'none');
+      paint(style, b.bookPaint, '--open', Math.max(0, Math.min(1, open)).toFixed(4));
+      // Only this decorative leaf needs the moving light. Do not invalidate the entire book tree.
+      const gx = (ry / 22).toFixed(3);
+      if (b.gx !== gx) {
+        b.gx = gx;
+        b.glare.style.transform = `translateX(${(gx * 18).toFixed(3)}%)`;
+      }
 
       const shX = 8 + Math.max(0, z) * 0.11;
       const shY = 14 + Math.max(0, z) * 0.15;
       const shAlpha = Math.max(0, Math.min(1, o * (1 - Math.max(0, z) / 380)));
-      b.shadow.style.transform = `translate3d(${(x - BW / 2 + shX).toFixed(2)}px, ${(y - BH / 2 + shY).toFixed(2)}px, 0px) rotateZ(${rz.toFixed(2)}deg) scale(${(s * (1 + Math.max(0, z) * 0.0005)).toFixed(4)})`;
-      b.shadow.style.opacity = shAlpha.toFixed(3);
+      paint(b.shadow.style, b.shadowPaint, 'transform', `translate3d(${(x - BW / 2 + shX).toFixed(2)}px, ${(y - BH / 2 + shY).toFixed(2)}px, 0px) rotateZ(${rz.toFixed(2)}deg) scale(${(s * (1 + Math.max(0, z) * 0.0005)).toFixed(4)})`);
+      paint(b.shadow.style, b.shadowPaint, 'opacity', shAlpha.toFixed(3));
     }
 
     if (firstPaint) stage.classList.remove('orbit-stage-awaiting-page');
 
     if (hoveredIdx >= 0 && focusedIdx < 0 && grabbedIdx < 0 && !onboardingOpen && !navigating) {
       const hb = books[hoveredIdx];
-      tooltip.style.left = hb.p.x.toFixed(1) + 'px';
-      tooltip.style.top = (hb.p.y - (BH * hb.p.s) / 2 - 12).toFixed(1) + 'px';
+      const position = `${hb.p.x.toFixed(1)}px ${(hb.p.y - (BH * hb.p.s) / 2 - 12).toFixed(1)}px`;
+      if (lastTooltipPosition !== position) tooltip.style.translate = lastTooltipPosition = position;
     }
+    if (moving) rafId = requestAnimationFrame(tick);
   }
 
   function closeSearchResults() {
+    if (!searchResults.hidden) wake();
     searchResults.hidden = true;
     browseTitles.setAttribute('aria-expanded', 'false');
   }
 
   function renderSearchDropdown(query, allTitles = false) {
+    wake();
     const q = query.trim().toLowerCase();
     browseTitles.setAttribute('aria-expanded', String(allTitles));
     if (!q && !allTitles) {
@@ -1143,6 +1214,7 @@ export function initOrbitHero({
 
   // Stage & global pointer handlers
   stage.addEventListener('pointerdown', event => {
+    wake();
     if (activePointerId !== null || onboardingOpen || navigating) return;
     if (focusedIdx >= 0) {
       if (!event.target.closest('.book') && !event.target.closest('.orbit-focus-panel')) closeFocus();
@@ -1156,6 +1228,7 @@ export function initOrbitHero({
   });
 
   window.addEventListener('pointermove', event => {
+    wake();
     mx = event.clientX;
     my = event.clientY;
     if (event.pointerId !== activePointerId) return;
@@ -1180,6 +1253,7 @@ export function initOrbitHero({
 
   function finishOrbitPointer(pointerId, cancelled = false) {
     if (activePointerId === null || pointerId !== activePointerId) return;
+    wake();
     activePointerId = null;
     bgDragging = false;
     if (grabbedIdx < 0) return;
@@ -1205,6 +1279,7 @@ export function initOrbitHero({
     if (!mounted || focusedIdx >= 0 || onboardingOpen || navigating || layoutMode !== 'orbit') return;
     const delta = Math.abs(event.deltaY) > Math.abs(event.deltaX) ? event.deltaY : event.deltaX;
     if (!delta) return;
+    wake();
     event.preventDefault();
     if (reducedMotion.matches) phase += delta * 0.001;
     else phaseV += delta * 0.00009;
@@ -1242,7 +1317,12 @@ export function initOrbitHero({
   });
   focusPrev.addEventListener('click', () => stepFocus(-1));
   focusNext.addEventListener('click', () => stepFocus(1));
-  focusToggleCover.addEventListener('click', () => { if (focusedIdx >= 0) focusCoverOpen = !focusCoverOpen; });
+  focusToggleCover.addEventListener('click', () => {
+    if (focusedIdx >= 0) {
+      focusCoverOpen = !focusCoverOpen;
+      wake();
+    }
+  });
 
   ctaLink.addEventListener('click', handleEnterWorkspace);
 
@@ -1400,6 +1480,7 @@ export function initOrbitHero({
   }, { capture: true });
 
   window.addEventListener('keydown', event => {
+    wake();
     if (!mounted || focusOverlay.open || !document.body.classList.contains('orbit-active')) return;
     const activeTag = document.activeElement?.tagName;
     if (event.key === '/' && !onboardingOpen && activeTag !== 'INPUT' && activeTag !== 'TEXTAREA') {
@@ -1428,8 +1509,16 @@ export function initOrbitHero({
     navigating = false;
     navigationStatus.hidden = true;
     if (onboardingOpen) closeOnboardingBook(false);
+    wake();
   });
 
+  root.addEventListener('focusin', wake);
+  root.addEventListener('focusout', wake);
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) return wake();
+    cancelAnimationFrame(rafId);
+    rafId = 0;
+  });
   window.addEventListener('resize', measure);
   const deckResizeObserver = new ResizeObserver(() => { if (mounted) measure(); });
   deckResizeObserver.observe(heroContent);
@@ -1477,10 +1566,8 @@ export function initOrbitHero({
   measure();
 
   function startDuringReveal() {
-    rafId = requestAnimationFrame(now => {
-      lastNow = now;
-      tick(now);
-    });
+    awaitingReveal = false;
+    wake();
   }
 
   return {
@@ -1494,16 +1581,19 @@ export function initOrbitHero({
         lastNow = performance.now();
         const boot = document.querySelector('#sn-boot:not([hidden])');
         if (boot) {
+          awaitingReveal = true;
           stage.classList.add('orbit-stage-awaiting-page');
           window.addEventListener('sitenote:revealing', startDuringReveal, { once: true });
-        } else rafId = requestAnimationFrame(tick);
+        } else wake();
       }
       measure();
     },
     unmount() {
       mounted = false;
+      awaitingReveal = false;
       finishOrbitPointer(activePointerId, true);
       cancelAnimationFrame(rafId);
+      rafId = 0;
       window.removeEventListener('sitenote:revealing', startDuringReveal);
       stage.classList.remove('orbit-stage-awaiting-page');
       clearTimeout(focusTimer);

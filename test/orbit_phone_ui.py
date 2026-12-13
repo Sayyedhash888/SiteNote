@@ -166,14 +166,32 @@ class OrbitPhoneTests(unittest.TestCase):
                                      is_mobile=True, reduced_motion="reduce")
         self.addCleanup(page.close)
         page.route("https://fonts.googleapis.com/**", lambda route: route.abort())
+        page.add_init_script("""{
+          const next = requestAnimationFrame.bind(window);
+          window.orbitFrameRequests = 0;
+          window.requestAnimationFrame = callback => {
+            if (new Error().stack.includes('/orbit-hero.js:')) window.orbitFrameRequests++;
+            return next(callback);
+          };
+        }""")
         page.goto(self.origin + "/?homeMode=orbit")
         expect(page.locator("#sn-boot")).to_have_count(0)
         expect(page.locator("#orbit-motion")).to_be_hidden()
         book = page.locator("#orbit-stage .book").first
         expect(book).to_be_visible()
+        page.evaluate("() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))")
         before = book.evaluate("(el) => el.style.transform")
+        frames = page.evaluate("orbitFrameRequests")
+        self.assertGreater(frames, 0)
         page.wait_for_timeout(360)
         self.assertEqual(book.evaluate("(el) => el.style.transform"), before)
+        self.assertEqual(page.evaluate("orbitFrameRequests"), frames, "Idle Orbit should not schedule more work.")
+        page.get_by_role("button", name="Grid", exact=True).tap()
+        page.wait_for_function("old => document.querySelector('#orbit-stage .book').style.transform !== old", arg=before)
+        page.get_by_role("button", name="Orbit", exact=True).tap()
+        page.wait_for_function("old => document.querySelector('#orbit-stage .book').style.transform === old", arg=before)
+        page.emulate_media(reduced_motion="no-preference")
+        page.wait_for_function("old => document.querySelector('#orbit-stage .book').style.transform !== old", arg=before)
 
     def test_orbit_exposes_actual_spines_and_page_edges(self):
         for width, height in ((1440, 900), (390, 780)):
@@ -631,6 +649,31 @@ class OrbitPhoneTests(unittest.TestCase):
         expect(page.locator("#orbit-focus-title")).not_to_have_text("Oakhaven Law")
         page.get_by_role("button", name="Close focus view").tap()
         expect(page.get_by_role("searchbox", name="Search demo reviews")).to_be_visible()
+
+    def test_settled_open_cover_stays_inside_a_short_phone_slot(self):
+        page = self.browser.new_page(viewport={"width": 390, "height": 780}, is_mobile=True,
+                                     has_touch=True, reduced_motion="reduce")
+        self.addCleanup(page.close)
+        page.route("https://fonts.googleapis.com/**", lambda route: route.abort())
+        page.goto(self.origin)
+        page.get_by_role("searchbox").fill("Oakhaven")
+        page.locator("#orbit-search-results button").filter(has_text="Oakhaven Law").tap()
+        book = page.locator("#orbit-stage .book[aria-label^='Oakhaven Law']")
+        for width, height in ((280, 512), (320, 568), (340, 568), (360, 568), (361, 568),
+                              (375, 568), (375, 640), (390, 780)):
+            with self.subTest(width=width, height=height):
+                page.set_viewport_size({"width": width, "height": height})
+                # Reduced motion assigns the settled pose. Don't count a fleeting safe frame mid-spring.
+                page.evaluate("() => new Promise(ok => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(ok))))")
+                margins = book.evaluate("""b => {
+                  const box = document.querySelector('.orbit-focus-preview').getBoundingClientRect();
+                  return [...b.querySelectorAll('.inside,.page1')].flatMap(el => {
+                    const p = el.getBoundingClientRect();
+                    return [p.top-box.top, box.bottom-p.bottom, p.left-box.left, box.right-p.right];
+                  });
+                }""")
+                self.assertEqual(float(book.evaluate("b => b.style.getPropertyValue('--open')")), .92)
+                self.assertGreaterEqual(min(margins), 0, margins)
 
     def test_phone_books_clear_text_during_intro_motion_and_rotation(self):
         page = self.browser.new_page(viewport={"width": 390, "height": 780}, is_mobile=True, has_touch=True)

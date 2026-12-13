@@ -29,7 +29,8 @@ export function coverFace(data, i) {
         el('span', { text: data.domain }),
         el('span', { text: data.notes + 'p' })
       ])
-    ])
+    ]),
+    el('span', { className: 'cov-glare', 'aria-hidden': 'true' })
   ]);
   frontFace.style.setProperty('--cov-bg', data.covBg);
   frontFace.style.setProperty('--cov-ink', data.covInk);

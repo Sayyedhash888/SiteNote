@@ -270,6 +270,12 @@ main:has(> :is(#home, #account-screen):not([hidden])) + .entry-footer {
 }
 @media (max-width: 420px) {
   .home, .start { padding-inline: 14px; }
+  html[data-home-mode="classic"] body:not(.shelf-active, .workspace-open) .home {
+    padding-block-start: clamp(18px, 2.4svh, 24px);
+  }
+  html[data-home-mode="classic"] body:not(.shelf-active, .workspace-open) .home .create-button {
+    scroll-margin-block-end: 4px;
+  }
 }
 .session-message { max-width: 660px; margin: 0 auto; padding: 60px 22px; }
 .session-message p { margin: 12px 0 18px; color: var(--muted); }

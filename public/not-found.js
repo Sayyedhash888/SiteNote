@@ -379,6 +379,27 @@ function buildVolumePool(count) {
   return pool;
 }
 
+// BoxGeometry splits +X, -X, +Y, -Y, +Z, -Z into six draws. Each
+// book has only three opaque surfaces; keep its vertices, UVs and triangles
+// intact, and index the existing faces together by their actual material.
+function createBookGeometry() {
+  const box = new THREE.BoxGeometry(1, 1.5, 0.2);
+  const faces = box.groups.slice();
+  const source = box.index.array;
+  const indices = [];
+  box.clearGroups();
+  [[0, 2, 3], [1, 5], [4]].forEach((sides, material) => {
+    const start = indices.length;
+    for (const side of sides) {
+      const face = faces[side];
+      indices.push(...source.subarray(face.start, face.start + face.count));
+    }
+    box.addGroup(start, indices.length - start, material);
+  });
+  box.setIndex(indices);
+  return box;
+}
+
 function init404Scene() {
   const canvas = document.getElementById('nf-canvas');
   const wordmark = document.getElementById('nf-wordmark');
@@ -595,7 +616,7 @@ function init404Scene() {
   const MAX_LIFT = 0.78;
   const BOOK_COUNT = 32;
   const volumes = buildVolumePool(BOOK_COUNT);
-  const boxGeo = new THREE.BoxGeometry(1, 1.5, 0.2);
+  const boxGeo = createBookGeometry();
   const pageTex = createPageEdgeTexture();
   const pageEdgeMat = new THREE.MeshPhysicalMaterial({
     map: pageTex,
@@ -605,26 +626,22 @@ function init404Scene() {
     envMapIntensity: 0.45
   });
 
+  const spines = COVER_PALETTE.map(pal => new THREE.MeshPhysicalMaterial({
+    color: pal.spine, roughness: 0.55, clearcoat: 0.3, envMapIntensity: 0.55
+  }));
   const books = [];
   const meshes = [];
   for (let i = 0; i < BOOK_COUNT; i++) {
     const pal = COVER_PALETTE[i % COVER_PALETTE.length];
     const volume = volumes[i];
     const coverTex = createBookCoverTexture(volume, pal, i);
-    const spineMat = new THREE.MeshPhysicalMaterial({
-      color: pal.spine,
-      roughness: 0.55,
-      clearcoat: 0.3,
-      envMapIntensity: 0.55
-    });
     const coverMat = new THREE.MeshPhysicalMaterial({
       map: coverTex,
       roughness: 0.42,
       clearcoat: 0.55,
       envMapIntensity: 0.55
     });
-    // [right, left(spine), top, bottom, front(cover), back]
-    const materials = [pageEdgeMat, spineMat, pageEdgeMat, pageEdgeMat, coverMat, spineMat];
+    const materials = [pageEdgeMat, spines[i % spines.length], coverMat];
     const mesh = new THREE.Mesh(boxGeo, materials);
     const baseX = 1.55 + i * -0.5;
     const baseY = -1.12;
@@ -684,6 +701,13 @@ function init404Scene() {
     const pad = Math.min(24, Math.min(w, h) * .04);
     camera.zoom = Math.min((2 - 4 * pad / w) / span.x, (2 - 4 * pad / h) / span.y);
     camera.setViewOffset(w, h, center.x * camera.zoom * w / 2, -center.y * camera.zoom * h / 2, w, h);
+    // The sweep's influence is measured from each book's resting position,
+    // not its animated pose. Those screen points change only with the camera.
+    for (const book of books) {
+      p.set(book.baseX, book.baseY + 0.1, book.baseZ).project(camera);
+      book.sx = (p.x * 0.5 + 0.5) * w;
+      book.sy = (-p.y * 0.5 + 0.5) * h;
+    }
   }
   frameStacks();
   new ResizeObserver(frameStacks).observe(canvas);
@@ -695,6 +719,15 @@ function init404Scene() {
   let ptrY = -9999;
   let lastMoveTime = performance.now();
   let pointerMoved = false;
+  let hoverPending = false;
+  const hits = [];
+  function hitBook(x, y) {
+    pointerNdc.set(x / stage.width * 2 - 1, 1 - y / stage.height * 2);
+    raycaster.setFromCamera(pointerNdc, camera);
+    hits.length = 0;
+    raycaster.intersectObjects(meshes, false, hits);
+    return hits[0]?.object.userData.bookIndex;
+  }
   let downX = 0;
   let downY = 0;
 
@@ -703,16 +736,7 @@ function init404Scene() {
     ptrY = event.clientY - stage.top;
     lastMoveTime = performance.now();
     pointerMoved = true;
-
-    if (readerOpen) {
-      canvas.style.cursor = '';
-      return;
-    }
-    pointerNdc.set((event.clientX - stage.left) / stage.width * 2 - 1,
-      1 - (event.clientY - stage.top) / stage.height * 2);
-    raycaster.setFromCamera(pointerNdc, camera);
-    const hits = raycaster.intersectObjects(meshes, false);
-    canvas.style.cursor = hits.length ? 'pointer' : '';
+    hoverPending = !readerOpen;
   }, { passive: true });
 
   canvas.addEventListener('pointerdown', event => {
@@ -723,14 +747,8 @@ function init404Scene() {
   canvas.addEventListener('pointerup', event => {
     if (readerOpen) return;
     if (Math.hypot(event.clientX - downX, event.clientY - downY) > 8) return;
-    pointerNdc.set((event.clientX - stage.left) / stage.width * 2 - 1,
-      1 - (event.clientY - stage.top) / stage.height * 2);
-    raycaster.setFromCamera(pointerNdc, camera);
-    const hits = raycaster.intersectObjects(meshes, false);
-    if (hits.length) {
-      const idx = hits[0].object.userData.bookIndex;
-      if (books[idx]) openReader(books[idx].volume);
-    }
+    const idx = hitBook(event.clientX - stage.left, event.clientY - stage.top);
+    if (idx !== undefined) openReader(books[idx].volume);
   });
 
   const K = 70;
@@ -772,11 +790,8 @@ function init404Scene() {
 
       let lift = 0;
       if (b.released && !readerOpen) {
-        projVec.set(b.baseX, b.baseY + 0.1, b.baseZ).project(camera);
-        const sx = (projVec.x * 0.5 + 0.5) * w;
-        const sy = (-projVec.y * 0.5 + 0.5) * h;
-        const dx = sx - activeX;
-        const dy = (sy - activeY) * 0.55;
+        const dx = b.sx - activeX;
+        const dy = (b.sy - activeY) * 0.55;
         const influence = Math.exp(-(dx * dx + dy * dy) / spreadSq);
         lift = MAX_LIFT * influence;
       }
@@ -794,6 +809,13 @@ function init404Scene() {
     }
 
     renderer.render(scene, camera);
+    // A pen or mouse can deliver many moves per rendered frame. Only its
+    // newest hover can be displayed. Clicks still use their own precise point.
+    if (hoverPending) {
+      hoverPending = false;
+      const cursor = !readerOpen && hitBook(ptrX, ptrY) !== undefined ? 'pointer' : '';
+      if (canvas.style.cursor !== cursor) canvas.style.cursor = cursor;
+    }
   }
 
   requestAnimationFrame(frame);
