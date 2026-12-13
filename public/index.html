@@ -732,6 +732,8 @@
   <link rel="stylesheet" href="/__sitenote_notebook/orbit-hero.css">
   <link rel="stylesheet" href="/__sitenote_notebook/shelf-hero.css">
   <script defer crossorigin="anonymous" src="/__sitenote_notebook/capture.js"></script>
+  <script defer crossorigin="anonymous" src="/__sitenote_notebook/capture-priority.js"></script>
+  <script defer crossorigin="anonymous" src="/__sitenote_notebook/cloud-consent.js"></script>
   <script defer crossorigin="anonymous" src="/__sitenote_notebook/text-annotations.js"></script>
   <script defer crossorigin="anonymous" src="/__sitenote_notebook/preview.js"></script>
   <script defer crossorigin="anonymous" src="/__sitenote_notebook/client-review.js"></script>
@@ -1594,6 +1596,7 @@
           </details>
           <button class="button" id="client-batch-retry" type="button" hidden>Retry</button>
           <button class="button" id="client-batch-retry-capture" type="button" hidden>Retry capture</button>
+          <button class="button" id="client-batch-attach" type="button" hidden>Add screenshot</button>
           <button class="button" id="client-batch-recover" type="button" hidden>Open draft</button>
           <button class="button" id="client-batch-dismiss" type="button" hidden>Discard failed save</button>
         </div>
@@ -1908,11 +1911,20 @@
       <form method="dialog" class="dialog-actions"><button class="button">Close</button></form>
     </div>
   </dialog>
+  <dialog id="cloud-permission" aria-labelledby="cloud-permission-title" aria-describedby="cloud-permission-copy">
+    <div class="dialog-card">
+      <h2 id="cloud-permission-title">Allow Cloud Render for this review?</h2>
+      <p id="cloud-permission-copy">SiteNote’s remote capture server will open this room’s public Live URL without your browser cookies or private session. It may temporarily cache the rendered screenshot so you can attach it to this review. Only allow this for a URL that does not contain private access tokens. This choice applies to this room in this tab.</p>
+      <div class="dialog-actions">
+        <button type="button" data-cloud-consent="local" class="button" autofocus>Not now / Use local capture</button>
+        <button type="button" data-cloud-consent="allow" class="button dark">Allow Cloud Render</button>
+      </div>
+    </div>
+  </dialog>
   <dialog id="cloud-confirm" aria-labelledby="cloud-confirm-title">
     <form class="dialog-card" method="dialog">
       <h2 id="cloud-confirm-title">Check the Cloud Render snapshot</h2>
       <p id="cloud-reason"></p>
-      <p>This is a fresh view of the room URL. Check that the page and scroll position match your marks.</p>
       <img alt="Cloud Render preview">
       <div class="dialog-actions">
         <button type="submit" value="skip" class="button">Skip snapshot</button>

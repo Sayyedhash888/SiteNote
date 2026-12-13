@@ -2,6 +2,14 @@
 import { publicUrl } from '../review-input.js';
 import { apiError, json, readBytes, readJson } from './worker-http.js';
 
+// Allow time for the renderer's 25-second navigation budget, settling,
+// taking the screenshot and returning it. The browser request allows 50s.
+const captureSettleMs = 3000;
+const captureRequestMs = 45000;
+export const hasCloudConsent = request => request.headers.get('X-SiteNote-Cloud-Consent') === '1';
+export const cloudConsentRequired = () => apiError(403, 'Allow Cloud Render in this review before sending its Live URL.',
+  { code: 'CLOUD_CONSENT_REQUIRED', hint: 'Choose Allow Cloud Render in SiteNote, or use local capture.' });
+
 function allows(source, origin) {
   if (source === '*' || source === origin.protocol) return true;
   const match = /^(?:(https?):\/\/)?(\*\.|\*)?([\w.-]*)(?::(\d+|\*))?\/?$/i.exec(source);
@@ -49,6 +57,7 @@ function validate(value, origin) {
 
 /** @param {Request} request @param {CloudCaptureEnv} env */
 export async function captureRequest(request, env, registry, mode, guestBody = undefined) {
+  if (!hasCloudConsent(request)) return cloudConsentRequired();
   if (!env.BROWSER_WORKER_URL || !env.BROWSER_WORKER_TOKEN) return apiError(503, 'Cloud Render is unavailable.');
   const body = guestBody ?? await readJson(request);
   const origin = new URL(request.url);
@@ -77,9 +86,11 @@ export async function captureRequest(request, env, registry, mode, guestBody = u
     if (endpoint.protocol !== 'https:' || endpoint.username || endpoint.password) throw Error();
     const response = await fetch(endpoint, {
       // workerd rejects redirect: 'error'. Never forward the service token to a redirect.
-      method: 'POST', redirect: 'manual', signal: AbortSignal.timeout(30000),
+      method: 'POST', redirect: 'manual', signal: AbortSignal.timeout(captureRequestMs),
       headers: { Authorization: 'Bearer ' + env.BROWSER_WORKER_TOKEN, 'Accept-Encoding': 'identity', 'Content-Type': 'application/json' },
-      body: JSON.stringify({ url: url.href, width, height, fullPage: !viewportOnly, waitMs: 500, noCache })
+      // Note evidence should not reuse a cached frame from a previous review.
+      body: JSON.stringify({ url: url.href, width, height, fullPage: !viewportOnly,
+        waitMs: captureSettleMs, noCache: viewportOnly || noCache })
     });
     if (!response.ok) {
       await response.body?.cancel();

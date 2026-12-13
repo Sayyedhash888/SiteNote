@@ -15,8 +15,9 @@ function resetFile() {
 }
 function syncActionCapture() {
   if (!action || !captureAction(action.type)) return;
-  const readiness = !preview.isReady() ? 'opening' : preview.canSnapshot() ? 'connected' :
-    screenshots.canCapturePreview() ? 'tab' : canRenderRoom() ? 'cloud' : 'unavailable';
+  const readiness = canRenderRoom() && !cloudConsent.declined(state.roomId) ? 'cloud' :
+    !preview.isReady() ? 'opening' : preview.canSnapshot() ? 'connected' :
+    screenshots.canCapturePreview() ? 'tab' : 'unavailable';
   $('capture-preview-button').hidden = readiness === 'opening' || readiness === 'unavailable';
   if (action.captureReadiness === readiness) return;
   action.captureReadiness = readiness;
@@ -27,7 +28,7 @@ function syncActionCapture() {
     readiness === 'cloud' ? 'Check the Cloud Render image before attaching it.' :
     readiness === 'tab' ? 'For Capture preview, choose This Tab when your browser asks.' :
     action.type === 'fixed' ? 'This browser cannot capture this preview. An after snapshot is required to save the fix.' :
-    'This browser cannot capture this preview.');
+    'This browser cannot capture this preview. Choose an image of the marked view.');
 }
 function closeDialog() {
   if (!saving) noteDialog.close();
@@ -168,6 +169,10 @@ function captureContext(type = action.type, viewport = preview.viewport()) {
     hasDrawing: canvasEditor?.isDirty() };
 }
 async function automaticEvidence(type) {
+  if (canRenderRoom()) {
+    const context = captureContext(type);
+    return { image: await captureWithTabFallback(context.viewport, state.notebookId ? 'context' : 'legacy'), context };
+  }
   // A viewport change or a still-loading iframe can invalidate the first attempt.
   for (let attempt = 0; attempt < 2; attempt++) {
     const context = captureContext(type);

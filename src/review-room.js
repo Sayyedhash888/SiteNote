@@ -10,7 +10,7 @@ import { developerReview } from '../review-developer.js';
 import { createReviewMcp } from '../review-mcp.js';
 import { packetZip } from '../review-export.js';
 import { creationInput } from '../review-input.js';
-import { captureRequest } from './cloud-capture.mjs';
+import { captureRequest, cloudConsentRequired, hasCloudConsent } from './cloud-capture.mjs';
 import { PreviewRelay } from './preview-relay.js';
 import { apiError, bearer, failure, json, livePath, privateHeaders, readJson, reply, requireSameHost, widgetHeaders } from './worker-http.js';
 import { developerRegistry, notebookFields } from './developer-registry.js';
@@ -741,6 +741,7 @@ export class ReviewRoomDO extends DurableObject {
         if (allowed() !== target || body.url !== target || Object.keys(body).some(k => !['url', 'width', 'height'].includes(k))) {
           return apiError(403, 'Cloud Render is restricted to this room’s Live URL.');
         }
+        if (!hasCloudConsent(request)) return cloudConsentRequired();
         // Synchronous durable storage serializes admission across all guests
         // and tabs, including after hibernation and invitation rotation.
         const now = Date.now();

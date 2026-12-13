@@ -167,10 +167,7 @@ class CanvasReviewTest(unittest.TestCase):
         editor.press("Enter")
         phone.evaluate("delete visualViewport.height; visualViewport.dispatchEvent(new Event('resize'))")
         phone.locator("#client-batch-share").tap()
-        expect(phone.locator("#client-notes-count")).to_have_text("1")
-        note, = self.notes()
-        self.assertEqual(note["text"], "Visible draft")
-        self.assertIsNone(note.get("before"))
+        self.expect_private_draft(phone)
 
     def test_live_url_phone_marks_follow_document_scroll_with_widget(self):
         self.notebook("live_url")
@@ -219,9 +216,13 @@ class CanvasReviewTest(unittest.TestCase):
                 const wrap = document.getElementById('preview-wrap');
                 previousHeight = wrap.clientHeight;
                 wrap.style.height = (previousHeight - 36) + 'px';
-                const track = { getSettings: () => ({displaySurface: 'browser'}), getCaptureHandle: () => ({handle}),
-                    cropTo() {}, addEventListener() {}, stop() {} };
-                return { getVideoTracks: () => [track], getTracks: () => [track] };
+                const source = document.createElement('canvas');
+                const selected = source.captureStream(30);
+                const track = selected.getVideoTracks()[0];
+                Object.assign(track, { getSettings: () => ({displaySurface: 'browser'}),
+                    getCaptureHandle: () => ({handle}), cropTo() {} });
+                source.getContext('2d').fillRect(0, 0, source.width, source.height);
+                return selected;
             };
             window.CropTarget = { fromElement: element => element };
             window.ImageCapture = class {
@@ -434,9 +435,7 @@ class CanvasReviewTest(unittest.TestCase):
 
     def test_slate_uses_browse_and_guards_viewport_switches(self):
         self.notebook("live_url", "flight_deck")
-        self.owner.route("https://example.com/example", lambda route: route.fulfill(
-            content_type="text/html", body="<h1>Canvas preview fixture</h1>"))
-        self.owner.add_init_script("Object.defineProperty(navigator.mediaDevices,'getDisplayMedia',{value:undefined})")
+        self.serve_scrollable_live_site(self.owner)
         self.open_party("owner", self.owner)
         expect(self.owner.locator("#role-label")).to_have_text("Slate")
         self.tool(self.owner, "draw")
@@ -450,11 +449,7 @@ class CanvasReviewTest(unittest.TestCase):
         expect(self.owner.locator("#action-dialog")).to_be_hidden()
         expect(self.owner.locator("#viewport-size")).to_have_value("mobile")
         expect(self.owner.locator("#notes-count")).to_have_text("1")
-        self.assertTrue(self.notes()[0]["hasCanvasSketch"])
-        self.owner.locator("#toggle-notes").click()
-        self.owner.get_by_role("button", name="View markup").click()
-        expect(self.owner.get_by_role("dialog", name="Saved markup")
-               .get_by_role("img", name="Drawing saved with this note")).to_be_visible()
+        self.assertGreater(self.notes()[0]["before"]["bytes"], 0)
         self.assertEqual(self.errors, [])
 
     def test_mobile_guest_plain_url_warns_in_draft_and_keeps_mark_and_text(self):
@@ -480,19 +475,31 @@ class CanvasReviewTest(unittest.TestCase):
         expect(phone.locator("#client-batch-message")).to_contain_text("No snapshot")
         self.assertEqual(phone.locator("#preview").bounding_box(), box)
         phone.locator("#client-batch-share").tap()
-        expect(phone.locator("#client-notes-count")).to_have_text("1")
+        self.expect_private_draft(phone)
+        phone.reload(wait_until="networkidle")
+        self.expect_private_draft(phone)
+        phone.locator("#client-batch-attach").tap()
+        expect(phone.locator("#action-dialog")).to_be_visible()
+        # Local fixture: provide an image with the same aspect ratio as the review.
+        shot = phone.locator("#preview").screenshot()
+        phone.locator("#snapshot-file").set_input_files({"name": "fixture.png", "mimeType": "image/png", "buffer": shot})
+        phone.locator("#apply-crop").click()
+        phone.locator("#confirm-crop").check()
+        with phone.expect_response(lambda r: r.request.method == "POST" and r.url.endswith("/notes")) as saved:
+            phone.locator("#confirm-action").click()
+        self.assertTrue(saved.value.ok)
         note, = self.notes()
-        self.assertIsNone(note.get("before"))
+        self.assertGreater(note["before"]["bytes"], 0)
         self.assertTrue(note["strokes"])
         self.assertEqual(note["textAnnotations"][0]["text"], "Naah")
-        phone.reload(wait_until="networkidle")
-        phone.locator("#client-notes").tap()
-        phone.get_by_role("button", name="View markup").tap()
-        dialog = phone.get_by_role("dialog", name="Saved markup")
-        expect(dialog.get_by_text("No snapshot was saved for this view.")).to_be_visible()
-        expect(dialog.locator(".snapshot-text")).to_have_text("Naah")
 
-    def test_mobile_slate_plain_url_keeps_sketch_without_offering_impossible_capture(self):
+    def expect_private_draft(self, page):
+        expect(page.locator("#client-batch-message")).to_contain_text("Draft not shared")
+        expect(page.locator("#client-batch-retry-capture")).to_be_visible()
+        expect(page.locator("#client-batch-attach")).to_be_visible()
+        self.assertEqual(self.notes(), [])
+
+    def test_mobile_slate_plain_url_keeps_drawing_private_on_failure(self):
         self.notebook("live_url", "flight_deck")
         phone = self.browser.new_page(viewport={"width": 390, "height": 780}, has_touch=True, is_mobile=True)
         self.addCleanup(phone.close)
@@ -512,26 +519,10 @@ class CanvasReviewTest(unittest.TestCase):
         # Chromium can suppress a synthesized tap immediately after a CDP drag.
         expect(phone.locator("#client-batch-share")).to_be_visible()
         phone.wait_for_timeout(500)
-        with phone.expect_response(lambda r: r.request.method == "POST" and r.url.endswith("/notes")) as saved:
-            phone.locator("#client-batch-share").tap()
-        self.assertTrue(saved.value.ok, saved.value.status)
-        expect(phone.locator("#client-batch-message")).to_contain_text("without a page snapshot")
-        expect(phone.get_by_role("button", name="Retry capture")).to_be_hidden()
-        note, = self.notes()
-        self.assertTrue(note["hasCanvasSketch"])
-        self.assertIsNone(note.get("before"))
+        phone.locator("#client-batch-share").tap()
+        self.expect_private_draft(phone)
         phone.reload(wait_until="networkidle")
-        phone.locator("#toggle-notes").tap()
-        phone.get_by_role("button", name="View markup").tap()
-        dialog = phone.get_by_role("dialog", name="Saved markup")
-        expect(dialog.get_by_role("img", name="Drawing saved with this note")).to_be_visible()
-        expect(dialog.get_by_text("No snapshot was saved for this view.")).to_be_visible()
-        phone.keyboard.press("Escape")
-        phone.get_by_role("button", name="Mark fixed").tap()
-        expect(phone.locator("#capture-hint")).to_contain_text("cannot capture this preview")
-        expect(phone.locator("#capture-preview-button")).to_be_hidden()
-        expect(phone.locator("#confirm-action")).to_be_disabled()
-        self.assertEqual(self.notes()[0]["status"], "open")
+        self.expect_private_draft(phone)
 
     def test_mobile_slate_retry_uses_ready_page_capture_without_tab_sharing(self):
         self.notebook("live_url", "flight_deck")
@@ -556,14 +547,12 @@ class CanvasReviewTest(unittest.TestCase):
         phone.locator("#client-batch-share").tap()
         retry = phone.get_by_role("button", name="Retry capture")
         expect(retry).to_be_visible()
-        before_retry, = self.notes()
-        self.assertIsNone(before_retry.get("before"))
-        with phone.expect_response(lambda r: r.request.method == "POST" and r.url.endswith("/before"), timeout=10000) as saved:
+        self.expect_private_draft(phone)
+        with phone.expect_response(lambda r: r.request.method == "POST" and r.url.endswith("/notes"), timeout=15000) as saved:
             retry.tap()
         self.assertTrue(saved.value.ok, saved.value.status)
         expect(retry).to_be_hidden()
         note, = self.notes()
-        self.assertEqual(note["id"], before_retry["id"])
         expect(phone.locator("#live-capture-hint")).to_contain_text("Page capture is connected")
         before = note["before"]
         self.assertGreater(before["bytes"], 0)
