@@ -10,6 +10,55 @@ const { join } = require('node:path');
 const { unstable_dev } = require('wrangler');
 const { WebSocket } = require('ws');
 
+test('unknown HTML navigation serves the custom 404 without changing API or asset responses', { timeout: 30000 }, async t => {
+  const worker = await unstable_dev('src/worker.js', {
+    config: 'wrangler.jsonc', local: true, persist: false, port: 0, inspect: false, logLevel: 'error',
+    vars: { DISABLE_AUTH: 'true' },
+    experimental: { disableExperimentalWarning: true, watch: false }
+  });
+  t.after(() => worker.stop());
+  const base = 'http://' + worker.address + ':' + worker.port;
+  const navigation = { Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+    'Sec-Fetch-Mode': 'navigate', 'Sec-Fetch-Dest': 'document' };
+  const get = (path, headers = navigation, method = 'GET') =>
+    fetch(base + path, { method, headers, redirect: 'manual' });
+  const unknown = '/somewhere-that-does-not-exist/deep?search=1';
+  const response = await get(unknown, { ...navigation, 'If-None-Match': '*' });
+  assert.equal(response.status, 404);
+  assert.equal(response.headers.get('Location'), null);
+  assert.match(response.headers.get('Content-Type') || '', /^text\/html\b/i);
+  assert.match(await response.text(), /\bdark stacks\b/);
+  const htmlDocument = await get('/missing-document.html');
+  assert.equal(htmlDocument.status, 404);
+  assert.match(await htmlDocument.text(), /\bdark stacks\b/);
+
+  const head = await get(unknown, navigation, 'HEAD');
+  assert.equal(head.status, 404);
+  assert.equal(head.headers.get('Location'), null);
+  assert.match(head.headers.get('Content-Type') || '', /^text\/html\b/i);
+  assert.equal(await head.text(), '');
+
+  const api = await get('/api/unknown-resource');
+  assert.equal(api.status, 404);
+  assert.match(api.headers.get('Content-Type') || '', /^application\/json\b/i);
+  const nonHtml = await get(unknown, { Accept: 'application/json' });
+  assert.equal(nonHtml.status, 404);
+  assert.doesNotMatch(await nonHtml.text(), /\bdark stacks\b/);
+  const missingAsset = await get('/missing-styles.css', { Accept: 'text/css,*/*;q=0.1',
+    'Sec-Fetch-Dest': 'style', 'Sec-Fetch-Mode': 'no-cors' });
+  assert.equal(missingAsset.status, 404);
+  assert.doesNotMatch(await missingAsset.text(), /\bdark stacks\b/);
+  const scriptNavigation = await get('/missing-script.js');
+  assert.equal(scriptNavigation.status, 404);
+  assert.doesNotMatch(await scriptNavigation.text(), /\bdark stacks\b/);
+  const prefixedAsset = await get('/__sitenote_notebook/missing-document.html');
+  assert.equal(prefixedAsset.status, 404);
+  assert.doesNotMatch(await prefixedAsset.text(), /\bdark stacks\b/);
+  const existingAsset = await get('/not-found.css', { Accept: 'text/css' });
+  assert.equal(existingAsset.status, 200);
+  assert.match(existingAsset.headers.get('Content-Type') || '', /^text\/css\b/i);
+});
+
 test('Worker keeps review writes, snapshot WebPs and hibernating sockets in their room', { timeout: 30000 }, async t => {
   let base = process.env.SITENOTE_TEST_ORIGIN;
   if (!base) {
