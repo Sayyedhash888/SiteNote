@@ -97,6 +97,7 @@ test('real Worker rate bindings return scoped 429 before routing and preserve no
   await status(getView(), 200);
   await status(getView(), 200);
   await assertLimited(await getView());
+  await status(request('/api/auth/config'), 200);
   await status(request('/api/session/' + session.guest, { ip: '192.0.2.11' }), 200);
 
   const widget = '/api/widget/' + 'a'.repeat(32) + '/notes';

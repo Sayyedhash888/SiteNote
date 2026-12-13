@@ -12,7 +12,7 @@
   "ratelimits": [
     { "name": "ROOM_CREATE_LIMITER", "namespace_id": "541940101", "simple": { "limit": 20, "period": 60 } },
     { "name": "PUBLIC_WRITE_LIMITER", "namespace_id": "541940102", "simple": { "limit": 90, "period": 60 } },
-    { "name": "AUTH_PROBE_LIMITER", "namespace_id": "541940103", "simple": { "limit": 120, "period": 60 } },
+    { "name": "AUTH_PROBE_LIMITER", "namespace_id": "541940103", "simple": { "limit": 300, "period": 60 } },
     { "name": "CLOUD_CAPTURE_LIMITER", "namespace_id": "541940104", "simple": { "limit": 24, "period": 60 } },
     { "name": "PREVIEW_PROXY_LIMITER", "namespace_id": "541940105", "simple": { "limit": 900, "period": 60 } },
     { "name": "ACCOUNT_ROOM_CREATE_LIMITER", "namespace_id": "541940106", "simple": { "limit": 60, "period": 60 } }

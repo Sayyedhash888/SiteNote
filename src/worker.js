@@ -85,13 +85,16 @@ async function fetchWorker(request, env) {
   const room = name => env.REVIEW_ROOM.get(env.REVIEW_ROOM.idFromName(name));
   const config = authConfig(env, url);
   const registry = hash => developerRegistry(env, hash);
+  // This static capability response does not verify credentials or touch a DO.
+  if (path === '/api/auth/config' && request.method === 'GET') return json(env.BROWSER_WORKER_URL && env.BROWSER_WORKER_TOKEN
+    ? { ...config, cloudCapture: true } : config);
   const review = /^\/api\/session\/([^/]+)(?:\/|$)/.exec(path);
   const pathCredential = review?.[1];
   const reviewId = roomIdFromToken(pathCredential);
   const widgetRoute = /^\/api\/widget\/([a-f0-9]{32})\/notes$/.exec(path);
   const guestCapture = /^\/api\/rooms\/([a-f0-9]{32})\/capture$/.exec(path);
   const probe = path === livePath || (path === '/api/dev/agent-key' && request.method === 'POST') || (request.method === 'GET' &&
-    (/^\/api\/session\/[^/]+\/?$/.test(path) || widgetRoute || path === '/api/auth/config' ||
+    (/^\/api\/session\/[^/]+\/?$/.test(path) || widgetRoute ||
       /^\/api\/notebooks\/[a-f0-9]{32}\/(?:links|share-link)$/.test(path) ||
       ['/api/dev/bridge', '/api/dev/bridge/health'].includes(path)));
   const publicWrite = (request.method === 'POST' || request.method === 'DELETE') &&
@@ -106,8 +109,6 @@ async function fetchWorker(request, env) {
   if (['POST', 'PATCH', 'PUT', 'DELETE'].includes(request.method) &&
       /^\/api\/(?:session\/|notebooks(?:\/|$)|dev\/)/.test(path) &&
       !/^\/api\/notebooks\/[a-f0-9]{32}\/assets(?:\/|$)/.test(path)) requireSameOrigin(request);
-  if (path === '/api/auth/config' && request.method === 'GET') return json(env.BROWSER_WORKER_URL && env.BROWSER_WORKER_TOKEN
-    ? { ...config, cloudCapture: true } : config);
   const auth = /^\/(?:api(?:\/|$)|mcp$)/.test(path) ? await resolveAuth(request, env, config, {
     pathCredential,
     async lookupAgent(hash, token) {
