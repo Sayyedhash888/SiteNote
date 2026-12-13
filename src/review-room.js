@@ -8,6 +8,7 @@ import { activeAiClaim, createStore, packetVersion, publicNote, readLiveDraft, R
 import { mcpHttp } from './mcp-http.js';
 import { developerReview } from '../review-developer.js';
 import { createReviewMcp } from '../review-mcp.js';
+import { inboxQuery, selectInbox } from '../review-inbox.js';
 import { packetZip } from '../review-export.js';
 import { creationInput } from '../review-input.js';
 import { captureRequest, cloudConsentRequired, hasCloudConsent } from './cloud-capture.mjs';
@@ -628,6 +629,10 @@ export class ReviewRoomDO extends DurableObject {
     }
     const agentCredential = credential?.startsWith('sn_agent_');
     const developerCredential = devKeyPattern.test(credential || '');
+    const account = request.headers.get(userHeader);
+    const claimPrincipal = agentCredential || developerCredential
+      ? digest('claim-key:' + credential)
+      : account ? digest('claim-account:' + account) : credential ? digest('claim-key:' + credential) : undefined;
     if (agentCredential || developerCredential) this.trackSession(request, 'mcp', 'Agent');
     if (resource === 'launcher' && !noteId && method === 'GET') {
       return reply(launcher, 200, { 'Content-Type': 'application/octet-stream',
@@ -647,13 +652,8 @@ export class ReviewRoomDO extends DurableObject {
         url: share_link_status === 'active' ? new URL('/r/' + active_share_slug, request.url).href : null });
     }
     if (resource === 'feedback' && !noteId && method === 'GET' && new URL(request.url).searchParams.has('inbox')) {
-      const filter = new URL(request.url).searchParams.get('inbox');
-      if (!['all', 'claimed', 'unclaimed'].includes(filter)) throw new ReviewError(400, 'Choose all, claimed or unclaimed.');
-      const notes = session.notes.filter(note => note.status === 'open' && note.aiRequestedAt)
-        .map(note => ({ ...publicNote(note), ...activeAiClaim(note) }))
-        .filter(note => filter === 'all' || (filter === 'claimed') === !!note.claimedBy)
-        .sort((a, b) => a.aiRequestedAt.localeCompare(b.aiRequestedAt));
-      return json({ notes });
+      const options = inboxQuery(new URL(request.url).searchParams);
+      return json(selectInbox(session.notes.map(note => ({ ...publicNote(note), ...activeAiClaim(note) })), options));
     }
     if (resource === 'feedback' && noteId && method === 'GET') {
       const developer = this.developerApi(session.owner);
@@ -669,12 +669,12 @@ export class ReviewRoomDO extends DurableObject {
       })) });
     if (resource === 'feedback' && !noteId && method === 'POST') {
       return this.respond(this.store.add(session, 'owner', { text: body.text, operationId: body.operationId,
-        author: 'Agent', viewport: { width: 1, height: 1 }, strokes: [] }));
+        author: 'Agent', viewport: { width: 1, height: 1 }, strokes: [], priority: body.priority, sendToAi: body.sendToAi }));
     }
     if (resource === 'feedback' && noteId && method === 'POST') {
       if (action === 'claim' || action === 'release') {
         if (agentCredential && body.force) throw new ReviewError(403, 'Use the developer review to force a release.');
-        return json(this.store.updateAiClaim(session, noteId, action, body, { allowUnqueued: true }));
+        return json(this.store.updateAiClaim(session, noteId, action, body, { allowUnqueued: true, claimPrincipal }));
       }
       if (agentCredential && !['reply', 'resolve'].includes(action)) throw invalidLink();
       const note = session.notes.find(item => item.id === noteId);
@@ -686,13 +686,17 @@ export class ReviewRoomDO extends DurableObject {
       }
       if (action === 'reply') return this.respond(this.store.addReply(session, 'owner', noteId, body));
       if (action === 'resolve') {
+        // The older resolve_annotation tool calls a fixed note "resolved".
+        if (body.status !== undefined && !['fixed', 'resolved', 'open'].includes(body.status)) {
+          throw new ReviewError(400, 'Choose fixed, or open when reopening a Slate note.');
+        }
         if (body.status === 'open' && session.mode !== 'solo') {
           throw new ReviewError(403, 'Only the client can reopen this shared review note.');
         }
         const result = body.status === 'open'
           ? this.store.transition(session, 'owner', noteId, { ...body, feedback: body.fixSummary || 'Reopened by coding agent.' })
           : this.store.transition(session, 'owner', noteId, { ...body, status: 'fixed' }, {
-              agent: true, autoClaim: developerCredential ? 'developer-key' : agentCredential ? 'personal-api-token' : undefined
+              agent: true, claimPrincipal, autoClaim: developerCredential ? 'developer-key' : agentCredential ? 'personal-api-token' : undefined
             });
         return this.respond(result);
       }
@@ -955,7 +959,7 @@ export class ReviewRoomDO extends DurableObject {
     if (method === 'GET' && resource === 'notes' && action === 'snapshot' && extra) return json(api.snapshot(id, extra));
     if (method === 'GET' && resource === 'review' && !id) return json(await this.reviewNotebook(api, session, origin));
     if (resource === 'notes' && !extra) {
-      if (method === 'POST' && ['fix', 'claim', 'release'].includes(action)) return json(api[action](id, body));
+      if (method === 'POST' && ['fix', 'claim', 'release', 'reply'].includes(action)) return json(api[action](id, body));
       if (method === 'GET' && !action) return json(api.note(id));
     }
     throw new ReviewError(404, 'This review item could not be found.');

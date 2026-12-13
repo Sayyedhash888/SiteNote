@@ -9,6 +9,9 @@ const requestId = z.string().regex(/^[\w-]{16,80}$/).optional();
 const { bridgeCommand, modeAliases, normalizeMode, normalizePreview, normalizeSource, previewAliases } = require('./public/notebook-normalize.mjs');
 const { agentIdPattern, defaultLeaseSeconds, maxLeaseSeconds } = require('./review-model');
 const { notebookLinks } = require('./notebook-serializer.mjs');
+const { inboxStatuses, claimStatuses, inboxOrders, notePriorities } = require('./review-inbox');
+const verificationSchema = z.object({ outcome: z.enum(['passed','failed','not_run']),
+  summary: z.string().trim().min(1).max(500) }).strict().optional();
 
 const NOTEBOOK_MCP_INSTRUCTIONS = [
   'Zephyr (client_review) has a developer link at urls.dev (/owner/…) and a client share link at urls.client (/r/…).',
@@ -138,9 +141,10 @@ function registerNotebookTools(server, api, { defaultNotebookId, pinned, onSelec
     notebook_id, archived: z.boolean().default(true)
   }, false, async ({ notebook_id, archived }) => notebookResource(await api(path(notebook_id) + '/archive', { archived })));
   register('add_note', 'Add a text note to a notebook. Reuse request_id when retrying the same note.', {
-    ...target, text: z.string().trim().min(1).max(500), request_id: requestId
-  }, false, async ({ text, request_id, ...scope }) => api(await feedbackPath(scope),
-    { text, operationId: request_id || randomUUID() }));
+    ...target, text: z.string().trim().min(1).max(500), request_id: requestId,
+    priority: z.enum(notePriorities).optional(), queue_for_ai: z.boolean().optional()
+  }, false, async ({ text, request_id, priority, queue_for_ai, ...scope }) => api(await feedbackPath(scope),
+    { text, operationId: request_id || randomUUID(), priority, sendToAi: queue_for_ai }));
   register('get_notes', 'Read saved notes, optionally filtered by review status.', {
     ...target, status: z.enum(['all', 'open', 'fixed', 'approved']).default('all')
   }, true, async ({ status, ...scope }) => {
@@ -149,18 +153,20 @@ function registerNotebookTools(server, api, { defaultNotebookId, pinned, onSelec
   });
   register('resolve_note', 'Mark an Open note Fixed at its current version. Developer keys and personal API tokens auto-claim unclaimed notes. For an active claim, pass its agent ID. Client approval requires after evidence.', {
     ...target, note_id, version: z.number().int().positive(), summary: z.string().trim().min(1).max(500),
-    agent_id: z.string().regex(agentIdPattern).optional(), status: z.enum(['fixed','open']).default('fixed').describe('Use open to reopen a Fixed Slate note.')
-  }, false, async ({ note_id, version, summary, agent_id, status, ...scope }) => {
+    agent_id: z.string().regex(agentIdPattern).optional(), status: z.enum(['fixed','open']).default('fixed').describe('Use open to reopen a Fixed Slate note.'),
+    verification: verificationSchema
+  }, false, async ({ note_id, version, summary, agent_id, status, verification, ...scope }) => {
     const inputs = [note_id, version, summary, agent_id];
     if (status === 'open') inputs.push(status);
+    if (verification) inputs.push(verification);
     const operationId = createHash('sha256').update(JSON.stringify(inputs)).digest('hex');
     return api((await feedbackPath(scope)) + '/' + note_id + '/resolve',
-      { status, version, fixSummary: summary, operationId, agentId: agent_id });
+      { status, version, fixSummary: summary, operationId, agentId: agent_id, verification });
   });
   register('reply_note', 'Reply to a note without changing its status. Reuse request_id when retrying.', {
-    ...target, note_id, text: z.string().trim().min(1).max(1000), request_id: requestId
-  }, false, async ({ note_id, text, request_id, ...scope }) => api((await feedbackPath(scope)) + '/' + note_id + '/reply',
-    { text, author: 'Agent', operationId: request_id || randomUUID() }));
+    ...target, note_id, text: z.string().trim().min(1).max(1000), request_id: requestId, parent_reply_id: note_id.optional()
+  }, false, async ({ note_id, text, request_id, parent_reply_id, ...scope }) => api((await feedbackPath(scope)) + '/' + note_id + '/reply',
+    { text, author: 'Agent', operationId: request_id || randomUUID(), parentReplyId: parent_reply_id }));
   register('get_note_context', 'Read one note with its evidence metadata, anchors, version, history and active claim.', {
     ...target, noteId: note_id
   }, true, async args => api((await feedbackPath(args)) + '/' + args.noteId));
@@ -170,9 +176,16 @@ function registerNotebookTools(server, api, { defaultNotebookId, pinned, onSelec
     const { data } = await api((await feedbackPath(args)) + '/' + args.annotation_id + '/' + args.type);
     return { content: [{ type: 'image', mimeType: 'image/webp', data }] };
   });
-  register('get_ai_inbox', 'Read Open notes sent to AI in queue order, including current claims.', {
-    ...target, claimStatus: z.enum(['all','claimed','unclaimed']).default('all')
-  }, true, async args => api((await feedbackPath(args)) + '?inbox=' + args.claimStatus));
+  register('get_ai_inbox', 'Read queued notes for one notebook, with optional status, claim, priority/recency order and pagination.', {
+    ...target, claimStatus: z.enum(claimStatuses).default('all'), status: z.enum(inboxStatuses).optional(),
+    order: z.enum(inboxOrders).optional(), limit: z.number().int().min(1).max(100).optional(), cursor: note_id.optional()
+  }, true, async ({ claimStatus, status, order, limit, cursor, ...scope }) => {
+    const query = new URLSearchParams({ inbox: claimStatus });
+    for (const [key, value] of Object.entries({ status, order, limit, cursor })) {
+      if (value !== undefined) query.set(key, String(value));
+    }
+    return api((await feedbackPath(scope)) + '?' + query);
+  });
   const claimFields = { ...target, noteId: note_id, agentId: z.string().regex(agentIdPattern) };
   register('claim_note', 'Claim any Open note in a notebook, even if it was not sent to AI. Reuse the same agentId when resolving or releasing.', {
     ...claimFields, ttlSeconds: z.number().int().min(1).max(maxLeaseSeconds).default(defaultLeaseSeconds)

@@ -6,13 +6,15 @@ function labelsOf(note) {
 }
 
 function noteContext(note) {
-  const { id, status, text, strokes, created, author, version, viewport, before, after, history, anchor, aiRequestedAt } = publicNote(note);
+  const { id, status, text, strokes, created, author, version, viewport, before, after, history, anchor,
+    aiRequestedAt, priority, replies } = publicNote(note);
   const labels = labelsOf(note);
   const anchors = [['stroke', strokes], ['label', labels]].flatMap(([kind, items]) =>
     items.flatMap(({ witness }, index) => witness ? [{ kind, index, ...witness }] : []));
   if (anchor) anchors.push({ kind: 'widget', ...anchor });
   return { id, status, text, strokes, labels, anchors, author, version, createdAt: created,
-    updatedAt: history.at(-1)?.at ?? created, viewport, before, after, history, aiRequestedAt };
+    updatedAt: history.at(-1)?.at ?? created, viewport, before, after, history, aiRequestedAt,
+    ...(priority !== undefined ? { priority } : {}), ...(replies.length ? { replies } : {}) };
 }
 
 function markdownText(value) {
