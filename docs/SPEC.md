@@ -30,6 +30,8 @@ Choose **Zephyr** for client feedback and approval, or **Slate** for private dev
 4. If the bridge stops, the review shows the preview as offline. Rerun the same command to reconnect without changing the review links or losing feedback.
 5. The developer can end client access, which closes client sessions and revokes the client and relayed preview links. The developer link, bridge, and saved review history remain available. A new invitation uses a new client link and can expire in 1, 7, or 30 days. Expiry also blocks access to relay preview URLs issued to that invitation.
 
+On capability links, a stale browser sign-in cookie does not block a valid client link or substitute for the managed notebook owner sign-in. An explicitly supplied invalid credential is not ignored; a bearer room key must match the key in a review API path. Browser mutations require an exact same-origin request unless a separately scoped interface, such as the configured staging widget, explicitly permits another origin.
+
 Use `--file` to share a single HTML, PDF, PNG, JPEG, WebP, or SVG file. Use `--dir` for a static site and its assets. Share a folder containing only files reviewers may access. The folder opens its `index.html` at the root. `--pick` opens the system file picker or asks for a path in the terminal. PDF pages render in order with the packaged PDF.js viewer. Image previews offer fit-to-screen and 100% zoom.
 
 A downloaded `bridge.js` also runs directly. For example, `node bridge.js --dir ./dist OWNER_KEY NOTEBOOK_ORIGIN` shares a built static site. The numeric port syntax remains `node bridge.js PORT OWNER_KEY NOTEBOOK_ORIGIN`.

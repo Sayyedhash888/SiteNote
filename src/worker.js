@@ -13,7 +13,7 @@ import { version } from '../package.json';
 import { workspaceDemo } from '../public/demo-books.mjs';
 import { developerRegistry, notebookFields } from './developer-registry.js';
 import { accountRequired, agentHeader, authConfig, clerkCsp, clerkUser, legacyCreateHeader, mcpCredential, ownerRequired, requireUser, resolveAuth, scopeHeader, userHeader } from './auth.js';
-import { apiError, failure, json, livePath, operationId, previewRequestLimit, previewSizeError, privateHeaders, readJson, reply, requireSameHost, roomToken, widgetHeaders } from './worker-http.js';
+import { apiError, failure, json, livePath, operationId, previewRequestLimit, previewSizeError, privateHeaders, readJson, reply, requireSameOrigin, roomIdFromToken, roomToken, widgetHeaders } from './worker-http.js';
 export { ReviewRoomDO } from './review-room.js';
 export { DeveloperRegistryDO } from './developer-registry.js';
 
@@ -75,9 +75,18 @@ async function fetchWorker(request, env) {
   const room = name => env.REVIEW_ROOM.get(env.REVIEW_ROOM.idFromName(name));
   const config = authConfig(env, url);
   const registry = hash => developerRegistry(env, hash);
+  const review = /^\/api\/session\/([^/]+)(?:\/|$)/.exec(path);
+  const pathCredential = review?.[1];
+  const reviewId = roomIdFromToken(pathCredential);
+  if (review && !reviewId) return notFound();
+  // Validate the public Origin before the DO transport normalizes the URL.
+  if (['POST', 'PATCH', 'PUT', 'DELETE'].includes(request.method) &&
+      /^\/api\/(?:session\/|notebooks(?:\/|$)|dev\/)/.test(path) &&
+      !/^\/api\/notebooks\/[a-f0-9]{32}\/assets(?:\/|$)/.test(path)) requireSameOrigin(request);
   if (path === '/api/auth/config' && request.method === 'GET') return json(env.BROWSER_WORKER_URL && env.BROWSER_WORKER_TOKEN
     ? { ...config, cloudCapture: true } : config);
   const auth = /^\/(?:api(?:\/|$)|mcp$)/.test(path) ? await resolveAuth(request, env, config, {
+    pathCredential,
     async lookupAgent(hash, token) {
       const response = await registry(hash).fetch('https://notebook.internal/_agent', {
         headers: { Authorization: 'Bearer ' + token }
@@ -88,7 +97,7 @@ async function fetchWorker(request, env) {
   }) : null;
   if (path === '/api/capture' || path === '/api/capture/mode') {
     if (request.method !== 'POST') return apiError(405, 'Use POST.');
-    requireSameHost(request);
+    requireSameOrigin(request);
     requireUser(auth.actorType === 'session' && auth.accountId, config);
     if (request.headers.get('Content-Type')?.split(';')[0].trim().toLowerCase() !== 'application/json') {
       return apiError(415, 'Send a JSON capture request.');
@@ -208,7 +217,7 @@ async function fetchWorker(request, env) {
   }
 
   if (path === '/api/sessions' && request.method === 'POST') {
-    requireSameHost(request);
+    requireSameOrigin(request);
     const body = await readJson(request);
     const temporary = auth.actorType === 'anonymous' && config.mode !== 'local' && body.temporary === true;
     if (auth.actorType === 'owner_key') throw accountRequired();
@@ -249,7 +258,7 @@ async function fetchWorker(request, env) {
   const guestCapture = /^\/api\/rooms\/([a-f0-9]{32})\/capture$/.exec(path);
   if (guestCapture) {
     if (request.method !== 'POST') return apiError(405, 'Use POST.');
-    requireSameHost(request);
+    requireSameOrigin(request);
     // Both room token types have the same format. Only the room can
     // distinguish an active guest link from an owner or revoked link.
     if (auth.actorType !== 'owner_key' || auth.scopedNotebookId !== guestCapture[1]) return notFound();
@@ -273,8 +282,7 @@ async function fetchWorker(request, env) {
     }
     return forward(await notebookScope({ fromBody: ['POST', 'PATCH'].includes(request.method) }));
   }
-  const review = /^\/api\/session\/([^/]+)(?:\/|$)/.exec(path);
-  if (review) return roomToken.test(review[1]) ? forward(review[1].slice(0, 32)) : notFound();
+  if (reviewId) return forward(reviewId);
 
   const preview = /^\/(preview|relay)\/([^/]+)(?:\/|$)/.exec(path);
   if (preview && roomToken.test(preview[2])) {

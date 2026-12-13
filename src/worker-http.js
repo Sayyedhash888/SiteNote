@@ -1,12 +1,13 @@
 import { errorPayload } from '../api-error.js';
 import { ReviewError } from '../review-model.js';
+import { sameOriginOrAbsent } from './room-capability.mjs';
+export { roomToken, roomIdFromToken } from './room-capability.mjs';
 
 export const privateHeaders = {
   'Cache-Control': 'no-store',
   'Referrer-Policy': 'no-referrer',
   'X-Content-Type-Options': 'nosniff'
 };
-export const roomToken = /^[a-f0-9]{32}[\w-]{24}$/;
 export const operationId = /^[\w-]{16,80}$/;
 export const livePath = '/live';
 export const previewRequestLimit = 4 * 1024 * 1024;
@@ -31,6 +32,10 @@ export function requireSameHost(request) {
   let host;
   try { host = new URL(origin).host; } catch {}
   if (!host || host !== new URL(request.url).host) throw new ReviewError(403, 'Open the notebook directly to make changes.');
+}
+
+export function requireSameOrigin(request) {
+  if (!sameOriginOrAbsent(request)) throw new ReviewError(403, 'Open the notebook directly to make changes.');
 }
 
 export async function readBytes(request, limit, message) {
