@@ -97,6 +97,18 @@ test('Clerk sessions own Worker notebooks while guest, bridge and agent credenti
   const guestView = await read(call(guest));
   assert.equal(guestView.url, 'https://example.com/');
   assert.equal(guestView.guestCloudCapture, true);
+  const expiredCookie = { Cookie: '__session=' + token('user_Alice', { exp: 1 }) };
+  assert.equal((await read(call(guest, { headers: expiredCookie }))).role, 'guest');
+  assert.equal((await read(call(owner, { headers: expiredCookie }), 401)).code, 'SIGN_IN_REQUIRED');
+  await read(call(guest, { auth: token('user_Alice', { exp: 1 }) }), 401);
+  await read(call(owner, { auth: board.guest }), 404);
+  await read(call(guest, { auth: board.owner }), 404);
+  const wrongRoom = '0'.repeat(32) + board.guest.slice(32);
+  await read(call(guest, { auth: wrongRoom }), 404);
+  await read(call(guest + '/client-access', { body: { action: 'end' } }), 403);
+  await read(call(guest + '/notes', {
+    body: { text: 'Wrong origin' }, headers: { Origin: 'https://other.example.org' }
+  }), 403);
   const render = '/api/rooms/' + board.notebook_id + '/capture';
   const frame = { url: guestView.url, width: 1280, height: 720 };
   for (const auth of [undefined, alice, board.owner, board.guest.slice(0, -2) + '!!']) {
@@ -174,6 +186,7 @@ test('Clerk sessions own Worker notebooks while guest, bridge and agent credenti
     ['/mcp', { 'X-API-Key': badAgent, ...cookie }],
     ['/mcp', { 'X-API-Key': board.guest }],
     ['/mcp?token=' + encodeURIComponent(' \t '), {}],
+    ['/mcp?token=' + agent + '&token=' + agent, {}],
     ['/mcp?token=' + agent, { Authorization: 'Basic ignored', 'X-API-Key': agent }]
   ]) {
     const response = await call(path, { headers: { ...headers, Origin: browserOrigin, Accept: 'text/html' } });

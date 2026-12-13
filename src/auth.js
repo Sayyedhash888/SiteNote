@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { devKeyPattern, notebookIdPattern } from '../public/notebook-normalize.mjs';
-import { bearer, readJson, roomToken } from './worker-http.js';
+import { bearer, readJson, roomIdFromToken } from './worker-http.js';
 import { verifyToken } from '@clerk/backend';
 import { ReviewError } from '../review-model.js';
 
@@ -75,18 +75,22 @@ export function canAccessNotebook({ accountId, registryHash, key }, notebook) {
 // bad credential from falling back to another header, query token, or cookie.
 export function mcpCredential(request, url) {
   const authorization = request.headers.get('Authorization');
+  const apiKey = request.headers.get('X-API-Key');
+  const query = url.searchParams.getAll('token');
+  if (authorization === null && apiKey === null && query.length > 1) return '';
   const token = authorization !== null
     ? /^Bearer\s+(.+)$/i.exec(authorization.trim())?.[1]
-    : request.headers.get('X-API-Key') ?? url.searchParams.get('token');
+    : apiKey ?? (query[0] ?? null);
   if (authorization === null && token === null) return null;
   const trimmed = token?.trim() ?? '';
   return /^[\w.-]+$/.test(trimmed) ? 'Bearer ' + trimmed : '';
 }
 
-export async function resolveAuth(request, env, config, { lookupAgent }) {
+export async function resolveAuth(request, env, config, { lookupAgent, pathCredential }) {
   const authorization = request.headers.get('Authorization');
   const key = bearer(request);
   const agent = agentKeyPattern.exec(key || '');
+  const roomId = roomIdFromToken(key);
   let actorType = 'anonymous', accountId = null, registryHash = null;
   if (agent) {
     registryHash = Buffer.from(agent[1], 'base64url').toString('hex');
@@ -98,10 +102,20 @@ export async function resolveAuth(request, env, config, { lookupAgent }) {
   } else if (devKeyPattern.test(key || '')) {
     actorType = 'dev_key';
     registryHash = devHash(key);
-  } else if (roomToken.test(key || '')) {
+  } else if (roomId) {
+    if (pathCredential && key !== pathCredential) {
+      throw authError(404, 'INVALID_LINK', 'This review link is invalid or is no longer available.',
+        'Open your current review link or send its matching room credential.');
+    }
     actorType = 'owner_key';
   } else {
-    accountId = await clerkUser(request, env, config) ?? null;
+    try {
+      accountId = await clerkUser(request, env, config) ?? null;
+    } catch (error) {
+      // An ambient stale cookie must not invalidate a guest capability. The
+      // room still rejects a managed owner path without valid owner access.
+      if (!pathCredential || authorization !== null || error.code !== 'INVALID_SESSION') throw error;
+    }
     if (accountId) {
       actorType = 'session';
       registryHash = accountHash(accountId);
@@ -117,7 +131,7 @@ export async function resolveAuth(request, env, config, { lookupAgent }) {
   const url = new URL(request.url);
   const context = {
     actorType, accountId, registryHash, key,
-    scopedNotebookId: actorType === 'owner_key' ? key.slice(0, 32) : null,
+    scopedNotebookId: roomId,
     canAccessNotebook: notebook => canAccessNotebook(context, notebook),
     async scope(activeNotebookId, { fromBody = false } = {}) {
       let requested = url.searchParams.get('notebook_id') ?? undefined;
