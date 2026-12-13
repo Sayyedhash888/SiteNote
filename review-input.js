@@ -8,7 +8,8 @@ function publicUrl(value, host) {
     const parsed = new URL(value.trim());
     const hostname = parsed.hostname.replace(/\.$/, '');
     const ip = isIP(hostname.replace(/^\[|\]$/g, ''));
-    if (parsed.protocol !== 'https:' || parsed.username || parsed.password || parsed.host === host ||
+    const canonicalHost = value => String(value).toLowerCase().replace(/\.(?=:|$)/, '');
+    if (parsed.protocol !== 'https:' || parsed.username || parsed.password || canonicalHost(parsed.host) === canonicalHost(host) ||
         (!ip && (!hostname.includes('.') || /\.(?:localhost|local|internal|test|invalid|example|home\.arpa)$/.test(hostname)))) throw Error();
     if (ip === 4) {
       const [a, b, c] = hostname.split('.').map(Number);
@@ -17,7 +18,15 @@ function publicUrl(value, host) {
           (a === 100 && b >= 64 && b <= 127) || (a === 172 && b >= 16 && b <= 31) ||
           (a === 198 && b === 51 && c === 100) || (a === 203 && b === 0 && c === 113)) throw Error();
     }
-    if (ip === 6 && (!/^\[[23]/.test(hostname) || /^\[2001:db8(?::|\])/.test(hostname))) throw Error();
+    if (ip === 6) {
+      const [first, second = ''] = hostname.slice(1, -1).split(':');
+      const block = Number.parseInt(second || '0', 16);
+      // Only global unicast; reject the same special-purpose IPv6 ranges
+      // as the renderer egress policy before reaching its separate DNS check.
+      if (!/^[23]/.test(first) || first === '2002' ||
+          (first === '2001' && (block < 0x200 || block === 0xdb8)) ||
+          (first === '3fff' && block < 0x1000)) throw Error();
+    }
     return parsed.href;
   } catch {
     throw new ReviewError(400, 'Enter a public HTTPS preview URL without a username or password.');

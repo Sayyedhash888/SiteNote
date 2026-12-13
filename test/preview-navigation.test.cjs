@@ -31,3 +31,16 @@ test('relay redirect headers stay in the current preview and other CSP directive
   assert.equal(stripFrameAncestors("default-src 'none'; frame-ancestors 'none'; connect-src 'self', FRAME-ANCESTORS 'self'; img-src data:"),
     "default-src 'none'; connect-src 'self', img-src data:");
 });
+
+test('relative redirect normalization retains the same preview across path depths and encoded components', () => {
+  const prefix = '/preview/capability';
+  for (const basePath of ['/', '/one', '/one/', '/one/two/', '/one/two/page']) {
+    const request = new URL('https://notes.example' + prefix + basePath + '?original=1');
+    const local = new URL('http://127.0.0.1' + basePath + '?original=1');
+    for (const reference of ['next', '../next', '../../next', './manual%2Ev2', 'pages/../next', '?new=a%2Bb#section', '#footnote']) {
+      const expected = new URL(reference, local);
+      assert.equal(scopedPreviewLocation(reference, request, prefix),
+        prefix + expected.pathname + expected.search + expected.hash, basePath + ' / ' + reference);
+    }
+  }
+});

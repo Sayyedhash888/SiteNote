@@ -85,4 +85,19 @@ test('managed MCP keeps competing credentials isolated and persists threaded ver
   assert.equal(context.aiClaimPrincipal, undefined);
   assert.equal((await http('/api/notebooks/' + notebook_id + '/feedback/' + normal.id + '/resolve',
     dev, { status: 'approved', version: 1, operationId: randomUUID(), fixSummary: 'Wrong role' })).status, 400);
+
+  assert.equal((await http('/api/dev/agent-key', agentKey, { action: 'rotate' })).status, 401);
+  const rotation = await http('/api/dev/agent-key', dev, { action: 'rotate' });
+  assert.equal(rotation.status, 200);
+  const { agentKey: rotated } = await rotation.json();
+  assert.notEqual(rotated, agentKey);
+  assert.equal((await http('/api/notebooks', agentKey)).status, 401);
+  assert.equal((await http('/api/notebooks', rotated)).status, 200);
+  const revocation = await http('/api/dev/agent-key', dev, { action: 'revoke' });
+  assert.equal(revocation.status, 200);
+  assert.deepEqual(await revocation.json(), { revoked: true });
+  const denied = await http('/mcp', rotated);
+  assert.equal(denied.status, 401);
+  assert.equal(denied.headers.get('WWW-Authenticate'), 'Bearer');
+  assert.equal((await http('/api/notebooks/' + notebook_id, dev)).status, 200);
 });

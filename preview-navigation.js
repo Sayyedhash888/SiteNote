@@ -23,9 +23,13 @@ function localPreviewPath(value, base, local, prefix) {
 function scopedPreviewLocation(value, request, prefix) {
   const destination = navigationUrl(value, request);
   if (!destination || destination.origin !== request.origin) return null;
-  if (inPreview(destination.pathname, prefix)) return withPath(destination);
-  if (/^\/preview(?:\/|$)/.test(destination.pathname)) return null;
-  if (/^(?:[a-z][a-z\d+.-]*:|\/\/)/i.test(value.trim())) return null;
+  const reference = value.trim();
+  if (/^(?:[a-z][a-z\d+.-]*:|\/\/|\/preview(?:[/?#]|$))/i.test(reference)) {
+    return inPreview(destination.pathname, prefix) ? withPath(destination) : null;
+  }
+  if (reference.startsWith('/') && /^\/preview(?:\/|$)/.test(destination.pathname)) return null;
+  // An older bridge may send relative Location unchanged. Interpret it
+  // against the upstream path, not the notebook URL's capability segments.
   const upstream = new URL('http://127.0.0.1/');
   upstream.pathname = request.pathname.slice(prefix.length);
   upstream.search = request.search;
