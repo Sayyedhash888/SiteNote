@@ -25,7 +25,12 @@ const invalidLink = () => new ReviewError(404, 'This review link is invalid or i
 const digest = value => createHash('sha256').update(value).digest('hex').slice(0, 32);
 const widgetId = session => digest('widget:' + session.owner);
 const draftKey = id => 'draft:' + id;
-const temporaryLifetime = 60 * 60 * 1000;
+const temporaryLifecycleKey = 'temporaryLifecycle';
+const defaultTemporarySeconds = 3600;
+const temporaryLifetime = env => {
+  const seconds = Number(env.TEMPORARY_ROOM_TTL_SECONDS);
+  return (Number.isInteger(seconds) && seconds > 0 && seconds <= defaultTemporarySeconds ? seconds : defaultTemporarySeconds) * 1000;
+};
 const temporarySnapshotLimit = 8 * 1024 * 1024;
 const safeHash = (a, b) => /^[a-f0-9]{64}$/.test(a || '') && /^[a-f0-9]{64}$/.test(b || '') &&
   timingSafeEqual(Buffer.from(a, 'hex'), Buffer.from(b, 'hex'));
@@ -124,6 +129,7 @@ export class ReviewRoomDO extends DurableObject {
         }
       }, () => this.roomId + randomBytes(18).toString('base64url'));
       this.roomId = this.store.current()?.owner.slice(0, 32);
+      this.temporaryLifecycle = this.kv.get(temporaryLifecycleKey);
     });
   }
 
@@ -152,15 +158,27 @@ export class ReviewRoomDO extends DurableObject {
     const temporary = this.temporary;
     if (!temporary) return;
     this.temporary = undefined;
-    clearTimeout(temporary.timer);
     if (expired) {
-      this.purged = true;
       this.store = createStore({ sessions: () => [] });
     }
     for (const [socket, role] of temporary.sockets) {
       if (role === 'bridge') this.relay.disconnect(socket);
       socket.close(expired ? 4012 : 1001, expired ? 'Temporary notebook expired' : 'Notebook saved');
     }
+  }
+
+  temporaryEnded() {
+    const lifecycle = this.temporaryLifecycle;
+    if (!lifecycle || (!this.temporary && this.store.current())) return false;
+    if (this.temporary && Date.now() < lifecycle.expiresAt) return false;
+    this.stopTemporary(true);
+    return true;
+  }
+
+  requireTemporaryAccess() {
+    if (this.temporaryEnded()) throw Object.assign(new ReviewError(410, 'This temporary notebook has expired.'), {
+      code: 'TEMPORARY_EXPIRED', hint: 'Start a new review, or sign in to keep your next notebook.'
+    });
   }
 
   sockets(role) {
@@ -230,7 +248,9 @@ export class ReviewRoomDO extends DurableObject {
       // Keep transient review state live with ordinary sockets. Hibernation discards JS state.
       socket.accept();
       temporary.sockets.set(socket, role);
-      if (role === 'bridge') socket.addEventListener('message', event => this.relay.receive(socket, event.data));
+      if (role === 'bridge') socket.addEventListener('message', event => {
+        if (this.temporary === temporary && !this.temporaryEnded()) this.relay.receive(socket, event.data);
+      });
       socket.addEventListener('close', () => {
         temporary.sockets.delete(socket);
         if (role === 'bridge') {
@@ -340,6 +360,22 @@ export class ReviewRoomDO extends DurableObject {
 
   async alarm() {
     if (this.purged) return;
+    const lifecycle = this.temporaryLifecycle;
+    if (lifecycle && (this.temporary || !this.store.current())) {
+      const now = Date.now();
+      if (now < lifecycle.expiresAt) return this.ctx.storage.setAlarm(lifecycle.expiresAt);
+      this.stopTemporary(true);
+      if (now < lifecycle.purgeAt) return this.ctx.storage.setAlarm(lifecycle.purgeAt);
+      // The durable marker is only set for anonymous temporary rooms. Check
+      // the database independently before deleting any data, even on restart.
+      if (this.sql.exec('SELECT 1 FROM sessions LIMIT 1').toArray().length) return;
+      this.purged = true;
+      try {
+        await this.ctx.storage.deleteAll();
+        this.temporaryLifecycle = undefined;
+      } catch (error) { this.purged = false; throw error; }
+      return;
+    }
     this.broadcast();
     const due = this.kv.get('packetDue');
     if (due && due <= Date.now()) {
@@ -533,8 +569,12 @@ export class ReviewRoomDO extends DurableObject {
         this.ctx.storage.transactionSync(() => {
           session = this.store.updateNotebook(session, { ...fields, dev_key_hash: hash }, undefined, DEFAULT_LINK_TTL_MS, promoteClientReview);
           this.sql.exec('UPDATE sessions SET owner_id = ?', ownerId);
+          if (temporary) this.kv.delete(temporaryLifecycleKey);
         });
-        if (temporary) this.stopTemporary();
+        if (temporary) {
+          this.temporaryLifecycle = undefined;
+          this.stopTemporary();
+        }
         if (ownerId) for (const socket of this.ctx.getWebSockets('owner')) socket.close(4003, 'Notebook ownership updated');
         this.ctx.waitUntil(this.scheduleAlarm());
         this.broadcast();
@@ -679,7 +719,12 @@ export class ReviewRoomDO extends DurableObject {
     const method = request.method;
     const cors = parts[1] === 'widget' ? widgetHeaders(request) : undefined;
     try {
-      if (parts[0] === '_notebook' && method === 'POST') return await this.manage(parts[1], parts[2], await readJson(request));
+      this.requireTemporaryAccess();
+      if (parts[0] === '_notebook' && method === 'POST') {
+        const body = await readJson(request);
+        this.requireTemporaryAccess();
+        return await this.manage(parts[1], parts[2], body);
+      }
       if (this.purged) throw invalidLink();
       if (path === '/_owner' && method === 'GET') {
         const current = this.store.current();
@@ -688,6 +733,8 @@ export class ReviewRoomDO extends DurableObject {
       }
       if (['_create', '_temporary'].includes(parts[0]) && method === 'POST') {
         const input = creationInput(await readJson(request), url.host);
+        this.requireTemporaryAccess();
+        if (this.purged) throw invalidLink();
         const existing = this.store.current();
         const temporary = parts[0] === '_temporary';
         if (existing && (!input.operationId || existing.creationId !== input.operationId)) {
@@ -697,7 +744,19 @@ export class ReviewRoomDO extends DurableObject {
         this.roomId ??= parts[1];
         if (temporary) {
           input.mode = 'solo';
-          this.temporary ??= { expiresAt: Date.now() + temporaryLifetime, images: new Map(), sockets: new Map(), timer: setTimeout(() => this.stopTemporary(true), temporaryLifetime) };
+          if (existing) return json(this.store.create(input));
+          const duration = temporaryLifetime(this.env);
+          const expiresAt = Date.now() + duration;
+          this.temporary = { expiresAt, images: new Map(), sockets: new Map() };
+          let created;
+          try { created = this.store.create(input); }
+          catch (error) { this.stopTemporary(); throw error; }
+          // Keep only lifecycle metadata across a restart, never the temporary
+          // notebook itself. Retain a bounded tombstone for idempotent retries.
+          this.temporaryLifecycle = { expiresAt, purgeAt: expiresAt + duration };
+          this.kv.put(temporaryLifecycleKey, this.temporaryLifecycle);
+          await this.ctx.storage.setAlarm(expiresAt);
+          return json(created);
         }
         return json(this.store.create(input));
       }
@@ -787,6 +846,7 @@ export class ReviewRoomDO extends DurableObject {
       const writes = ['POST', 'DELETE'].includes(method);
       if (writes) requireSameHost(request);
       const body = writes ? await readJson(request) : undefined;
+      this.requireTemporaryAccess();
       if (this.purged) throw invalidLink();
       const key = parts[1] === 'dev' ? bearer(request) : parts[2];
       const session = this.store.find(key);
@@ -902,10 +962,11 @@ export class ReviewRoomDO extends DurableObject {
     if (!session || session.owner !== key) {
       return apiError(401, 'Use the developer review credential.', ownerRequired(), { 'WWW-Authenticate': 'Bearer' });
     }
-    const api = this.developerApi(key);
-    return mcpHttp(request, () => createReviewMcp({ ...api,
-      review: () => this.reviewNotebook(api, session, new URL(request.url).origin)
-    }));
+    return mcpHttp(request, () => {
+      this.requireTemporaryAccess();
+      const api = this.developerApi(key);
+      return createReviewMcp({ ...api, review: () => this.reviewNotebook(api, session, new URL(request.url).origin) });
+    });
   }
 
   packet(session, request, url) {

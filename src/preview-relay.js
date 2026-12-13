@@ -97,7 +97,7 @@ export class PreviewRelay {
       }
     }
 
-    if (this.active >= 32) return send('Preview bridge is busy.', 429);
+    if (this.active >= 32) return send('Preview bridge is busy.', 429, { 'Retry-After': '1' });
     this.active++;
     try {
       const bytes = await readBytes(request, previewRequestLimit, previewSizeError);
