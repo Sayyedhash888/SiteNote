@@ -55,3 +55,20 @@ test('isolated egress denies changed DNS, private redirects, and internal CONNEC
   await denied('CONNECT fixture.test:443');
   assert.deepEqual(outbound, [answer, answer]);
 });
+
+test('socket-only egress never accepts an IP peer, even on loopback', async t => {
+  const http = require('node:http');
+  const { once } = require('node:events');
+  const { browserEgress } = await import('../services/sitenote-browser/egress.mjs');
+  let calls = 0;
+  const proxy = browserEgress({ peer: 'unix', destination: async () => { calls++; throw Error(); } });
+  proxy.listen(0, '127.0.0.1');
+  await once(proxy, 'listening');
+  t.after(() => proxy.close());
+  const [reply] = await once(http.get({
+    host: '127.0.0.1', port: proxy.address().port, path: 'http://fixture.test/', agent: false
+  }), 'response');
+  reply.resume();
+  assert.equal(reply.statusCode, 403);
+  assert.equal(calls, 0);
+});

@@ -1,13 +1,18 @@
 --- a/server.js
 +++ b/server.js
-@@ -2,2 +2,4 @@
+@@ -2,2 +2,5 @@
 -import dns from "node:dns/promises";
 -import net from "node:net";
-+import { guardedPage, networkPolicy } from "./network-policy.mjs";
++import { guardedPage } from "./network-policy.mjs";
 +const { BROWSER_EGRESS, BROWSER_BLOCKED_CIDRS } = process.env;
 +if (!BROWSER_EGRESS || !BROWSER_BLOCKED_CIDRS) throw Error("Missing browser isolation configuration");
-+const destination = networkPolicy({ docker: BROWSER_BLOCKED_CIDRS.split(",") });
-@@ -46,30 +47,0 @@
++import { listenLocal, requestDecision, startRenderer } from "./runtime.mjs";
++const destination = await startRenderer();
+@@ -6 +8,0 @@
+-const PORT = Number(process.env.PORT ?? 3100);
+@@ -9 +10,0 @@
+-const DECISION_URL = process.env.DECISION_URL ?? "http://d1-decision:8085/v1/systemone";
+@@ -46,30 +46,0 @@
 -function isPrivateIp(ip) {
 -  if (net.isIPv4(ip)) {
 -    const [a, b] = ip.split(".").map(Number);
@@ -38,25 +43,35 @@
 -  return parsed.toString();
 -}
 -
-@@ -80,0 +53 @@
-+      redirect: "manual",
-@@ -178 +151,2 @@
+@@ -80,3 +51 @@
+-    const res = await fetch(DECISION_URL, {
+-      method: "POST",
+-      headers: { "Content-Type": "application/json" },
++    const res = await requestDecision({
+@@ -178 +147,3 @@
 -  const browser = await chromium.launch({ headless: true, args: ["--no-sandbox", "--disable-dev-shm-usage"] });
 +  const browser = await chromium.launch({ headless: true,
++    env: { PATH: process.env.PATH, HOME: process.env.HOME, LANG: process.env.LANG },
 +    proxy: { server: BROWSER_EGRESS }, args: ["--disable-dev-shm-usage", "--disable-quic", "--proxy-bypass-list=<-loopback>"] });
-@@ -194 +168 @@
+@@ -194 +165 @@
 -  const safeUrl = await assertPublicUrl(url);
 +  const safeUrl = (await destination(url)).url.href;
-@@ -209,2 +183,3 @@
+@@ -209,2 +180,3 @@
 -    context = await worker.browser.newContext({ viewport: { width: vw, height: vh } });
 -    const page = await context.newPage();
-+    const guarded = await guardedPage(worker.browser, { viewport: { width: vw, height: vh } }, destination);
++    const guarded = await guardedPage(worker.browser, { viewport: { width: vw, height: vh } }, destination, type => console.warn("blocked", type));
 +    context = guarded.context;
 +    const { page, verify } = guarded;
-@@ -216 +191,2 @@
+@@ -216 +188,2 @@
 -    await page.goto(safeUrl, { waitUntil: "networkidle", timeout: 25000 }).catch(() => {});
 +    await page.goto(safeUrl, { waitUntil: "domcontentloaded", timeout: 25000 });
 +    await verify();
-@@ -302,0 +279,2 @@
+@@ -302,0 +276,2 @@
 +    await verify();
 +    if (page.url() !== finalUrl) throw Error("Document changed during capture");
+@@ -333 +308 @@
+-    return res.end(JSON.stringify({ ok: true, poolSize: pool.length, busy, idle: pool.length - busy, queued: queue.length, cacheEntries: cache.size, cacheMB: Math.round(cacheBytes / 1048576) }));
++    return res.end(JSON.stringify({ ok: pool.every(w => w.browser.isConnected()), connected: pool.filter(w => w.browser.isConnected()).length, poolSize: pool.length, busy, idle: pool.length - busy, queued: queue.length, cacheEntries: cache.size, cacheMB: Math.round(cacheBytes / 1048576) }));
+@@ -357 +332 @@
+-  server.listen(PORT, "0.0.0.0", () => console.log(`Pool ready (${pool.length}) on :${PORT}`));
++  listenLocal(server);

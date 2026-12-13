@@ -4,9 +4,9 @@ import net from 'node:net';
 // This listener belongs on a dedicated internal browser network only.
 // No default listener, client-selected upstream proxy, or system proxy.
 export function browserEgress({ peer, destination }) {
-  if (!net.isIPv4(peer) || typeof destination !== 'function') throw Error('Missing egress policy');
+  if ((peer !== 'unix' && !net.isIPv4(peer)) || typeof destination !== 'function') throw Error('Missing egress policy');
   function checkPeer(socket) {
-    if (socket.remoteAddress !== peer) throw Error('Unexpected peer');
+    if (socket.remoteAddress !== (peer === 'unix' ? undefined : peer)) throw Error('Unexpected peer');
   }
   const proxy = http.createServer(async (req, res) => {
     try {
