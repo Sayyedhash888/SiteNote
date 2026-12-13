@@ -3,8 +3,56 @@ const { randomBytes } = require('node:crypto');
 const { init, parse } = require('es-module-lexer');
 const { selectSource, hostSource, decodePreviewPath } = require('./bridge-host');
 const { navigationUrl, localPreviewPath, stripFrameAncestors } = require('../preview-navigation');
+const { hmrTarget, hmrMaxFrame, hmrMaxChannels } = require('../bridge-hmr');
 
 const maxResponse = 16 * 1024 * 1024;
+const maxBuffered = 8 * 1024 * 1024;
+const streamId = /^[\w-]{16,80}$/;
+const portNumber = value => /^\d+$/.test(value) && Number(value) >= 1 && Number(value) <= 65535;
+
+function notebookOrigin(value) {
+  let origin;
+  try { origin = new URL(value); }
+  catch { throw new Error('Invalid notebook URL. Copy the command again and use https:// without a backslash.'); }
+  if (origin.username || origin.password ||
+      (origin.protocol !== 'https:' && !(origin.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(origin.hostname)))) {
+    throw new Error('Use HTTPS for a hosted notebook.');
+  }
+  return origin;
+}
+
+async function checkBridge([port, key, backend, ...extra]) {
+  if (!portNumber(port) || !key || !backend || extra.length) throw Error('Use --check PORT OWNER_KEY NOTEBOOK_URL.');
+  const origin = notebookOrigin(backend);
+  const started = performance.now();
+  let local;
+  for (const host of ['127.0.0.1', '[::1]']) {
+    try {
+      const response = await fetch('http://' + host + ':' + port + '/', {
+        method: 'HEAD', redirect: 'manual', signal: AbortSignal.timeout(2500)
+      });
+      local = { reachable: true, httpStatus: response.status, roundTripMs: Math.round(performance.now() - started),
+        sendsFrameRestrictions: !!response.headers.get('x-frame-options') ||
+          /(?:^|;)\s*frame-ancestors\b/i.test(response.headers.get('content-security-policy') || '') };
+      break;
+    } catch {}
+  }
+  local ??= { reachable: false };
+  let hosted;
+  try {
+    const response = await fetch(new URL('/api/dev/bridge/health', origin), {
+      headers: { Authorization: 'Bearer ' + key }, redirect: 'error', signal: AbortSignal.timeout(10000)
+    });
+    hosted = response.ok ? await response.json() : { httpStatus: response.status };
+    if (!response.ok) await response.body?.cancel();
+    if (!response.ok) process.exitCode = 1;
+  } catch {
+    hosted = { unreachable: true };
+    process.exitCode = 1;
+  }
+  if (!local.reachable || hosted.tunnel?.reachable !== true) process.exitCode = 1;
+  console.log(JSON.stringify({ local, hosted }));
+}
 
 // Wait for the authenticated relay handshake before releasing the terminal.
 async function startBackground(args, scriptMode) {
@@ -43,27 +91,23 @@ async function main() {
   const scriptMode = process.argv[1] === __filename;
   const [mode, ...args] = process.argv.slice(scriptMode ? 2 : 1);
   if (mode === '--background') return startBackground(args, scriptMode);
+  if (mode === '--check') return checkBridge(args);
   const background = process.env.SITENOTE_BACKGROUND_START === '1' && !!process.send;
   const takesPath = mode === '--file' || mode === '--dir';
   const hosted = takesPath || mode === '--pick';
   const [target, key, backend] = takesPath ? args : [undefined, ...args];
-  const validPort = /^\d+$/.test(mode) && Number(mode) >= 1 && Number(mode) <= 65535;
+  const validPort = portNumber(mode);
   if ((!hosted && !validPort) || (takesPath && !target) || !key || !backend) {
     throw new Error('Copy a new bridge command from the review notebook.');
   }
-  let origin;
-  try { origin = new URL(backend); }
-  catch { throw new Error('Invalid notebook URL. Copy the command again and use https:// without a backslash.'); }
-  if (origin.protocol !== 'https:' && !(origin.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(origin.hostname))) {
-    throw new Error('Use HTTPS for a hosted notebook.');
-  }
+  const origin = notebookOrigin(backend);
   const source = hosted ? await selectSource(mode, target) : null;
   let session = await fetch(new URL('/api/dev/bridge', origin), {
     headers: { Authorization: 'Bearer ' + key }, redirect: 'error', signal: AbortSignal.timeout(10000)
   });
   if (session.status === 404) {
     await session.body?.cancel();
-    session = await fetch(new URL('/api/session/' + encodeURIComponent(key), origin), { signal: AbortSignal.timeout(10000) });
+    session = await fetch(new URL('/api/session/' + encodeURIComponent(key), origin), { redirect: 'error', signal: AbortSignal.timeout(10000) });
   }
   if (!session.ok) throw new Error('Could not open the review session (HTTP ' + session.status + '). Copy a fresh bridge command from the developer review.');
   const { role, previewId } = await session.json();
@@ -77,9 +121,9 @@ async function main() {
     server?.close();
     server?.closeAllConnections();
   }
-  let socket, retry;
+  const hmr = validPort && process.env.SITENOTE_BRIDGE_HMR === '1';
+  let socket, retry, retryDelay = 2000;
   let closing = false;
-  const requests = new Map();
 
   function rebase(value, prefix) {
     if (typeof value !== 'string') return value;
@@ -354,19 +398,101 @@ async function main() {
 
   function connect() {
     let rejected = false;
-    socket = new WebSocket(endpoint, { headers: { Authorization: 'Bearer ' + key }, handshakeTimeout: 10000, maxPayload: 8 * 1024 * 1024 });
-    socket.on('message', async raw => {
-      const message = JSON.parse(raw);
+    let readyAt;
+    const requests = new Map();
+    const channels = new Map();
+    const connection = socket = new WebSocket(endpoint, {
+      headers: { Authorization: 'Bearer ' + key }, handshakeTimeout: 10000, maxPayload: maxBuffered
+    });
+    function send(message) {
+      if (connection.readyState !== WebSocket.OPEN) return false;
+      if (connection.bufferedAmount > maxBuffered) {
+        connection.terminate();
+        return false;
+      }
+      connection.send(JSON.stringify(message), error => { if (error) connection.terminate(); });
+      return true;
+    }
+    function closeChannel(id, notify) {
+      const channel = channels.get(id);
+      if (!channel) return;
+      channels.delete(id);
+      if (channel.readyState !== WebSocket.CLOSED) channel.terminate();
+      if (notify) send({ type: 'hmr-close', id });
+    }
+    function multiplex({ type, id, path, protocol, data }) {
+      if (typeof id !== 'string' || !streamId.test(id)) return;
+      if (type === 'hmr-open') {
+        if (channels.has(id)) return;
+        const route = hmr && hmrTarget(path, protocol);
+        if (!route || channels.size >= hmrMaxChannels) return send({ type: 'hmr-close', id });
+        const target = new URL(route, local);
+        if (target.origin !== local.origin) return send({ type: 'hmr-close', id });
+        target.protocol = 'ws:';
+        function dial(address, ipv4) {
+          let dev;
+          try {
+            dev = new WebSocket(address, protocol || [], { handshakeTimeout: 4000, maxPayload: hmrMaxFrame,
+              followRedirects: false, perMessageDeflate: false });
+          } catch {
+            return channels.has(id) ? closeChannel(id, true) : send({ type: 'hmr-close', id });
+          }
+          let opened = false;
+          channels.set(id, dev);
+          const drop = () => { if (channels.get(id) === dev) closeChannel(id, true); };
+          dev.on('error', error => {
+            if (channels.get(id) === dev && ipv4 && !opened && error.code === 'ECONNREFUSED') {
+              const ipv6 = new URL(address);
+              ipv6.hostname = '[::1]';
+              dial(ipv6, false);
+            } else drop();
+          });
+          dev.on('close', drop);
+          dev.on('open', () => {
+            if (channels.get(id) !== dev) return;
+            opened = true;
+            if (!send({ type: 'hmr-opened', id, ...(dev.protocol ? { protocol: dev.protocol } : {}) })) drop();
+          });
+          dev.on('message', (bytes, binary) => {
+            if (channels.get(id) !== dev) return;
+            if (binary || bytes.length > hmrMaxFrame || connection.bufferedAmount > hmrMaxFrame * hmrMaxChannels) return drop();
+            if (!send({ type: 'hmr-data', id, data: bytes.toString('utf8') })) drop();
+          });
+        }
+        dial(target, true);
+      } else if (type === 'hmr-data') {
+        const channel = channels.get(id);
+        if (!channel) return;
+        if (channel.readyState !== WebSocket.OPEN || typeof data !== 'string' ||
+            Buffer.byteLength(data) > hmrMaxFrame || channel.bufferedAmount > hmrMaxFrame * 2) return closeChannel(id, true);
+        channel.send(data, error => { if (error && channels.get(id) === channel) closeChannel(id, true); });
+      } else if (type === 'hmr-close') closeChannel(id, false);
+    }
+    connection.on('message', async (raw, binary) => {
+      let message;
+      try {
+        if (binary) throw Error();
+        message = JSON.parse(raw);
+        if (!message || typeof message.type !== 'string') throw Error();
+      } catch { connection.close(1003, 'Invalid relay message'); return; }
       if (message.type === 'ready') {
+        if (readyAt !== undefined) return;
+        readyAt = Date.now();
+        if (hmr) send({ type: 'bridge-capabilities', hmr: true });
         if (background && process.connected) process.send({ ready: true });
         console.log('Preview connected. Keep this terminal open during the review.');
+        return;
+      }
+      if (readyAt === undefined) return;
+      if (['hmr-open', 'hmr-data', 'hmr-close'].includes(message.type)) {
+        multiplex(message);
         return;
       }
       if (message.type === 'cancel') {
         requests.get(message.id)?.abort();
         return;
       }
-      if (message.type !== 'request') return;
+      if (message.type !== 'request' || typeof message.id !== 'string' || !streamId.test(message.id) || requests.has(message.id)) return;
       const controller = new AbortController();
       requests.set(message.id, controller);
       let reply;
@@ -379,31 +505,32 @@ async function main() {
       } finally {
         requests.delete(message.id);
       }
-      if (socket.readyState === WebSocket.OPEN && !controller.signal.aborted) {
-        socket.send(JSON.stringify({ id: message.id, ...reply }), error => { if (error) socket.terminate(); });
-      }
+      if (!controller.signal.aborted) send({ id: message.id, ...reply });
     });
     let alive = true;
-    socket.on('pong', () => { alive = true; });
+    connection.on('pong', () => { alive = true; });
     const heartbeat = setInterval(() => {
-      if (socket.readyState !== WebSocket.OPEN) return;
-      if (!alive) return socket.terminate();
+      if (connection.readyState !== WebSocket.OPEN) return;
+      if (!alive) return connection.terminate();
       alive = false;
-      socket.ping();
+      connection.ping();
     }, 15000).unref();
-    socket.on('error', error => {
+    connection.on('error', error => {
       if (closing) return;
-      rejected = /Unexpected server response: (401|403)/.test(error.message);
+      rejected = /Unexpected server response: (401|403|404|410)(?:\b|$)/.test(error.message);
       if (background && process.connected) process.send({ error: 'Relay connection failed: ' + error.message + '. Check the notebook address and WebSocket access.' });
       console.error('Bridge connection failed: ' + error.message);
     });
-    socket.on('close', (code, reason) => {
+    connection.on('close', (code, reason) => {
       clearInterval(heartbeat);
       for (const request of requests.values()) request.abort();
       requests.clear();
-      if (!closing && code !== 1000 && !rejected) {
-        console.error('Bridge disconnected. Retrying in 2 seconds.');
-        retry = setTimeout(connect, 2000);
+      for (const id of channels.keys()) closeChannel(id, false);
+      if (!closing && code !== 1000 && code !== 4012 && !rejected) {
+        if (readyAt && Date.now() - readyAt >= 30000) retryDelay = 2000;
+        console.error('Bridge disconnected. Retrying in ' + retryDelay / 1000 + ' seconds.');
+        retry = setTimeout(connect, retryDelay);
+        retryDelay = Math.min(30000, retryDelay * 2);
       } else {
         closeServer();
         if (rejected) process.exitCode = 1;

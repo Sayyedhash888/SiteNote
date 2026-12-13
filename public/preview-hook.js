@@ -1,4 +1,5 @@
 import { captureDomContext } from './dom-context';
+import { hmrTarget } from '../bridge-hmr.js';
 
 export function projectAnchor(witness, rect, width, height) {
   const pixels = [rect.left + rect.width * witness.offset[0] / 100, rect.top + rect.height * witness.offset[1] / 100];
@@ -16,6 +17,32 @@ if (typeof window !== 'undefined') (() => {
   const original = script?.src && new URL(script.src).searchParams.get('anchor');
   const proxyOrigin = location.origin;
   if (prefix) {
+    if (globalThis.__siteNoteHmrEnabled === true && typeof window.WebSocket === 'function') {
+      delete globalThis.__siteNoteHmrEnabled;
+      const NativeSocket = window.WebSocket;
+      window.WebSocket = class extends NativeSocket {
+        constructor(address, protocols) {
+          let destination = address;
+          try {
+            const url = new URL(address, location.href);
+            const eligible = url.host === location.host || ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname);
+            const protocol = typeof protocols === 'string' ? protocols : protocols?.length === 1 ? protocols[0] : undefined;
+            const scoped = url.pathname === prefix || url.pathname.startsWith(prefix + '/');
+            const path = (scoped ? url.pathname.slice(prefix.length) || '/' : url.pathname) + url.search;
+            if (eligible && !url.username && !url.password && !url.hash &&
+                (!Array.isArray(protocols) || protocols.length <= 1) && /^(?:wss?|https?):$/.test(url.protocol) &&
+                hmrTarget(path, protocol)) {
+              const tunnel = new URL(prefix + '/__sitenote/hmr', location.href);
+              tunnel.protocol = tunnel.protocol === 'https:' ? 'wss:' : 'ws:';
+              tunnel.searchParams.set('path', path);
+              destination = tunnel.href;
+            }
+          } catch { /* Native WebSocket reports invalid constructor arguments. */ }
+          if (protocols === undefined) super(destination);
+          else super(destination, protocols);
+        }
+      };
+    }
     // Sandboxed documents can use temporary preferences without accessing notebook storage.
     for (const name of ['localStorage', 'sessionStorage']) {
       try {

@@ -5,6 +5,7 @@ import { scopedPreviewLocation, stripFrameAncestors } from '../preview-navigatio
 import domSnapshot from './bundles/dom-snapshot.bundle.txt';
 import previewHook from './bundles/preview-hook.bundle.txt';
 import { previewRequestLimit, previewSizeError, privateHeaders, readBytes } from './worker-http.js';
+import { hmrTarget, hmrMaxFrame, hmrMaxChannels } from '../bridge-hmr.js';
 
 const maxResponse = 16 * 1024 * 1024;
 const requestHeaders = ['accept', 'accept-language', 'content-type', 'range', 'if-range', 'user-agent'];
@@ -13,12 +14,85 @@ const responseHeaders = ['content-type', 'content-language', 'content-range', 'a
 
 export class PreviewRelay {
   pending = new Map();
+  hmr = new Map();
   active = 0;
 
   constructor(room) { this.room = room; }
 
   get bridge() {
     return this.room.sockets('bridge').find(ws => ws.readyState === WebSocket.OPEN);
+  }
+
+  hmrReady(bridge = this.bridge) {
+    return !this.room.temporary && bridge?.deserializeAttachment()?.hmr === true;
+  }
+
+  ownerHmr(access, session) {
+    return !!session?.notebook && access === (session.previewAccessId || session.previewId) &&
+      (!session.guest || (!!session.guestPreviewId && access !== session.guestPreviewId));
+  }
+
+  stopHmr(id, notify = true) {
+    const channel = this.hmr.get(id);
+    if (!channel) return;
+    this.hmr.delete(id);
+    channel.settle(false);
+    if (notify) this.room.send(channel.bridge, JSON.stringify({ type: 'hmr-close', id }));
+    try { channel.socket.close(1000, 'Development channel closed'); } catch {}
+  }
+
+  async upgradeHmr(request, access) {
+    const url = new URL(request.url);
+    const origin = request.headers.get('Origin');
+    const protocol = request.headers.get('Sec-WebSocket-Protocol') || undefined;
+    const paths = url.searchParams.getAll('path');
+    const path = paths.length === 1 && hmrTarget(paths[0], protocol);
+    const session = this.room.store.findPreviewAccess(access);
+    const bridge = this.bridge;
+    if (request.method !== 'GET' || request.headers.get('Upgrade')?.toLowerCase() !== 'websocket') {
+      return new Response(null, { status: 426, headers: privateHeaders });
+    }
+    if (!path || (origin !== null && origin !== 'null' && origin !== url.origin) || !this.ownerHmr(access, session)) {
+      return new Response(null, { status: 404, headers: privateHeaders });
+    }
+    if (!bridge || !this.hmrReady(bridge)) return new Response(null, { status: 503, headers: privateHeaders });
+    if (this.hmr.size >= hmrMaxChannels) {
+      return new Response(null, { status: 429, headers: { ...privateHeaders, 'Retry-After': '1' } });
+    }
+    const [client, socket] = Object.values(new WebSocketPair());
+    socket.accept();
+    const id = crypto.randomUUID();
+    const ready = new Promise(resolve => {
+      const timer = setTimeout(() => this.stopHmr(id), 5000);
+      this.hmr.set(id, { socket, bridge, access, protocol, opened: false, window: 0, bytes: 0, frames: 0,
+        settle(ok) { clearTimeout(timer); resolve(ok); } });
+    });
+    socket.addEventListener('close', () => this.stopHmr(id));
+    socket.addEventListener('error', () => this.stopHmr(id));
+    socket.addEventListener('message', event => {
+      const channel = this.hmr.get(id);
+      if (!channel?.opened || !this.ownerHmr(access, this.room.store.findPreviewAccess(access)) ||
+          !this.hmrBudget(channel, event.data) || !this.room.send(bridge, JSON.stringify({ type: 'hmr-data', id, data: event.data }))) {
+        this.stopHmr(id);
+      }
+    });
+    if (!this.room.send(bridge, JSON.stringify({ type: 'hmr-open', id, path, protocol }))) this.stopHmr(id);
+    if (!(await ready) || !this.ownerHmr(access, this.room.store.findPreviewAccess(access))) {
+      this.stopHmr(id);
+      return new Response(null, { status: 502, headers: privateHeaders });
+    }
+    return new Response(null, { status: 101, webSocket: client,
+      headers: { ...privateHeaders, ...(protocol ? { 'Sec-WebSocket-Protocol': protocol } : {}) } });
+  }
+
+  hmrBudget(channel, data) {
+    if (typeof data !== 'string') return false;
+    const bytes = Buffer.byteLength(data);
+    if (bytes > hmrMaxFrame) return false;
+    const now = Date.now();
+    if (now - channel.window >= 10_000) Object.assign(channel, { window: now, bytes: 0, frames: 0 });
+    channel.bytes += bytes;
+    return ++channel.frames <= 256 && channel.bytes <= 2 * 1024 * 1024;
   }
 
   receive(socket, message) {
@@ -30,11 +104,37 @@ export class PreviewRelay {
     let payload;
     try { payload = JSON.parse(message); }
     catch { socket.close(1003, 'Invalid relay response'); return; }
+    if (payload?.type === 'bridge-capabilities') {
+      if (this.room.temporary) return;
+      const attachment = socket.deserializeAttachment();
+      if (attachment?.role === 'bridge') socket.serializeAttachment({ ...attachment, hmr: payload.hmr === true });
+      return;
+    }
+    if (typeof payload?.type === 'string' && payload.type.startsWith('hmr-')) {
+      const channel = this.hmr.get(payload.id);
+      if (channel?.bridge !== socket) return;
+      if (!this.ownerHmr(channel.access, this.room.store.findPreviewAccess(channel.access))) {
+        return this.stopHmr(payload.id);
+      }
+      if (payload.type === 'hmr-opened' && !channel.opened && payload.protocol === channel.protocol) {
+        channel.opened = true;
+        channel.settle(true);
+      } else if (payload.type === 'hmr-data' && channel.opened && this.hmrBudget(channel, payload.data) &&
+          this.room.send(channel.socket, payload.data)) {
+        return;
+      } else {
+        this.stopHmr(payload.id, payload.type !== 'hmr-close');
+      }
+      return;
+    }
     const request = this.pending.get(payload?.id);
     if (request?.socket === socket) request.finish(payload);
   }
 
   disconnect(socket) {
+    for (const [id, channel] of this.hmr) {
+      if (channel.bridge === socket) this.stopHmr(id, false);
+    }
     for (const request of this.pending.values()) {
       if (request.socket === socket) request.finish();
     }
@@ -45,6 +145,7 @@ export class PreviewRelay {
     const prefix = '/preview/' + access;
     const subpath = url.pathname.slice(prefix.length);
     const path = subpath || '/';
+    if (path === '/__sitenote/hmr') return this.upgradeHmr(request, access);
     const opaque = request.headers.get('Origin') === 'null';
     const cors = opaque ? {
       'Access-Control-Allow-Origin': 'null',
@@ -71,7 +172,8 @@ export class PreviewRelay {
       const javascript = { 'Content-Type': 'text/javascript; charset=utf-8' };
       if (path === '/__sitenote/dom-snapshot.js') return opaque ? send(domSnapshot, 200, javascript) : send(null, 404);
       if (/^\/__(sitenote|scopeshield)\/preview-hook\.js$/.test(path)) {
-        return send(previewHook, 200, javascript);
+        const authorizedHmr = this.ownerHmr(access, session) && this.hmrReady(bridge);
+        return send(authorizedHmr ? 'globalThis.__siteNoteHmrEnabled = true;\n' + previewHook : previewHook, 200, javascript);
       }
     }
 
