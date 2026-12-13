@@ -56,15 +56,23 @@ if (typeof window !== 'undefined') (() => {
       });
     }
     const toOriginPrefix = path => (proxyOrigin && proxyOrigin !== 'null' ? proxyOrigin : '') + prefix + path;
-    function rebase(value, keepRelative = false) {
+    const inPreview = path => path === prefix || path.startsWith(prefix + '/');
+    function rebase(value, keepRelative = false, base = location.href) {
       if (value instanceof URL) value = value.href;
       if (typeof value !== 'string' || !value) return value;
       if (/^(?:#|javascript:|mailto:|tel:|data:|blob:|about:)/i.test(value)) return value;
-      if (value === prefix || value.startsWith(prefix + '/') || value.startsWith(prefix + '?') || value.startsWith(prefix + '#')) {
-        return keepRelative ? value : (proxyOrigin && proxyOrigin !== 'null' ? proxyOrigin + value : value);
-      }
       if (/^\/(?![\/\\])/.test(value)) {
-        return keepRelative ? prefix + value : toOriginPrefix(value);
+        try {
+          const synthetic = new URL('http://preview.invalid/');
+          const target = new URL(value, synthetic);
+          if (target.origin !== synthetic.origin) return value;
+          const path = target.pathname + target.search + target.hash;
+          if (inPreview(target.pathname)) {
+            return keepRelative ? path : (proxyOrigin && proxyOrigin !== 'null' ? proxyOrigin + path : path);
+          }
+          if (new URL(base).origin !== proxyOrigin) return value;
+          return keepRelative ? prefix + path : toOriginPrefix(path);
+        } catch { return value; }
       }
       if (/^https?:\/\//i.test(value)) {
         try {
@@ -73,6 +81,22 @@ if (typeof window !== 'undefined') (() => {
           const loopback = /^http:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/i.test(parsed.origin);
           if ((sameProxy || loopback) && parsed.pathname !== prefix && !parsed.pathname.startsWith(prefix + '/')) {
             const path = parsed.pathname + parsed.search + parsed.hash;
+            return keepRelative ? prefix + path : toOriginPrefix(path);
+          }
+        } catch {}
+      }
+      // Native relative resolution is fine until climbing above the preview
+      // prefix. Resolve that case against the corresponding upstream path.
+      if (!/^(?:[\w+.-]+:|\/\/|\?|#)/.test(value) && !/[\u0000-\u001f\u007f\\]/.test(value)) {
+        try {
+          const current = new URL(base);
+          const resolved = new URL(value, current);
+          if (inPreview(current.pathname) && current.origin === proxyOrigin && resolved.origin === proxyOrigin && !inPreview(resolved.pathname)) {
+            const upstream = new URL('http://preview.invalid/');
+            upstream.pathname = current.pathname.slice(prefix.length);
+            upstream.search = current.search;
+            const route = new URL(value, upstream);
+            const path = route.pathname + route.search + route.hash;
             return keepRelative ? prefix + path : toOriginPrefix(path);
           }
         } catch {}
@@ -89,7 +113,7 @@ if (typeof window !== 'undefined') (() => {
     const automaticCors = new WeakSet();
     function rebaseAttribute(name, value, keepRelative = false, element) {
       if (name === 'srcset') return rebaseSrcset(value);
-      const next = rebase(value, keepRelative);
+      const next = rebase(value, keepRelative, name === 'href' && element instanceof HTMLBaseElement ? location.href : document.baseURI);
       if (name === 'src' && element instanceof HTMLImageElement) {
         let local = false;
         try {
@@ -191,7 +215,7 @@ if (typeof window !== 'undefined') (() => {
       if (!link) return;
       const raw = link.getAttribute('href') || '';
       if (!raw || raw.startsWith('#') || /^(?:javascript|mailto|tel|data|blob|about):/i.test(raw)) return;
-      const nextAttr = rebase(raw, true);
+      const nextAttr = rebase(raw, true, document.baseURI);
       if (nextAttr !== raw) {
         setAttribute.call(link, 'href', nextAttr);
         return;
@@ -209,12 +233,12 @@ if (typeof window !== 'undefined') (() => {
       const submitter = event.submitter;
       if (submitter?.hasAttribute?.('formaction')) {
         const rawFormAction = submitter.getAttribute('formaction') || '';
-        const nextFormAction = rebase(rawFormAction, true);
+        const nextFormAction = rebase(rawFormAction, true, document.baseURI);
         if (nextFormAction !== rawFormAction) setAttribute.call(submitter, 'formaction', nextFormAction);
       }
       if (form?.hasAttribute?.('action')) {
         const rawAction = form.getAttribute('action') || '';
-        const nextAction = rebase(rawAction, true);
+        const nextAction = rebase(rawAction, true, document.baseURI);
         if (nextAction !== rawAction) setAttribute.call(form, 'action', nextAction);
       }
     });

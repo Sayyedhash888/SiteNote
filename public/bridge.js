@@ -2,6 +2,7 @@ const { WebSocket } = require('ws');
 const { randomBytes } = require('node:crypto');
 const { init, parse } = require('es-module-lexer');
 const { selectSource, hostSource, decodePreviewPath } = require('./bridge-host');
+const { navigationUrl, localPreviewPath, stripFrameAncestors } = require('../preview-navigation');
 
 const maxResponse = 16 * 1024 * 1024;
 
@@ -85,23 +86,11 @@ async function main() {
     if (value === prefix || value.startsWith(prefix + '/') || value.startsWith(prefix + '?') || value.startsWith(prefix + '#')) {
       return value;
     }
-    if (/^\/(?![\/\\])/.test(value)) return prefix + value;
-    if (/^http:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?(?:[/?#]|$)/i.test(value)) {
-      const target = new URL(value);
-      if ((target.port || '80') === (local.port || '80')) return prefix + target.pathname + target.search + target.hash;
-    }
-    return value;
-  }
-  function rebaseLocation(value, baseUrl, prefix) {
-    let target;
-    try { target = new URL(value, baseUrl); } catch { return rebase(value, prefix); }
-    if (target.origin === origin.origin) {
-      return rebase(target.pathname + target.search + target.hash, prefix);
-    }
-    return rebase(target.href, prefix);
+    return /^(?:\/|http:\/\/)/i.test(value.trim())
+      ? localPreviewPath(value, local, local, prefix) ?? value : value;
   }
   function rewriteCss(css, prefix) {
-    return css.replace(/(url\(\s*['"]?|@import\s+['"])((?:\/(?!\/)|https?:\/\/)[^\s'")]+)/gi,
+    return css.replace(/(url\(\s*['"]?|@import\s+['"])((?:\/|https?:\/\/)[^\s'")]+)/gi,
       (_, start, value) => start + rebase(value, prefix));
   }
   function rewriteImportMap(source, prefix) {
@@ -163,7 +152,7 @@ async function main() {
     }
     return nonce;
   }
-  function rewriteHtml(html, prefix, headers) {
+  function rewriteHtml(html, prefix, headers, documentUrl) {
     const anchorNamespace = prefix.endsWith('/' + previewId) ? '' : '?anchor=' + previewId;
     const helperPath = prefix + '/__sitenote/preview-hook.js';
     const helperUrl = new URL(helperPath, origin).href;
@@ -171,6 +160,19 @@ async function main() {
     const helper = '<script src="' + helperPath + anchorNamespace + '" nonce="' + nonce + '"></script>';
     let hasHead = false;
     const tags = /<\/picture\s*>|<!--[\s\S]*?-->|<(script|style)\b((?:"[^"]*"|'[^']*'|[^'">])*)>([\s\S]*?)<\/\1\s*>|<([a-z][\w:-]*)((?:"[^"]*"|'[^']*'|[^'">])*)>/gi;
+    let base = documentUrl;
+    if (/<base\b/i.test(html)) for (const match of html.matchAll(tags)) {
+      if (match[4]?.toLowerCase() !== 'base') continue;
+      const href = /\shref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i.exec(match[5]);
+      if (!href) continue;
+      base = navigationUrl(href[1] ?? href[2] ?? href[3], documentUrl) ?? documentUrl;
+      break;
+    }
+    const browserBase = new URL(localPreviewPath(base.href, documentUrl, local, prefix) ?? base.href, origin);
+    function documentReference(value, from = base) {
+      if (!value || /^[#?]/.test(value) || value === prefix || value.startsWith(prefix + '/')) return value;
+      return localPreviewPath(value, from, local, prefix) ?? value;
+    }
     function imagePolicy(attributes) {
       const candidates = [];
       let explicit = false;
@@ -184,7 +186,7 @@ async function main() {
       }
       const local = candidates.every(value => {
         try {
-          const target = new URL(rebase(value, prefix), new URL(prefix + '/', origin));
+          const target = new URL(documentReference(value), browserBase);
           return target.origin === origin.origin && target.pathname.startsWith(prefix + '/');
         } catch { return false; }
       });
@@ -213,9 +215,11 @@ async function main() {
           const value = quote ? quoted.slice(1, -1) : quoted;
           if (/^\s*style\b/i.test(name)) return name + quote + rewriteCss(value, prefix) + quote;
           const next = /^\s*srcset\b/i.test(name)
-            ? value.replace(/(^|,\s*)((?:\/(?!\/)|https?:\/\/)[^\s,]+)/gi, (_, start, url) => start + rebase(url, prefix))
-            : rebase(value, prefix);
-          return name + quote + next + quote;
+            ? value.replace(/(^|,\s*)((?:\/|https?:\/\/)[^\s,]+)/gi, (_, start, url) => start + documentReference(url))
+            : documentReference(value, tagName === 'base' ? documentUrl : base);
+          if (next === value) return all;
+          const safe = quote === "'" ? next.replace(/'/g, '%27') : next.replace(/"/g, '%22');
+          return name + (quote || '"') + safe + (quote || '"');
         });
       if (tagName === 'img' && !externalPictures.has(picture)) {
         const policy = imagePolicy(updated);
@@ -223,7 +227,7 @@ async function main() {
       }
       if (tagName === 'meta' && /\bhttp-equiv\s*=\s*(?:"refresh"|'refresh'|refresh)/i.test(updated)) {
         updated = updated.replace(/(\bcontent\s*=\s*)(["']?)(\d+\s*;\s*url\s*=\s*)([^"'\s>]+)(\2)/i,
-          (_, attr, q, lead, url, qEnd) => attr + q + lead + rebase(url, prefix) + qEnd);
+          (_, attr, q, lead, url, qEnd) => attr + q + lead + documentReference(url) + qEnd);
       } else if (tagName === 'meta' && /\bhttp-equiv\s*=\s*(?:"content-security-policy"|'content-security-policy'|content-security-policy)/i.test(updated)) {
         updated = updated.replace(/(\bcontent\s*=\s*)(?:"([^"]*)"|'([^']*)')/i,
           (_, attr, dbl, sgl) => {
@@ -296,12 +300,17 @@ async function main() {
     delete headers['x-frame-options'];
     for (const name of ['content-security-policy', 'content-security-policy-report-only']) {
       if (headers[name]) {
-        headers[name] = headers[name].split(',').map(policy =>
-          policy.split(';').filter(part => !/^\s*frame-ancestors(?:\s|$)/i.test(part)).join(';')).join(',');
+        headers[name] = stripFrameAncestors(headers[name]);
       }
     }
     if (response.status >= 300 && response.status < 400 && headers.location) {
-      headers.location = rebaseLocation(headers.location, url, prefix);
+      const target = localPreviewPath(headers.location, url, local, prefix);
+      if (!target) {
+        await response.body?.cancel();
+        return { status: 502, headers: { 'content-type': 'text/plain; charset=utf-8' },
+          body: Buffer.from('This preview redirected outside its configured local site.').toString('base64') };
+      }
+      headers.location = target;
     }
     const chunks = [];
     let size = 0;
@@ -314,7 +323,7 @@ async function main() {
     }
     let body = Buffer.concat(chunks);
     if (response.status !== 206 && /^text\/html\b/i.test(headers['content-type'] || '') && message.method !== 'HEAD') {
-      body = Buffer.from(rewriteHtml(body.toString('utf8'), prefix, headers));
+      body = Buffer.from(rewriteHtml(body.toString('utf8'), prefix, headers, url));
       headers['content-type'] = 'text/html; charset=utf-8';
     } else if (response.status !== 206 && /^text\/css\b/i.test(headers['content-type'] || '')) {
       body = Buffer.from(rewriteCss(body.toString('utf8'), prefix));
