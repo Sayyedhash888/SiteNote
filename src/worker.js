@@ -295,6 +295,7 @@ async function fetchWorker(request, env) {
   }
 
   const reviewPage = /^\/(?:workspace\/?|legacy\/?|(?:owner|r)\/[^/]+\/?)$/.test(path);
+  const originalPath = url.pathname;
   url.pathname = workspaceDemo(url) ? '/sample-review/' : reviewPage ? '/' : path;
   const assetRequest = new Request(url, request);
   const shellPath = ['/', '/index.html'].includes(url.pathname);
@@ -304,12 +305,19 @@ async function fetchWorker(request, env) {
     assetRequest.headers.delete('If-Modified-Since');
   }
   const asset = await env.ASSETS.fetch(assetRequest);
+  const extension = /\.([^./]+)\/?$/.exec(path)?.[1];
   if (asset.status === 404 && !reviewPage && ['GET', 'HEAD'].includes(request.method) &&
-      !/^\/(?:api|preview|relay|live|__sitenote_notebook|__scopeshield_notebook)(?:\/|$)/.test(path) &&
+      (!extension || /^html?$/i.test(extension)) &&
+      !/^\/(?:api|preview|relay|live|__sitenote_notebook|__scopeshield_notebook)(?:\/|$)/.test(originalPath) &&
       (request.headers.get('Accept') || '').includes('text/html')) {
-    url.pathname = '/404.html';
-    const page404 = await env.ASSETS.fetch(new Request(url, request));
-    return new Response(request.method === 'HEAD' ? null : page404.body, { status: 404, headers: page404.headers });
+    // Static Assets canonicalizes /404.html to /404. Fetch the document itself,
+    // without forwarding query or conditional headers from the missing URL.
+    const page404 = await env.ASSETS.fetch(new Request(new URL('/404', url), { method: request.method }));
+    if (page404.ok) {
+      await asset.body?.cancel();
+      return new Response(page404.body, { status: 404, headers: page404.headers });
+    }
+    await page404.body?.cancel();
   }
   const shell = asset.ok && shellPath &&
     asset.headers.get('Content-Type')?.includes('text/html');

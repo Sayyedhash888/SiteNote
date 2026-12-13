@@ -384,8 +384,8 @@ function init404Scene() {
   const wordmark = document.getElementById('nf-wordmark');
   if (wordmark && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
     wordmark.animate([
-      { filter: 'blur(14px)', opacity: 0, transform: 'translateX(-50%) scale(1.03)' },
-      { filter: 'blur(0px)',  opacity: 1, transform: 'translateX(-50%) scale(1)' }
+      { filter: 'blur(14px)', opacity: 0, transform: 'scale(1.03)' },
+      { filter: 'blur(0px)',  opacity: 1, transform: 'scale(1)' }
     ], {
       duration: 1400,
       delay: 150,
@@ -565,7 +565,6 @@ function init404Scene() {
   // Three.js r160 Setup
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-  renderer.setSize(window.innerWidth, window.innerHeight);
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.05;
   renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -587,15 +586,13 @@ function init404Scene() {
   const ambientLight = new THREE.AmbientLight(0xffffff, 0.12);
   scene.add(ambientLight);
 
-  const camera = new THREE.PerspectiveCamera(
-    window.innerWidth < window.innerHeight ? 40 : 19.5,
-    window.innerWidth / window.innerHeight,
-    0.1,
-    100
-  );
-  camera.position.set(3.6, 2.15, 7.4);
-  camera.lookAt(-1.4, 0.05, -0.6);
+  const camera = new THREE.PerspectiveCamera(35, 1, 0.1, 100);
+  const nearEye = new THREE.Vector3(3.6, 2.15, 7.4), wideEye = new THREE.Vector3(-3.6, 1.2, 23);
+  const nearAim = new THREE.Vector3(-1.4, .05, -.6), wideAim = new THREE.Vector3(-5.8, -1, -1.9);
+  const aim = new THREE.Vector3();
 
+  const ENTRY_Y = -3;
+  const MAX_LIFT = 0.78;
   const BOOK_COUNT = 32;
   const volumes = buildVolumePool(BOOK_COUNT);
   const boxGeo = new THREE.BoxGeometry(1, 1.5, 0.2);
@@ -632,7 +629,7 @@ function init404Scene() {
     const baseX = 1.55 + i * -0.5;
     const baseY = -1.12;
     const baseZ = 0.9 + i * -0.2;
-    mesh.position.set(baseX, -3, baseZ);
+    mesh.position.set(baseX, ENTRY_Y, baseZ);
     mesh.rotation.y = 0.32;
     mesh.userData.bookIndex = i;
     scene.add(mesh);
@@ -644,11 +641,52 @@ function init404Scene() {
       baseX,
       baseY,
       baseZ,
-      y: -3,
+      y: ENTRY_Y,
       v: 0,
       released: false
     });
   }
+
+  // The text owns its space. Compose the complete animated shelf into the remaining
+  // canvas, retaining perspective rather than cropping the row at a fixed FOV.
+  let stage;
+  function frameStacks() {
+    stage = canvas.getBoundingClientRect();
+    const { width: w, height: h } = stage;
+    if (!w || !h) return;
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setSize(w, h, false);
+    camera.zoom = 1;
+    camera.clearViewOffset();
+    camera.aspect = w / h;
+    // Present the stack more broadside in a wide, shallow stage. Simply zooming
+    // out from the phone's steep, close viewpoint makes its covers postage stamps.
+    const panorama = THREE.MathUtils.clamp((camera.aspect - 1) / 2, 0, 1);
+    camera.position.lerpVectors(nearEye, wideEye, panorama);
+    camera.lookAt(aim.lerpVectors(nearAim, wideAim, panorama));
+    camera.updateProjectionMatrix();
+    camera.updateMatrixWorld();
+    const bounds = new THREE.Box2();
+    const p = new THREE.Vector3();
+    // The 32 centres are collinear; the endpoints bound every book in between.
+    // These half-extents enclose the rotated 1 × 1.5 × .2 box and the spring tilt.
+    for (const book of [books[0], books[books.length - 1]]) {
+      for (const y of [ENTRY_Y, book.baseY + MAX_LIFT + .14]) {
+        const z = book.baseZ + Math.max(0, y - book.baseY) * .35;
+        for (const dx of [-.52, .52]) for (const dy of [-.79, .79]) for (const dz of [-.36, .36]) {
+          p.set(book.baseX + dx, y + dy, z + dz).project(camera);
+          bounds.expandByPoint(p);
+        }
+      }
+    }
+    const span = bounds.getSize(new THREE.Vector2());
+    const center = bounds.getCenter(new THREE.Vector2());
+    const pad = Math.min(24, Math.min(w, h) * .04);
+    camera.zoom = Math.min((2 - 4 * pad / w) / span.x, (2 - 4 * pad / h) / span.y);
+    camera.setViewOffset(w, h, center.x * camera.zoom * w / 2, -center.y * camera.zoom * h / 2, w, h);
+  }
+  frameStacks();
+  new ResizeObserver(frameStacks).observe(canvas);
 
   const raycaster = new THREE.Raycaster();
   const pointerNdc = new THREE.Vector2(-9, -9);
@@ -660,9 +698,9 @@ function init404Scene() {
   let downX = 0;
   let downY = 0;
 
-  window.addEventListener('pointermove', event => {
-    ptrX = event.clientX;
-    ptrY = event.clientY;
+  canvas.addEventListener('pointermove', event => {
+    ptrX = event.clientX - stage.left;
+    ptrY = event.clientY - stage.top;
     lastMoveTime = performance.now();
     pointerMoved = true;
 
@@ -670,8 +708,8 @@ function init404Scene() {
       canvas.style.cursor = '';
       return;
     }
-    pointerNdc.x = (event.clientX / window.innerWidth) * 2 - 1;
-    pointerNdc.y = -(event.clientY / window.innerHeight) * 2 + 1;
+    pointerNdc.set((event.clientX - stage.left) / stage.width * 2 - 1,
+      1 - (event.clientY - stage.top) / stage.height * 2);
     raycaster.setFromCamera(pointerNdc, camera);
     const hits = raycaster.intersectObjects(meshes, false);
     canvas.style.cursor = hits.length ? 'pointer' : '';
@@ -685,24 +723,14 @@ function init404Scene() {
   canvas.addEventListener('pointerup', event => {
     if (readerOpen) return;
     if (Math.hypot(event.clientX - downX, event.clientY - downY) > 8) return;
-    pointerNdc.x = (event.clientX / window.innerWidth) * 2 - 1;
-    pointerNdc.y = -(event.clientY / window.innerHeight) * 2 + 1;
+    pointerNdc.set((event.clientX - stage.left) / stage.width * 2 - 1,
+      1 - (event.clientY - stage.top) / stage.height * 2);
     raycaster.setFromCamera(pointerNdc, camera);
     const hits = raycaster.intersectObjects(meshes, false);
     if (hits.length) {
       const idx = hits[0].object.userData.bookIndex;
       if (books[idx]) openReader(books[idx].volume);
     }
-  });
-
-  window.addEventListener('resize', () => {
-    const w = window.innerWidth;
-    const h = window.innerHeight;
-    camera.fov = w < h ? 40 : 19.5;
-    camera.aspect = w / h;
-    camera.updateProjectionMatrix();
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-    renderer.setSize(w, h);
   });
 
   const K = 70;
@@ -716,8 +744,8 @@ function init404Scene() {
     const dt = Math.min(0.05, Math.max(0.001, (now - lastNow) / 1000));
     lastNow = now;
     const t = (now - startNow) / 1000;
-    const w = window.innerWidth;
-    const h = window.innerHeight;
+    const w = stage.width;
+    const h = stage.height;
     const spread = Math.max(w, h) * 0.085;
     const spreadSq = spread * spread;
 
@@ -750,10 +778,10 @@ function init404Scene() {
         const dx = sx - activeX;
         const dy = (sy - activeY) * 0.55;
         const influence = Math.exp(-(dx * dx + dy * dy) / spreadSq);
-        lift = 0.78 * influence;
+        lift = MAX_LIFT * influence;
       }
 
-      const targetY = b.released ? b.baseY + lift : -3;
+      const targetY = b.released ? b.baseY + lift : ENTRY_Y;
       for (let step = 0; step < 4; step++) {
         const acc = K * (targetY - b.y) - C * b.v;
         b.v += acc * subDt;
