@@ -21,12 +21,14 @@ async function run() {
   await once(proxy, 'listening');
   let browser;
   try {
-    browser = await chromium.launch({ proxy: { server: 'http://127.0.0.1:' + proxy.address().port } });
+    browser = await chromium.launch();
+    // Scope the non-forwarding proxy to the guarded page, excluding Chrome's own startup traffic.
+    const proxyOptions = { server: 'http://127.0.0.1:' + proxy.address().port };
     const policy = networkPolicy({ resolve: async host => {
       assert.equal(host, 'fixture.test');
       return [{ address: '93.184.216.34' }];
     } });
-    const { page, verify } = await guardedPage(browser, {}, policy, type => denied.push(type.toLowerCase()));
+    const { page, verify } = await guardedPage(browser, { proxy: proxyOptions }, policy, type => denied.push(type.toLowerCase()));
     page.setDefaultTimeout(9000);
     await page.goto('http://fixture.test/');
     await verify();

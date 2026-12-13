@@ -213,6 +213,7 @@ export function initOrbitHero({
   let activeDataList = DEMO_BOOKS.slice();
   let order = activeDataList.map((_, i) => i);
   const books = [];
+  const depthOrder = [];
 
   let onboardingOpen = false;
   let onboardPage = 1;
@@ -1091,6 +1092,7 @@ export function initOrbitHero({
     stageNeedsLayout = false;
     const substeps = 4;
     const h = dt / substeps;
+    depthOrder.length = 0;
 
     for (let i = 0; i < books.length; i++) {
       const b = books[i];
@@ -1127,7 +1129,8 @@ export function initOrbitHero({
       const style = b.el.style;
       paint(style, b.bookPaint, 'transform', `translate3d(${(x - BW / 2).toFixed(2)}px, ${(y - BH / 2).toFixed(2)}px, ${z.toFixed(2)}px) rotateZ(${rz.toFixed(2)}deg) rotateX(${rx.toFixed(2)}deg) rotateY(${ry.toFixed(2)}deg) scale(${s.toFixed(4)})`);
       paint(style, b.bookPaint, 'opacity', Math.max(0, Math.min(1, o)).toFixed(3));
-      paint(style, b.bookPaint, 'z-index', String(Math.round(500 + z)));
+      b.depth = Math.round(500 + z);
+      depthOrder.push(b);
       paint(style, b.bookPaint, 'pointer-events', o > 0.15 && !onboardingOpen && !navigating ? 'auto' : 'none');
       paint(style, b.bookPaint, '--open', Math.max(0, Math.min(1, open)).toFixed(4));
       // Only this decorative leaf needs the moving light. Do not invalidate the entire book tree.
@@ -1143,6 +1146,10 @@ export function initOrbitHero({
       paint(b.shadow.style, b.shadowPaint, 'transform', `translate3d(${(x - BW / 2 + shX).toFixed(2)}px, ${(y - BH / 2 + shY).toFixed(2)}px, 0px) rotateZ(${rz.toFixed(2)}deg) scale(${(s * (1 + Math.max(0, z) * 0.0005)).toFixed(4)})`);
       paint(b.shadow.style, b.shadowPaint, 'opacity', shAlpha.toFixed(3));
     }
+
+    // Preserve rounded depth and DOM tie order without restacking for every spring step.
+    depthOrder.sort((a, b) => a.depth - b.depth || a.index - b.index);
+    depthOrder.forEach((b, rank) => paint(b.el.style, b.bookPaint, 'z-index', String(500 + rank)));
 
     if (firstPaint) stage.classList.remove('orbit-stage-awaiting-page');
 

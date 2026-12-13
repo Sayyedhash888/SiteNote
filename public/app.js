@@ -433,6 +433,8 @@ function refreshAiAction(hasDraft = clientReview?.dirty()) {
 }
 
 function renderNotes() {
+  // Read once before rebuilding the cards, rather than laying out each partial list.
+  const pinViewport = state.local && state.notes.some(note => note.livePin || note.pin) ? preview.viewport() : null;
   refreshAiAction();
   const list = $('notes');
   if (thumbnailObserver) thumbnailObserver.disconnect();
@@ -505,9 +507,11 @@ function renderNotes() {
     card.dataset.status = note.status;
     card.classList.toggle('selected-markup', preferredMarkup === 'note:' + note.id);
     card.addEventListener('click', event => {
-      preferredMarkup = 'note:' + note.id;
-      for (const other of list.querySelectorAll('.note-card')) other.classList.toggle('selected-markup', other === card);
-      renderLiveDrafts();
+      if (preferredMarkup !== 'note:' + note.id) {
+        preferredMarkup = 'note:' + note.id;
+        for (const other of list.querySelectorAll('.note-card')) other.classList.toggle('selected-markup', other === card);
+        renderLiveDrafts();
+      }
       if (!event.target.closest('a, button, input, textarea, select, summary, details, .snapshot-thumb')) openPin();
     });
     const meta = node('div', 'note-meta');
@@ -563,7 +567,6 @@ function renderNotes() {
       $('compare-live').onclick = () => void compareLiveNote(note);
       $('repin-note').onclick = () => repinNote(note);
       dialog.showModal();
-      renderLiveDrafts();
     }
     const pin = note.livePin || note.pin;
     if (pin?.element) card.append(node('code', 'cloud-selector', pin.element.selector));
@@ -584,7 +587,7 @@ function renderNotes() {
     if (pin && !state.local && note.before) card.append(button('Locate pin', 'locate', openPin));
     if (pin && state.local) {
       const status = pin.route !== currentNotebookRoute() ? 'Other page · ' + pin.route :
-        layoutMismatch(pin.viewport, preview.viewport()) ? 'Captured at ' + pin.viewport.width + '×' + pin.viewport.height :
+        layoutMismatch(pin.viewport, pinViewport) ? 'Captured at ' + pin.viewport.width + '×' + pin.viewport.height :
           pinMatches.has(note.id) ? 'On current view' : 'Layout changed';
       const badge = node('span', 'pin-status hint', status);
       badge.dataset.pinStatus = note.id;
@@ -1042,13 +1045,17 @@ let notesOpener, clientSheet;
 function syncClientSheet() {
   const panel = $('review-panel');
   const modal = !!clientSheet?.matches && !panel.hidden;
+  // A desktop placement can still be active when rotation turns Notes into a sheet.
+  if (modal && $('preview-wrap').querySelector('.repin-overlay')) return setNotesOpen(false);
   $('client-notes-backdrop').hidden = !modal;
-  for (const element of document.querySelectorAll('#preview-wrap, #client-controls, .preview-toolbar, .preview-tools, .top, .skip-link, #packet-banner')) element.inert = modal;
+  for (const element of document.querySelectorAll('#preview-wrap, #client-controls, .preview-toolbar, .preview-tools, .top, .skip-link, #packet-banner')) {
+    if (element.inert !== modal) element.inert = modal;
+  }
   document.body.classList.toggle('notes-modal', modal);
-  if (modal && !panel.contains(document.activeElement) && !document.querySelector('dialog[open]')) $('close-notes').focus({ preventScroll: true });
   if (modal) {
     panel.setAttribute('role', 'dialog');
     panel.setAttribute('aria-modal', 'true');
+    if (!panel.contains(document.activeElement) && !document.querySelector('dialog[open]')) $('close-notes').focus({ preventScroll: true });
   } else {
     panel.removeAttribute('role');
     panel.removeAttribute('aria-modal');
@@ -1061,13 +1068,18 @@ function startNotesLayout() {
   else clientSheet.addListener(syncClientSheet);
   const viewport = window.visualViewport;
   if (!viewport) return;
+  let lastKeyboard;
   function fitKeyboard() {
     const { height, offsetTop, scale } = viewport;
-    const keyboard = Math.abs(scale - 1) < .02 && document.documentElement.clientHeight - height > 120;
-    const bottom = keyboard ? Math.max(0, document.documentElement.clientHeight - height - offsetTop) : 0;
+    const gap = document.documentElement.clientHeight - height;
+    const keyboard = Math.abs(scale - 1) < .02 && gap > 120;
+    const bottom = keyboard ? Math.round(Math.max(0, gap - offsetTop)) : 0;
+    const top = keyboard ? Math.max(0, Math.round(offsetTop)) : 0;
+    if (lastKeyboard?.keyboard === keyboard && lastKeyboard.bottom === bottom && lastKeyboard.top === top) return;
+    lastKeyboard = { keyboard, bottom, top };
     document.body.classList.toggle('client-keyboard', keyboard);
-    document.body.style.setProperty('--client-keyboard-bottom', Math.round(bottom) + 'px');
-    document.body.style.setProperty('--client-keyboard-top', (keyboard ? Math.max(0, Math.round(offsetTop)) : 0) + 'px');
+    document.body.style.setProperty('--client-keyboard-bottom', bottom + 'px');
+    document.body.style.setProperty('--client-keyboard-top', top + 'px');
   }
   viewport.addEventListener('resize', fitKeyboard);
   viewport.addEventListener('scroll', fitKeyboard);
@@ -1080,15 +1092,15 @@ function setNotesOpen(open, opener) {
   panel.hidden = !open;
   $('review-draft-context').hidden = !open || state?.role !== 'guest' || !clientReview?.dirty();
   if (!open) $('identity-banner').hidden = true;
-  if (clientSheet) syncClientSheet();
   if (open) { unreadReplies = false; $('client-notes').classList.remove('unread'); }
   $('toggle-notes').setAttribute('aria-expanded', String(open));
   $('client-notes').setAttribute('aria-expanded', String(open));
+  if (clientSheet) syncClientSheet();
 }
 $('client-notes').onclick = $('toggle-notes').onclick = event => {
   const open = $('review-panel').hidden;
   setNotesOpen(open, event.currentTarget);
-  if (open) $('close-notes').focus({ preventScroll: true });
+  if (open && !clientSheet?.matches) $('close-notes').focus({ preventScroll: true });
 };
 function closeNotes() {
   setNotesOpen(false);
@@ -1331,7 +1343,6 @@ $('share').onclick = () => {
     'This localhost link works on this computer. Use a hosted HTTPS notebook to invite someone remotely.' : '';
 };
 $('share-dialog').addEventListener('close', () => clearTimeout(clientAccessTimer));
-$('compare-dialog').addEventListener('close', renderLiveDrafts);
 $('compare-dialog').addEventListener('click', event => { if (event.target === $('compare-dialog')) $('compare-dialog').close(); });
 $('copy-update').onclick = async () => {
   const message = formatReviewUpdate(state, location.origin);
@@ -1941,12 +1952,23 @@ async function compareLiveNote(note) {
 
 function repinNote(note) {
   if (preview.frame.hidden) return statusMessage('Open the current preview before re-pinning.');
+  // The modal Notes sheet makes the entire preview inert, including the placement button.
+  const restoreSheet = clientSheet?.matches && !$('review-panel').hidden;
+  if (restoreSheet) setNotesOpen(false);
   $('compare-dialog').close();
   const target = node('button', 'repin-overlay', 'Select the new pin location. Press Enter for the center or Escape to cancel.');
   target.type = 'button';
   $('preview-wrap').append(target);
-  target.focus();
-  target.onkeydown = event => { if (event.key === 'Escape') { target.remove(); $('compare-dialog').showModal(); } };
+  target.focus({ preventScroll: true });
+  target.onkeydown = event => {
+    if (event.key !== 'Escape') return;
+    event.preventDefault();
+    event.stopPropagation();
+    target.remove();
+    if (restoreSheet) setNotesOpen(true, notesOpener);
+    $('compare-dialog').showModal();
+    $('repin-note').focus({ preventScroll: true });
+  };
   target.onclick = async event => {
     const r = preview.frame.getBoundingClientRect();
     const point = event.detail ? [Math.max(0, Math.min(100, (event.clientX - r.left) / r.width * 100)),
@@ -2004,13 +2026,13 @@ function receiveLiveDraft(message) {
 function renderLiveDrafts() {
   canvasEditor?.render();
   const region = $('live-drafts');
-  const own = preview.viewport();
+  const view = preview.clientView();
+  const own = view.viewport;
   const planes = [], cards = [];
   const drafts = [...liveDrafts].map(([id, item]) => ({ id: 'draft:' + id, item, live: true }));
   const localPage = preview.localPage();
   const route = currentNotebookRoute();
   const direct = preview.isDirect();
-  const view = preview.clientView();
   if (historyRoute !== route) {
     historyRoute = route;
     void canvasEditor?.refresh();

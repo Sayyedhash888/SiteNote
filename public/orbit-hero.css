@@ -47,6 +47,7 @@ body.orbit-active::before {
   position: fixed;
   inset: 0;
   overflow: hidden;
+  overflow: clip;
   user-select: none;
 }
 
@@ -120,6 +121,8 @@ body.orbit-active::before {
   backface-visibility: hidden;
   border-radius: 2px 5px 5px 2px;
   overflow: hidden;
+  /* The moving glare needs clipping, but no scrollable overflow bookkeeping. */
+  overflow: clip;
   background: var(--cov-bg, #1F3FB0);
   color: var(--cov-ink, #f4f1ea);
   box-shadow: inset 0 0 0 1px rgba(20, 20, 20, .14);

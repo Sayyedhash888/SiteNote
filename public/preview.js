@@ -188,7 +188,8 @@ function createPreview({ changed, moved, resized, notify, health, editingText, l
     const drawing = marker && canDraw();
     const locked = !captured.hidden;
     wrap.classList.toggle('annotating', mode !== 'browse' || locked);
-    frame.inert = mode !== 'browse' || locked;
+    const inert = mode !== 'browse' || locked;
+    if (frame.inert !== inert) frame.inert = inert;
     canvas.classList.toggle('marker-input', markerInput);
     canvas.classList.toggle('drawing', drawing);
     canvas.classList.toggle('visible', markerInput || strokes().length > 0);
@@ -215,17 +216,21 @@ function createPreview({ changed, moved, resized, notify, health, editingText, l
       blocked = !url || upstreamError ? 'Reconnect the preview before drawing.' :
         !ready ? 'Wait for the preview to load before drawing.' : 'The drawing surface is unavailable.';
     }
-    const visible = visibleStrokes().length;
+    const visibleInk = visibleStrokes();
+    const visible = visibleInk.length;
     const draftLabels = text.draft().length;
     const hasMarks = strokes().length || draftLabels || canvasNotes.length || drawingDraft?.();
     if (hasMarks) cleared = undefined;
     const clearButton = controls('clear-canvas');
     clearButton.disabled = !hasMarks && !cleared;
     const clearLabel = cleared ? 'Undo clear' : 'Clear canvas';
-    clearButton.querySelector('span').textContent = clearLabel;
-    clearButton.querySelector('use').setAttribute('href', cleared ? '#i-undo' : '#i-trash');
-    clearButton.setAttribute('aria-label', clearLabel);
-    clearButton.title = cleared ? 'Restore the marks you just cleared' : 'Clear draft marks and hide shown note markup';
+    const clearTitle = cleared ? 'Restore the marks you just cleared' : 'Clear draft marks and hide shown note markup';
+    if (clearButton.title !== clearTitle) {
+      clearButton.querySelector('span').textContent = clearLabel;
+      clearButton.querySelector('use').setAttribute('href', cleared ? '#i-undo' : '#i-trash');
+      clearButton.setAttribute('aria-label', clearLabel);
+      clearButton.title = clearTitle;
+    }
     const otherMarks = strokes().length > visible || draftLabels > text.read().length;
     const message = blocked || (available() ? (otherMarks ? 'Some draft marks are hidden in this view.' :
       offscreenNotes ? 'Some open notes are outside this view. Use Notes to find them.' : '') : '');
@@ -236,15 +241,17 @@ function createPreview({ changed, moved, resized, notify, health, editingText, l
       visible ? `${visible} ${visible === 1 ? 'mark' : 'marks'} in this view.` :
         marker ? 'Draw on the preview, or add a note in words.' : 'Choose Mark to draw, or describe the change in words.';
     if (controls('stroke-status').textContent !== label) controls('stroke-status').textContent = label;
-    draw();
+    draw(visibleInk);
   }
 
-  function draw() {
-    if (!context) return;
+  // Scrolling and resize notifications also update the toolbar with a blank canvas.
+  let hasInk = false;
+  function draw(visible = visibleStrokes()) {
+    if (!context || (!hasInk && !visible.length)) return;
     context.clearRect(0, 0, canvas.width, canvas.height);
+    hasInk = visible.length > 0;
     context.lineCap = 'round';
     context.lineJoin = 'round';
-    const visible = visibleStrokes();
     const view = visible.length && (hookConnected || stagingView) ? viewport() : undefined;
     for (const stroke of visible) {
       const pixelPoint = point => {

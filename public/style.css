@@ -270,6 +270,8 @@ main:has(> :is(#home, #account-screen):not([hidden])) + .entry-footer {
 }
 @media (max-width: 420px) {
   .home, .start { padding-inline: 14px; }
+}
+@media (max-width: 480px) {
   html[data-home-mode="classic"] body:not(.shelf-active, .workspace-open) .home {
     padding-block-start: clamp(18px, 2.4svh, 24px);
   }
@@ -984,10 +986,15 @@ body.preview-fullscreen .review-panel { z-index: 8; }
   .preview-fullscreen .mode-switch > .button:not(.icon-button) svg { display: none; }
 }
 @media (max-width: 360px) {
-  .preview-fullscreen .preview-tools .mode-switch { flex-basis: 100%; }
+  body.preview-fullscreen .preview-tools {
+    --dock-start: max(4px, env(safe-area-inset-left));
+    --dock-end: max(4px, env(safe-area-inset-right));
+  }
+  .preview-fullscreen .preview-tools .mode-switch { flex-basis: 100%; gap: 1px; }
   .preview-fullscreen .preview-tools .button { padding-inline: 4px; font-size: .8rem; }
   .preview-fullscreen .mode-switch > .button { padding-inline: 0; }
-  .preview-fullscreen .drawing-tools { padding-inline-start: 2px; }
+  .preview-fullscreen .drawing-tools { padding-inline-start: 1px; gap: 1px; }
+  .preview-fullscreen .preview-tools .drawing-tools > [data-tool="geo"] { padding-inline: 1px; }
   .preview-fullscreen .preview-note-actions .button:not(.icon-button) svg,
   .preview-fullscreen .drawing-tools > [data-tool="geo"] svg { display: none; }
 }
