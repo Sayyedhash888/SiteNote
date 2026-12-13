@@ -1,13 +1,14 @@
 const { McpServer } = require('@modelcontextprotocol/sdk/server/mcp.js');
-const { createHash } = require('node:crypto');
+const { createHash, randomUUID } = require('node:crypto');
 const { z } = require('zod');
 const { agentIdPattern, defaultLeaseSeconds, maxLeaseSeconds } = require('./review-model');
+const { claimStatuses, inboxStatuses, inboxOrders, selectInbox } = require('./review-inbox');
 
 function textResult(data) {
   return { structuredContent: data, content: [{ type: 'text', text: JSON.stringify(data, null, 2) }] };
 }
 
-function createReviewMcp({ review, note, snapshot, fix, claim, release }) {
+function createReviewMcp({ review, note, snapshot, fix, claim, release, reply }) {
   const server = new McpServer({ name: 'sitenote-dev', version: '1.0.0' }, { instructions:
     'This connection targets one review. Start with get_ai_inbox for work sent to an agent, or list_notes for all feedback. Use get_note_context and get_annotation_snapshot for evidence. Claim queued work with claim_note. After editing, call mark_fix_ready with the saved version and the same agentId. The reviewer checks the fix after evidence is attached. For creating or selecting notebooks, connect the personal API token from Home Settings to /mcp.' });
   const read = (description, inputSchema) => ({ description, inputSchema, annotations: { readOnlyHint: true, destructiveHint: false } });
@@ -40,23 +41,32 @@ function createReviewMcp({ review, note, snapshot, fix, claim, release }) {
       return { content: [{ type: 'image', mimeType: 'image/webp', data: image.data }] };
     });
   server.registerTool('get_ai_inbox', read('Read open notes sent to AI in queue order, including active claims and snapshot metadata.',
-    { claimStatus: z.enum(['all', 'claimed', 'unclaimed']).optional() }), async ({ claimStatus = 'all' }) => {
+    { claimStatus: z.enum(claimStatuses).optional(), status: z.enum(inboxStatuses).optional(),
+      order: z.enum(inboxOrders).optional(), limit: z.number().int().min(1).max(100).optional(),
+      cursor: z.string().regex(/^[\w-]{1,80}$/).optional() }), async options => {
     const { notes } = await review();
-    const queued = notes.filter(item => item.status === 'open' && item.aiRequestedAt)
-      .sort((a, b) => a.aiRequestedAt.localeCompare(b.aiRequestedAt));
+    const chosenStatus = options.status ?? 'open';
+    const queued = notes.filter(item => item.aiRequestedAt && (chosenStatus === 'all' || chosenStatus === item.status));
     const inbox = [];
     for (const { id } of queued) {
       try {
         const item = await note(id);
-        if (item.status === 'open' &&
-            (claimStatus === 'all' || (claimStatus === 'claimed') === !!item.claimedBy)) inbox.push(snapshotFlags(item));
+        inbox.push(snapshotFlags(item));
       } catch (error) {
         // The stdio launcher forwards the HTTP error message without its status.
         if (error.status !== 404 && error.message !== 'This review item could not be found.') throw error;
       }
     }
-    return textResult({ ...(inbox.at(-1) ?? { note: null }), notes: inbox });
+    const page = selectInbox(inbox, options);
+    return textResult({ ...(page.notes.at(-1) ?? { note: null }), ...page });
   });
+  if (reply) server.registerTool('reply_note', {
+    description: 'Post a reply in a review thread. Supply a parentReplyId to reply to an existing reply.',
+    inputSchema: { noteId, text: z.string().trim().min(1).max(1000), parentReplyId: noteId.optional(),
+      requestId: z.string().regex(/^[\w-]{16,80}$/).optional() },
+    annotations: { readOnlyHint: false, destructiveHint: false }
+  }, async ({ noteId, requestId, ...body }) => textResult(await reply(noteId,
+    { ...body, operationId: requestId || randomUUID(), author: 'Agent' })));
   server.registerTool('claim_note', {
     description: 'Acquire an exclusive lease on an open note queued for AI. Retrying as the same agent returns the current lease.',
     inputSchema: { noteId, agentId, ttlSeconds: z.number().int().min(1).max(maxLeaseSeconds).default(defaultLeaseSeconds) },
@@ -70,12 +80,14 @@ function createReviewMcp({ review, note, snapshot, fix, claim, release }) {
   server.registerPrompt('review_ai_inbox', { description: 'Review the notes and evidence sent from SiteNote.' }, () => ({
     messages: [{ role: 'user', content: { type: 'text', text: 'Call get_ai_inbox on the SiteNote MCP server. Review each note in the notes array in order, along with its evidence, and report what you see.' } }]
   }));
-  const completeFix = async ({ noteId, version, fixSummary, agentId }) => {
+  const completeFix = async ({ noteId, version, fixSummary, agentId, verification }) => {
     const inputs = [noteId, version, fixSummary];
     if (agentId !== undefined) inputs.push(agentId);
+    if (verification !== undefined) inputs.push(verification);
     const operationId = createHash('sha256').update(JSON.stringify(inputs)).digest('hex');
     try {
-      const { note, replayed } = await fix(noteId, { version, fixSummary, operationId, agentId });
+      const { note, replayed } = await fix(noteId, { version, fixSummary, operationId, agentId,
+        ...(verification !== undefined ? { verification } : {}) });
       return textResult({ id: note.id, status: note.status, version: note.version, replayed,
         hasAfterSnapshot: !!note.after, awaitingEvidence: note.status === 'fixed' && !note.after });
     } catch (error) {
@@ -86,7 +98,9 @@ function createReviewMcp({ review, note, snapshot, fix, claim, release }) {
   };
   const fixTool = {
     description: 'Mark a note fixed with a summary. Attach an after snapshot from the notebook browser before approval.',
-    inputSchema: { noteId, version: z.number().int().nonnegative(), fixSummary: z.string().trim().min(1).max(500), agentId: agentId.optional() },
+    inputSchema: { noteId, version: z.number().int().nonnegative(), fixSummary: z.string().trim().min(1).max(500), agentId: agentId.optional(),
+      verification: z.object({ outcome: z.enum(['passed', 'failed', 'not_run']),
+        summary: z.string().trim().min(1).max(500) }).strict().optional() },
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true }
   };
   server.registerTool('mark_fix_ready', fixTool, completeFix);

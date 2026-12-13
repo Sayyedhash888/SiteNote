@@ -58,7 +58,8 @@ async function main() {
     snapshot: (id, type) => api('/notes/' + encodeURIComponent(id) + '/snapshot/' + type),
     fix: (id, body) => api('/notes/' + encodeURIComponent(id) + '/fix', body),
     claim: (id, body) => api('/notes/' + encodeURIComponent(id) + '/claim', body),
-    release: (id, body) => api('/notes/' + encodeURIComponent(id) + '/release', body)
+    release: (id, body) => api('/notes/' + encodeURIComponent(id) + '/release', body),
+    reply: (id, body) => api('/notes/' + encodeURIComponent(id) + '/reply', body)
   });
   await server.connect(new StdioServerTransport());
 }

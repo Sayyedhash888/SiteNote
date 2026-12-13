@@ -22,6 +22,8 @@ This document defines the target V1. Existing demo code predates this specificat
 
 MCP agents can claim any Open managed-notebook note for a limited time; per-review claims still require an inbox entry. The room persists each claim atomically, excludes expired claims from inbox metadata, and accepts a claimed note’s MCP fix only from the current claimant. Claims do not change the note version. On an unclaimed managed note, an authorized developer key or personal API token can record the claim in transition history and mark the note Fixed in one write without leaving a lease. The developer credential authorizes forced release.
 
+New managed leases bind the agent label to the authenticated credential, so the same label on a different credential cannot release or resolve the claim. `get_ai_inbox` still shows queued Open notes in queue order by default; it also accepts state, claim, priority/recency ordering, and bounded pagination within a notebook. Only the owner can set note priority. Replies can reference an existing reply in the same note. A fix can include an agent-reported verification outcome and summary; this is recorded in history and never replaces the real after snapshot required for guest approval.
+
 ## Starting a session
 
 Choose **Zephyr** for client feedback and approval, or **Slate** for private developer notes and coding agent handoff. Both modes support all three preview sources and the developer’s MCP connection. Slate is private. The developer writes notes and takes the approval or reopening actions after checking the agent’s work. Approval requires a recorded after snapshot ID.

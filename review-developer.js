@@ -29,6 +29,11 @@ function developerReview(store, owner, bridgeOnline, broadcast) {
     release(id, body) {
       return store.updateAiClaim(current(), id, 'release', body);
     },
+    reply(id, body) {
+      const result = store.addReply(current(), 'owner', id, body);
+      if (result.session) broadcast(result.session);
+      return { note: publicNote(result.note), replayed: !!result.replayed };
+    },
     fix(id, body) {
       const result = store.transition(current(), 'owner', id, agentFixInput(body), { agent: true });
       if (result.session) broadcast(result.session);

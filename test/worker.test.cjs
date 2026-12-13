@@ -248,7 +248,7 @@ test('Worker keeps review writes, snapshot WebPs and hibernating sockets in thei
   assert.equal((await rpc(endpoint, 'notifications/initialized', {}, { notification: true })).status, 202);
   const listed = await read(rpc(endpoint, 'tools/list'));
   assert.deepEqual(listed.result.tools.map(tool => tool.name).sort(),
-    ['claim_note', 'get_ai_inbox', 'get_annotation_snapshot', 'get_note_context', 'get_notebook_overview', 'list_notes', 'mark_fix_ready', 'release_note', 'respond_to_note']);
+    ['claim_note', 'get_ai_inbox', 'get_annotation_snapshot', 'get_note_context', 'get_notebook_overview', 'list_notes', 'mark_fix_ready', 'release_note', 'reply_note', 'respond_to_note']);
   const call = async (name, args, url = endpoint) =>
     (await read(rpc(url, 'tools/call', { name, arguments: args }))).result;
   const context = (await call('get_note_context', { noteId: note.id })).structuredContent;

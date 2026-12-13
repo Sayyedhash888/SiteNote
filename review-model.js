@@ -246,7 +246,7 @@ function newAiClaim(agentId, now, ttlSeconds = defaultLeaseSeconds) {
 }
 
 function publicNote(note) {
-  const { operation, beforeOperation, history, aiRequestId, aiClaim, ...fields } = note;
+  const { operation, beforeOperation, history, aiRequestId, aiClaim, aiClaimPrincipal, ...fields } = note;
   return { ...fields, replies: (note.replies || []).map(({ operation, ...reply }) => reply), history: history.map(({ operation, ...event }) => event) };
 }
 
@@ -493,6 +493,12 @@ function createStore(storage, credential = id) {
       anchor = { path, page, tag, elementId, ...(dom ? { dom_context: dom } : {}) };
       contents.push(anchor);
     }
+    const { priority } = data;
+    if (priority !== undefined) {
+      if (role !== 'owner') throw new ReviewError(403, 'Only the developer can set a note priority.');
+      if (!['normal', 'high', 'urgent'].includes(priority)) throw new ReviewError(400, 'Choose normal, high or urgent priority.');
+      contents.push({ priority });
+    }
     op.hash = hash(JSON.stringify(contents));
     const existing = session.notes.find(note => note.operation?.id === op.id && note.operation.role === role);
     if (existing && replay(existing.operation, op, existing)) return { note: existing, replayed: true };
@@ -503,6 +509,7 @@ function createStore(storage, credential = id) {
     if (data.canvas_composited === true && !before?.image) throw new ReviewError(400, 'Attach the before WebP to share this markup.');
     const note = { id: noteId, text, strokes, textPosition, textAnnotations, anchor, viewport, before: before?.meta, status: 'open', author, role, replies: [], version: 1,
       created: new Date().toISOString(), history: [], operation: op, pin, sessionId: reviewSessionId,
+      ...(priority !== undefined ? { priority } : {}),
       ...(data.canvas_composited === true ? { canvasComposited: true } : {}),
       ...(hasCanvasSketch ? { hasCanvasSketch: true } : {}), ...(canvasMarks?.length ? { canvasMarks } : {}) };
     if (sendToAi) Object.assign(note, { aiRequestedAt: note.created, aiRequestId: op.id });
@@ -520,14 +527,20 @@ function createStore(storage, credential = id) {
     const text = typeof data?.text === 'string' ? data.text.trim() : '';
     if (!text || text.length > 1000) throw new ReviewError(400, 'Enter a reply between 1 and 1000 characters.');
     const author = authorName(data.author, role);
+    const { parentReplyId } = data;
+    if (parentReplyId !== undefined && (typeof parentReplyId !== 'string' ||
+        !(note.replies || []).some(reply => reply.id === parentReplyId))) {
+      throw new ReviewError(400, 'The parent reply must belong to this note.');
+    }
     const op = data.operationId === undefined ? undefined : operation(data, role);
     if (op) {
-      op.hash = hash(JSON.stringify([text, author]));
+      op.hash = hash(JSON.stringify(parentReplyId === undefined ? [text, author] : [text, author, parentReplyId]));
       const previous = (note.replies || []).find(reply => reply.operation?.id === op.id && reply.operation.role === role);
       if (previous && replay(previous.operation, op, note)) return { note, replayed: true };
     }
     if ((note.replies || []).length >= 50) throw new ReviewError(409, 'This note has reached its limit of 50 replies.');
-    const reply = { id: id(), author, role, text, createdAt: new Date().toISOString(), ...(op ? { operation: op } : {}) };
+    const reply = { id: id(), author, role, text, createdAt: new Date().toISOString(),
+      ...(parentReplyId !== undefined ? { parentReplyId } : {}), ...(op ? { operation: op } : {}) };
     const updated = { ...note, replies: [...(note.replies || []), reply] };
     const next = { ...session, notes: session.notes.map(item => item === note ? updated : item) };
     commit(next);
@@ -552,7 +565,7 @@ function createStore(storage, credential = id) {
     return { note: updated, session: next };
   }
 
-  function transition(session, role, noteId, data, { agent = false, autoClaim } = {}) {
+  function transition(session, role, noteId, data, { agent = false, autoClaim, claimPrincipal } = {}) {
     const current = session.notes.find(note => note.id === noteId);
     if (!current) throw new ReviewError(404, 'This review item could not be found.');
     const { status, version } = data;
@@ -577,6 +590,17 @@ function createStore(storage, credential = id) {
         contents.push(data.agentId);
       }
     }
+    let verification;
+    if (data.verification !== undefined) {
+      const value = data.verification;
+      if (!agent || status !== 'fixed' || !value || typeof value !== 'object' || Array.isArray(value) ||
+          !['passed', 'failed', 'not_run'].includes(value.outcome) || typeof value.summary !== 'string' ||
+          value.summary.trim().length > 500 || Object.keys(value).some(key => key !== 'outcome' && key !== 'summary')) {
+        throw new ReviewError(400, 'Provide an agent fix verification outcome and a summary of up to 500 characters.');
+      }
+      verification = { outcome: value.outcome, summary: value.summary.trim() };
+      contents.push(verification);
+    }
     op.hash = hash(JSON.stringify(contents));
     if (current.history.some(event => replay(event.operation, op, current))) return { note: current, replayed: true };
     if (version !== current.version) {
@@ -585,7 +609,10 @@ function createStore(storage, credential = id) {
     const canAutoClaim = !!autoClaim && status === 'fixed' && current.status === 'open';
     const claim = agent ? activeAiClaim(current) : undefined;
     if (agent) {
-      if (claim && claim.claimedBy !== data.agentId) throw new ReviewError(409, 'This note is already claimed by another agent.');
+      if (claim && (claim.claimedBy !== data.agentId ||
+          (current.aiClaimPrincipal !== undefined && current.aiClaimPrincipal !== claimPrincipal))) {
+        throw new ReviewError(409, 'This note is already claimed by another agent.');
+      }
       if (!claim && data.agentId !== undefined && !canAutoClaim) throw new ReviewError(409, 'This note has no active lease. Claim it again before submitting a fix.');
     }
     const requiredState = status === 'fixed' ? 'open' : 'fixed';
@@ -616,6 +643,7 @@ function createStore(storage, credential = id) {
     const event = { by: role, from: current.status, to: status, at: new Date(now).toISOString(), operation: op };
     if (after) event.snapshot = after.meta;
     if (agent) { event.summary = summary; event.agent = true; }
+    if (verification) event.verification = verification;
     if (claim) event.claim = claim;
     // Consume the implicit lease in the same write as the fix. Only its
     // audit record survives; a failed or replayed resolve never leaves a lease.
@@ -631,7 +659,7 @@ function createStore(storage, credential = id) {
       event.feedback = feedback;
       event.snapshotId = current.after?.id;
     }
-    const note = { ...current, aiClaim: undefined, status, version: version + 1, after: status === 'fixed' ? after?.meta : current.after,
+    const note = { ...current, aiClaim: undefined, aiClaimPrincipal: undefined, status, version: version + 1, after: status === 'fixed' ? after?.meta : current.after,
       history: [...current.history, event] };
     const next = { ...session, notes: session.notes.map(item => item === current ? note : item) };
     commit(next, after?.image);
@@ -656,7 +684,7 @@ function createStore(storage, credential = id) {
     return { note: queued, session: next };
   }
 
-  function updateAiClaim(session, noteId, action, data, { allowUnqueued = false } = {}) {
+  function updateAiClaim(session, noteId, action, data, { allowUnqueued = false, claimPrincipal } = {}) {
     const { agentId, ttlSeconds = defaultLeaseSeconds, force = false } = data ?? {};
     if (!validAgentId(agentId)) throw new ReviewError(400, 'Provide a valid agent ID.');
     if (action === 'claim' && (!Number.isInteger(ttlSeconds) || ttlSeconds < 1 || ttlSeconds > maxLeaseSeconds)) {
@@ -667,18 +695,20 @@ function createStore(storage, credential = id) {
     if (!note) throw new ReviewError(404, 'This review item could not be found.');
     const now = Date.now();
     const active = activeAiClaim(note, now);
+    const ownsLease = active?.claimedBy === agentId &&
+      (note.aiClaimPrincipal === undefined || note.aiClaimPrincipal === claimPrincipal);
     let claim;
     if (action === 'claim') {
       if (note.status !== 'open') throw new ReviewError(409, 'Only open notes can be claimed.');
       if (!allowUnqueued && !note.aiRequestedAt) throw new ReviewError(409, 'This open note is not queued for AI.');
-      if (active?.claimedBy === agentId) return { noteId, ...active };
+      if (ownsLease) return { noteId, ...active };
       if (active) throw new ReviewError(409, 'This note is already claimed by another agent.');
       claim = newAiClaim(agentId, now, ttlSeconds);
     } else {
       if (!active) return { noteId, released: false };
-      if (!force && active.claimedBy !== agentId) throw new ReviewError(409, 'This lease belongs to another agent.');
+      if (!force && !ownsLease) throw new ReviewError(409, 'This lease belongs to another agent.');
     }
-    const updated = { ...note, aiClaim: claim };
+    const updated = { ...note, aiClaim: claim, aiClaimPrincipal: claim ? claimPrincipal : undefined };
     commit({ ...session, notes: session.notes.map(item => item === note ? updated : item) });
     return claim ? { noteId, ...claim } : { noteId, released: true };
   }
