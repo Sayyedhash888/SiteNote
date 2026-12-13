@@ -60,6 +60,7 @@ The bridge accepts quoted paths, macOS shell escapes, `file://` URLs, and paths 
 ## Deploy on Cloudflare Workers
 
 - Run `npx wrangler deploy --dry-run` to check the bundle. Use `npm run deploy` from a Cloudflare-authenticated terminal when ready. Regenerate binding types with `npx wrangler types --include-runtime false` after binding changes.
+- CI uses the Wrangler version pinned by `package-lock.json` via `npm ci`. The six native rate-limit bindings require Wrangler 4.36 or later. Cloudflare's [binding documentation](https://developers.cloudflare.com/workers/runtime-apis/bindings/rate-limit/) does not list a Workers Paid requirement. A dry run checks the bundle and config, not an individual account's deploy entitlement or live throttling. Limits are approximate and per location.
 - The repository workflow runs tests and deploys on pushes to `master`. Configure `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` as GitHub Actions secrets. Scope the token to the target account and Workers deployment permissions. [Cloudflare GitHub Actions setup](https://developers.cloudflare.com/workers/ci-cd/external-cicd/github-actions/)
 - The Worker serves the frontend as assets. SQLite-backed Durable Objects own each room’s notes, snapshots, and WebSockets. Existing Express reviews stay with their original Node database.
 

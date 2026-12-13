@@ -378,6 +378,17 @@ async function main() {
     )) {
       headers['content-type'] = 'application/javascript; charset=utf-8';
       let source = rewriteModules(body.toString('utf8'), prefix);
+      if (url.pathname.endsWith('/@vite/client') && /\bconst wsToken\s*=/.test(source)) {
+        // Vite assembles update imports and CSS refresh URLs at run time.
+        // Static import rewriting cannot see them; keep the emitted base scoped.
+        source = source.replace(/^(\s*const base[ \t]*=[ \t]*)("(?:\\.|[^"\\])*")([ \t]*(?:\|\|[ \t]*"\/")?[ \t]*;)/m,
+          (line, declaration, literal, suffix) => {
+            try {
+              const scoped = localPreviewPath(JSON.parse(literal) || '/', local, local, prefix);
+              return scoped ? declaration + JSON.stringify(scoped) + suffix : line;
+            } catch { return line; }
+          });
+      }
       if (url.pathname.startsWith('/_next/static/chunks/')) {
         // Turbopack uses this path to match loaded scripts with the chunks it is waiting for.
         source = source.replace(/(\bconst CHUNK_BASE_PATH\s*=\s*["'])\/_next\/(?=["'])/, '$1' + prefix + '/_next/');
