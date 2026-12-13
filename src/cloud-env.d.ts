@@ -3,7 +3,10 @@ interface CloudCaptureEnv {
   BROWSER_WORKER_URL?: string;
   BROWSER_WORKER_TOKEN?: string;
 }
-interface Env extends CloudCaptureEnv {}
+interface SiteNoteOptionalEnv extends CloudCaptureEnv {
+  TEMPORARY_ROOM_TTL_SECONDS?: string;
+}
+interface Env extends SiteNoteOptionalEnv {}
 declare namespace Cloudflare {
-  interface Env extends CloudCaptureEnv {}
+  interface Env extends SiteNoteOptionalEnv {}
 }

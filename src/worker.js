@@ -8,6 +8,7 @@ import { creationInput } from '../review-input.js';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { NOTEBOOK_MCP_INSTRUCTIONS, registerNotebookTools } from '../notebook-mcp-tools.js';
 import { mcpHttp } from './mcp-http.js';
+import { enforceRateLimit } from './rate-limit.js';
 import { notebookLinks } from '../notebook-serializer.mjs';
 import { version } from '../package.json';
 import { workspaceDemo } from '../public/demo-books.mjs';
@@ -43,7 +44,7 @@ async function fetchMcp(request, env, url) {
     ...(origin === null ? {} : { 'Access-Control-Allow-Origin': origin }),
     'Access-Control-Allow-Methods': 'GET, POST, DELETE, OPTIONS',
     'Access-Control-Allow-Headers': 'Authorization, X-API-Key, Content-Type, Mcp-Session-Id, MCP-Protocol-Version, Last-Event-ID',
-    'Access-Control-Expose-Headers': 'Mcp-Session-Id, MCP-Protocol-Version, WWW-Authenticate',
+    'Access-Control-Expose-Headers': 'Mcp-Session-Id, MCP-Protocol-Version, WWW-Authenticate, Retry-After',
     Vary: 'Origin'
   };
   if (request.method === 'OPTIONS') return reply(null, 204, cors);
@@ -59,6 +60,15 @@ async function fetchMcp(request, env, url) {
     response = await fetchWorker(new Request(new Request(url, request), { headers }), env);
   } catch (error) {
     response = failure(error);
+  }
+  // MCP tooling can issue several protocol requests per successful tool call.
+  // Count failed credential probes, not ordinary traffic in an agent session.
+  if (response.status === 401) {
+    const limited = await enforceRateLimit(request, env, 'probe');
+    if (limited) {
+      await response.body?.cancel();
+      response = limited;
+    }
   }
   const responseHeaders = new Headers(response.headers);
   for (const [name, value] of Object.entries(cors)) {
@@ -78,6 +88,18 @@ async function fetchWorker(request, env) {
   const review = /^\/api\/session\/([^/]+)(?:\/|$)/.exec(path);
   const pathCredential = review?.[1];
   const reviewId = roomIdFromToken(pathCredential);
+  const widgetRoute = /^\/api\/widget\/([a-f0-9]{32})\/notes$/.exec(path);
+  const guestCapture = /^\/api\/rooms\/([a-f0-9]{32})\/capture$/.exec(path);
+  const probe = path === livePath || (request.method === 'GET' &&
+    (/^\/api\/session\/[^/]+\/?$/.test(path) || widgetRoute || path === '/api/auth/config' ||
+      /^\/api\/notebooks\/[a-f0-9]{32}\/(?:links|share-link)$/.test(path) || path === '/api/dev/bridge'));
+  const publicWrite = (request.method === 'POST' || request.method === 'DELETE') &&
+    (/^\/api\/session\/[^/]+\/notes(?:\/|$)/.test(path) || widgetRoute);
+  if (probe || publicWrite) {
+    const limited = await enforceRateLimit(request, env, publicWrite ? 'write' : 'probe',
+      { headers: widgetRoute ? widgetHeaders(request) : undefined });
+    if (limited) return limited;
+  }
   if (review && !reviewId) return notFound();
   // Validate the public Origin before the DO transport normalizes the URL.
   if (['POST', 'PATCH', 'PUT', 'DELETE'].includes(request.method) &&
@@ -95,6 +117,14 @@ async function fetchWorker(request, env) {
       await response.body?.cancel();
     }
   }) : null;
+  if ((request.method === 'POST' && ['/api/sessions', '/api/notebooks', '/api/notebooks/open-or-create'].includes(path)) ||
+      (request.method === 'POST' && (guestCapture || ['/api/capture', '/api/capture/mode'].includes(path)))) {
+    const key = auth.accountId && (auth.actorType === 'session' || auth.actorType === 'agent_token') ? auth.accountId : undefined;
+    const policy = ['/api/sessions', '/api/notebooks', '/api/notebooks/open-or-create'].includes(path) ?
+      (key ? 'createAccount' : 'create') : 'capture';
+    const limited = await enforceRateLimit(request, env, policy, { key });
+    if (limited) return limited;
+  }
   if (path === '/api/capture' || path === '/api/capture/mode') {
     if (request.method !== 'POST') return apiError(405, 'Use POST.');
     requireSameOrigin(request);
@@ -191,7 +221,7 @@ async function fetchWorker(request, env) {
     if (auth.registryHash) {
       const api = async (path, body, method = body ? 'POST' : 'GET') => {
         const headers = new Headers();
-        for (const header of ['Authorization', 'Cookie']) {
+        for (const header of ['Authorization', 'Cookie', 'CF-Connecting-IP']) {
           if (request.headers.has(header)) headers.set(header, request.headers.get(header));
         }
         if (body) headers.set('Content-Type', 'application/json');
@@ -243,7 +273,6 @@ async function fetchWorker(request, env) {
     return room(name).fetch(new Request(url, { method: 'POST', body: JSON.stringify(body) }));
   }
 
-  const widgetRoute = /^\/api\/widget\/([a-f0-9]{32})\/notes$/.exec(path);
   if (widgetRoute) {
     const headers = widgetHeaders(request);
     if (!headers) return apiError(403, 'Use the current widget invitation on the configured staging site.');
@@ -255,7 +284,6 @@ async function fetchWorker(request, env) {
       apiError(403, 'Use the current widget invitation on the configured staging site.', undefined, headers);
   }
 
-  const guestCapture = /^\/api\/rooms\/([a-f0-9]{32})\/capture$/.exec(path);
   if (guestCapture) {
     if (request.method !== 'POST') return apiError(405, 'Use POST.');
     requireSameOrigin(request);
@@ -285,6 +313,11 @@ async function fetchWorker(request, env) {
   if (reviewId) return forward(reviewId);
 
   const preview = /^\/(preview|relay)\/([^/]+)(?:\/|$)/.exec(path);
+  if (preview?.[1] === 'preview' && request.method !== 'OPTIONS') {
+    const limited = await enforceRateLimit(request, env, 'proxy', { headers: request.headers.get('Origin') === 'null' ?
+      { 'Access-Control-Allow-Origin': 'null', 'Access-Control-Allow-Credentials': 'true' } : undefined });
+    if (limited) return limited;
+  }
   if (preview && roomToken.test(preview[2])) {
     if (preview[1] === 'preview' && Number(request.headers.get('Content-Length')) > previewRequestLimit) {
       await request.body?.cancel();
