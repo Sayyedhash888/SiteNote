@@ -19,6 +19,16 @@ export { DeveloperRegistryDO } from './developer-registry.js';
 
 const notFound = () => apiError(404, 'This review link is invalid or is no longer available.');
 const javascript = { 'Content-Type': 'text/javascript; charset=utf-8' };
+const assetSuffix = /\.(?:[cm]?js|css|map|wasm|json|webmanifest|xml|txt|csv|pdf|zip|gz|br|woff2?|ttf|otf|eot|ico|svgz?|png|apng|jpe?g|gif|webp|avif|bmp|tiff?|mp[34]|webm|ogg|wav|m4[av]|mov|vtt|glb|gltf)\/*$/i;
+
+function acceptsMissingPage(request, pathname) {
+  const dest = request.headers.get('Sec-Fetch-Dest');
+  if (dest && !['document', 'iframe', 'frame', 'empty'].includes(dest)) return false;
+  if (!request.headers.get('Accept')?.toLowerCase().includes('text/html')) return false;
+  // Decode once for classification only. Never rewrite the routing or asset lookup path.
+  try { return !assetSuffix.test(decodeURIComponent(pathname)); }
+  catch { return false; }
+}
 const workerPath = url => url.pathname.replace(/^\/__(?:sitenote|scopeshield)_notebook(?=\/)/, '');
 
 async function fetchMcp(request, env, url) {
@@ -305,11 +315,9 @@ async function fetchWorker(request, env) {
     assetRequest.headers.delete('If-Modified-Since');
   }
   const asset = await env.ASSETS.fetch(assetRequest);
-  const extension = /\.([^./]+)\/?$/.exec(path)?.[1];
   if (asset.status === 404 && !reviewPage && ['GET', 'HEAD'].includes(request.method) &&
-      (!extension || /^html?$/i.test(extension)) &&
       !/^\/(?:api|preview|relay|live|__sitenote_notebook|__scopeshield_notebook)(?:\/|$)/.test(originalPath) &&
-      (request.headers.get('Accept') || '').includes('text/html')) {
+      acceptsMissingPage(request, path)) {
     // Static Assets canonicalizes /404.html to /404. Fetch the document itself,
     // without forwarding query or conditional headers from the missing URL.
     const page404 = await env.ASSETS.fetch(new Request(new URL('/404', url), { method: request.method }));

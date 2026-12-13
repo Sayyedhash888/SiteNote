@@ -161,7 +161,16 @@ const screenshots = (() => {
         return matches(frame.width, frame.height, current);
       };
       for (let attempt = 0; ; attempt++) {
-        bitmap = await grab();
+        try {
+          bitmap = await grab();
+        } catch (error) {
+          // Chromium can reject grabFrame without a reason on a cold track.
+          // Retry only that transient case within the original capture deadline.
+          if (error != null || expired || frameReady || attempt) throw error;
+          current();
+          await Promise.race([timeout, new Promise(resolve => requestAnimationFrame(resolve))]);
+          continue;
+        }
         current();
         if (cropSurface !== surface) {
           const { left, top, right, bottom } = surface.getBoundingClientRect();
@@ -189,10 +198,10 @@ const screenshots = (() => {
     } catch (error) {
       bitmap?.close();
       if (!stream) device.setCaptureHandleConfig({ permittedOrigins: [] });
-      if (['NotAllowedError', 'AbortError', 'InvalidStateError'].includes(error.name)) {
+      if (['NotAllowedError', 'AbortError', 'InvalidStateError'].includes(error?.name)) {
         throw Error('Choose this SiteNote tab when prompted, or add a screenshot.');
       }
-      throw error;
+      throw error ?? Error('The browser could not capture the preview. Try again.');
     } finally {
       clearTimeout(timer);
       if (player) {

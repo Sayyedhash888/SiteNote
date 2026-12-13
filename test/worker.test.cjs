@@ -31,6 +31,20 @@ test('unknown HTML navigation serves the custom 404 without changing API or asse
   const htmlDocument = await get('/missing-document.html');
   assert.equal(htmlDocument.status, 404);
   assert.match(await htmlDocument.text(), /\bdark stacks\b/);
+  for (const path of ['/route.v2', '/client.name/', '/product%2Ev3?file=book.js', '/missing%2Ehtml']) {
+    const page = await get(path);
+    assert.equal(page.status, 404, path);
+    assert.match(await page.text(), /\bdark stacks\b/, path);
+  }
+  for (const path of ['/gone%2Ejs', '/gone%2ecSs', '/missing.%6Djs/', '/font%2Ewoff2', '/cover.webp']) {
+    const asset = await get(path);
+    assert.equal(asset.status, 404, path);
+    assert.doesNotMatch(asset.headers.get('Content-Type') || '', /html/i, path);
+    assert.doesNotMatch(await asset.text(), /<html|dark stacks/i, path);
+  }
+  const image = await get('/cover.v2', { ...navigation, 'Sec-Fetch-Dest': 'image' });
+  assert.equal(image.status, 404);
+  assert.doesNotMatch(await image.text(), /<html|dark stacks/i);
 
   const head = await get(unknown, navigation, 'HEAD');
   assert.equal(head.status, 404);

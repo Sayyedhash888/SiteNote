@@ -31,6 +31,10 @@ Keep the developer URL private and use **Invite client → Copy client link** fo
 
 For an accurate comparison, return to the same scroll position and preview size before **Mark fixed**, check the displayed after image and confirm it. DOM-based capture omits private fields and nested frames; unsupported media or cross-origin resources can render differently.
 
+**Chrome on Windows and This Tab capture.** Keep the entire preview visible. Chrome may supply a clipped frame when the emulated viewport exceeds the tab. SiteNote rejects frames whose aspect ratio no longer matches the preview.
+
+Chrome 158 also showed a wheel hit-testing issue with an active `restrictTo()` track. A plain cross-origin iframe without SiteNote reproduced it at host scale 1 and emulated DPR 2. The 1070 × 628 CSS pixel frame captured correctly at 2140 × 1256. A wheel delta of 650 at iframe coordinates (25, 300) left scrollY at 0, while (25, 80) scrolled 650 pixels. Both positions worked at DPR 1 or after stopping the track. If scrolling stalls, stop tab sharing in Chrome, scroll the preview, then grant capture again if needed. SiteNote does not inject or replay wheel events into another origin.
+
 ### Run the local bridge
 
 1. Open **Show bridge setup** in the developer review. You can also use **Settings → Preview & Local Bridge**.

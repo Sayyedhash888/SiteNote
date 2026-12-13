@@ -5,7 +5,7 @@ const { runInNewContext } = require('node:vm');
 const source = readFileSync('public/capture.js', 'utf8') + '\nscreenshots;';
 const turn = () => new Promise(resolve => setImmediate(resolve));
 
-function harness({ callback = true, navigator = {}, softwareCrop = false, blankFirst = false } = {}) {
+function harness({ callback = true, navigator = {}, softwareCrop = false, blankFirst = false, failedReads = 0 } = {}) {
   const timers = new Map();
   let timerId = 0, handle, resolvePlay, presented;
   const actions = [];
@@ -34,7 +34,11 @@ function harness({ callback = true, navigator = {}, softwareCrop = false, blankF
     setTimeout(fn, ms) { timers.set(++timerId, { fn, ms }); return timerId; }, clearTimeout(id) { timers.delete(id); },
     CropTarget: softwareCrop ? undefined : { fromElement: () => ({}) },
     createImageBitmap: (_, x, y, width, height) => ({ width, height, close() {} }),
-    ImageCapture: class { grabFrame() { actions.push('read'); return { ...viewport, close() {} }; } }
+    ImageCapture: class { grabFrame() {
+      actions.push('read');
+      if (failedReads-- > 0) return Promise.reject();
+      return { ...viewport, close() {} };
+    } }
   });
   function fire(testDelay) {
     const entry = [...timers.entries()].find(([, { ms }]) => testDelay(ms));
@@ -50,6 +54,18 @@ function harness({ callback = true, navigator = {}, softwareCrop = false, blankF
 function drawable(video) {
   Object.assign(video, { readyState: 2, videoWidth: 300, videoHeight: 200 });
 }
+
+test('a reasonless cold frame rejection gets one bounded retry and a useful failure', async () => {
+  for (const failedReads of [1, 2]) {
+    const h = harness({ failedReads });
+    const result = h.grab();
+    await turn(); h.play(); await turn(); drawable(h.video); h.present();
+    if (failedReads === 1) (await result).close();
+    else await assert.rejects(result, /browser could not capture/);
+    assert.deepEqual(h.actions, ['permission', 'play', 'read', 'read', 'pause']);
+    assert.equal(h.timers.size, 0);
+  }
+});
 
 test('the first still waits for play and a delivered frame; subsequent stills reuse the permission and warm track', async () => {
   const h = harness();

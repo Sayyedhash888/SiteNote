@@ -141,7 +141,8 @@ class NotebookInteractionTests(unittest.TestCase):
         page = self.page
         page.goto(self.origin + "/?homeMode=classic")
         create = page.locator("#create-button")
-        for width, height in [(1350, 745), (1280, 640), (1024, 600), (768, 1024), (390, 844)]:
+        for width, height in [(1350, 745), (1280, 640), (1024, 600), (768, 1024),
+                              (390, 844), (419, 844), (420, 844), (421, 844), (480, 844)]:
             with self.subTest(width=width, height=height):
                 page.set_viewport_size({"width": width, "height": height})
                 self.assertTrue(page.evaluate("document.documentElement.scrollWidth === innerWidth"))
@@ -523,8 +524,15 @@ class NotebookInteractionTests(unittest.TestCase):
         more.click()
         expect(erase).to_be_in_viewport(ratio=1)
         desktop.keyboard.press("Escape")
-        desktop.set_viewport_size({"width": 320, "height": 250})
-        self.assertLess(dock.bounding_box()["height"], 140)
+        for width in (300, 310, 315, 320):
+            desktop.set_viewport_size({"width": width, "height": 250})
+            self.assertLess(dock.bounding_box()["height"], 140)
+            controls = dock.locator("button:visible").all()
+            self.assertGreaterEqual(len(controls), 10)
+            for control in controls:
+                expect(control).to_be_in_viewport(ratio=1)
+                bounds = control.bounding_box()
+                self.assertGreaterEqual(min(bounds["width"], bounds["height"]), 44)
         tools.get_by_role("button", name="Shapes").click()
         picker = tools.locator(".shape-picker")
         self.assertGreaterEqual(picker.bounding_box()["y"], 4)

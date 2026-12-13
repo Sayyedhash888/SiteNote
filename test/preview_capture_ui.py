@@ -192,6 +192,9 @@ class BrowserCapture(unittest.TestCase):
         cdp = phone.context.new_cdp_session(phone)
         for kind, points in (("touchStart", [(80, 150)]), ("touchMove", [(120, 185)]),
                              ("touchMove", [(175, 160)]), ("touchEnd", [])):
+            # End the stroke at rest so Chrome doesn't consume the next tap to stop a fling.
+            if kind == "touchEnd":
+                phone.wait_for_timeout(150)
             cdp.send("Input.dispatchTouchEvent", {"type": kind, "touchPoints": [
                 {"x": box["x"] + x, "y": box["y"] + y} for x, y in points]})
         expect(phone.locator("#client-batch")).to_have_attribute("data-phase", "MARKUP_DIRTY")
@@ -203,7 +206,7 @@ class BrowserCapture(unittest.TestCase):
             editor.fill("Change this card")
             editor.press("Enter")
         with phone.expect_response(lambda r: r.request.method == "POST" and r.url.endswith("/notes")) as saved:
-            phone.locator("#client-batch-share").click()
+            phone.locator("#client-batch-share").tap()
         self.assertTrue(saved.value.ok)
         note = saved.value.json()["note"]
         self.assertTrue(note["canvasComposited"])
@@ -259,6 +262,36 @@ class BrowserCapture(unittest.TestCase):
         self.addCleanup(stop)
         self.assertIn("Preview connected", bridge.stdout.readline())
         return page
+
+    def test_owner_mobile_repin_clears_notes_and_restores_comparison_on_escape(self):
+        for solo in (True, False):
+            with self.subTest(solo=solo):
+                self.local_bridge(solo)
+                page = self.new_page()
+                self.open(page, None)
+                note = self.mark_and_save(page, False, True)
+                page.locator("#toggle-notes").tap()
+                expect(page.locator("#client-notes-backdrop")).to_be_visible()
+                page.get_by_role("button", name="Locate pin").tap()
+                action = page.locator("#repin-note")
+                target = page.locator(".repin-overlay")
+                action.tap()
+                expect(target).to_be_focused()
+                expect(page.locator("#review-panel")).to_be_hidden()
+                page.keyboard.press("Escape")
+                expect(target).to_have_count(0)
+                expect(page.locator("#review-panel")).to_be_visible()
+                expect(action).to_be_focused()
+                action.tap()
+                expect(page.locator("#client-notes-backdrop")).to_be_hidden()
+                self.assertFalse(page.locator("#preview-wrap").evaluate("e => e.inert"))
+                with page.expect_response(lambda r: r.request.method == "POST" and
+                                          r.url.endswith("/" + note["id"] + "/repin")) as moved:
+                    target.tap(position={"x": 140, "y": 130})
+                self.assertTrue(moved.value.ok)
+                expect(target).to_have_count(0)
+                expect(page.locator("[data-live-pin]")).to_be_visible()
+                page.close()
 
     def verify(self, solo, local=False, mobile=True):
         if local:
