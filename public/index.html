@@ -89,10 +89,19 @@
     }
     .sn-book:nth-child(11) { transform: rotateY(-90deg); }
     #sn-boot.sn-rolling .sn-book:not(:nth-child(n+8):nth-child(-n+11)) .sn-cv { visibility: hidden; }
-    .sn-book > div {
+    .sn-book > :is(.sn-sp, .sn-cv) {
       position: absolute; top: 0; left: 0; height: 100%; box-sizing: border-box;
       display: grid; justify-items: center; align-content: space-between;
       border-radius: 3px; backface-visibility: hidden; overflow: hidden;
+    }
+    .sn-book.sn-paired > :is(.sn-sp, .sn-cv) { display: none; }
+    .sn-book > .b3d {
+      position: absolute; top: 0; left: 0;
+      width: var(--BW); height: var(--BH);
+      --BH: calc(var(--BW) * 1.327);
+      --D: calc(var(--BW) * .18);
+      transform: translate(-50%, -50%) rotateY(90deg) scale(var(--sn-size));
+      font-family: "Inter", "Segoe UI", system-ui, sans-serif;
     }
     .sn-sp {
       --stock: #E7E1D5;
@@ -247,9 +256,12 @@
     .sn-board .sn-cv { display: grid; justify-items: center; width: 100%; box-sizing: border-box; transform: none; }
     .sn-endpaper {
       transform: rotateY(180deg);
-      border: 3px solid #273660;
-      background: linear-gradient(90deg, #cad2e9 95%, #a1afd1);
-      box-shadow: inset 0 0 0 5px #9ba9cb, inset 0 0 0 6px #7484a9;
+      border: 3px solid #61594d;
+      background:
+        linear-gradient(90deg, transparent 87%, #49341924),
+        repeating-linear-gradient(45deg, #786a5010 0 1px, transparent 1px 5px),
+        #e9e1d2;
+      box-shadow: inset 0 0 0 5px #ded4c3, inset 0 0 0 6px #ac9f8a;
     }
     #sn-boot.sn-opening .sn-book:nth-child(11) .sn-cv { visibility: hidden; }
     .sn-caption {
@@ -257,7 +269,7 @@
       transform: translateX(-50%); text-align: center;
     }
     .sn-caption-mask { overflow: hidden; }
-    .sn-caption-mask p { margin: 0; font-size: 11px; font-weight: 750; letter-spacing: .13em; animation: sn-caption-in 340ms var(--sn-ease) both; }
+    .sn-caption-mask p { margin: 0; font-size: 11px; font-weight: 750; letter-spacing: .13em; animation: sn-caption-in 680ms var(--sn-ease) both; }
     @keyframes sn-caption-in { from { opacity: 0; transform: translateY(5px); } to { opacity: 1; transform: translateY(0); } }
     .sn-retry { margin: .75em 0 0; font-size: 13px; color: var(--sn-muted); }
     .sn-retry a { color: var(--sn-cobalt); }
@@ -508,14 +520,26 @@
       const phone = matchMedia('(max-width: 767px)');
       const reduced = matchMedia('(prefers-reduced-motion: reduce)');
       const retry = overlay.querySelector('.sn-retry');
-      const rollDuration = 260;
+      const rollDuration = 520;
       const sampleCount = 28;
-      let ready = false;
+      const maxIntroMs = 5000;
+      let signalReady, timeout;
+      const mounted = new Promise(resolve => { signalReady = resolve; });
+      const deadline = new Promise(resolve => { timeout = setTimeout(resolve, maxIntroMs); });
+      const sceneReady = mounted.then(() => new Promise(resolve => {
+        if (!document.body.classList.contains('orbit-active')) return resolve();
+        // Orbit normally waits for the reveal. Ask it for a stationary first frame.
+        addEventListener('sitenote:orbit-painted', () => {
+          if (!reduced.matches && overlay.animate) pairCovers();
+          requestAnimationFrame(resolve);
+        }, { once: true });
+        dispatchEvent(new Event('sitenote:matching'));
+      }));
       let geometry;
       let rolling = [];
       let rollingEdges = [];
       let settled = false;
-      let resumeOpening;
+      let drift;
       let opening = false;
       let openBook;
 
@@ -571,11 +595,55 @@
         const angle = Math.sign(u) * Math.min(1, Math.abs(u) / radius) * 26 * (1 - open) - 90 * open;
         const edgeFade = open <= .15 ? 1 : 1 - Math.min(1, (open - .15) / .75);
         return {
+          angle,
+          centerX: x * sc,
           transform: 'translate3d(' + x + 'px,' + y + 'px,' + z + 'px) rotateY(' + angle + 'deg)',
           depth: Math.round(3000 + z),
           spineShade: Math.min(.6, open * .55 + (1 - sc) * .32),
           edgeOpacity: edgeFade * edgeFade * (3 - 2 * edgeFade)
         };
+      }
+
+      // Use Orbit's own faces and spine on the shelf, including the actual
+      // cover grid and lettering. The centre book keeps its opening title page.
+      let pairs = [];
+      function pairCovers() {
+        const targets = [...document.querySelectorAll('#orbit-stage .book:not([hidden])')]
+          .filter(el => el.style.transform)
+          .map(el => ({ el, x: el.getBoundingClientRect().left }))
+          .sort((a, b) => a.x - b.x);
+        const width = targets[0]?.el.offsetWidth, height = targets[0]?.el.offsetHeight;
+        // Use the settled shelf coordinates even if Orbit loads during the roll.
+        // On phones the two ends of the shelf are outside the viewport.
+        const slots = books.filter((_, i) => i !== middle && (
+          Math.abs(i - middle) <= Math.ceil(targets.length / 2) ||
+          Math.abs(project(i, middle).centerX) < innerWidth / 2 - geometry.spine
+        ));
+        const sources = targets.map((_, i) => slots[Math.round(i * (slots.length - 1) / Math.max(1, targets.length - 1))]);
+        if (targets.length !== pairs.length ||
+            targets.some(({ el }, i) => pairs[i].el !== el || pairs[i].source !== sources[i])) {
+          for (const { source, model } of pairs) {
+            source.book.classList.remove('sn-paired');
+            model.remove();
+          }
+          pairs = [];
+          if (targets.length < 2 || !width || !height) return;
+          pairs = targets.map(({ el }, i) => {
+            const slot = i / (targets.length - 1);
+            const source = sources[i];
+            const model = el.querySelector('.b3d').cloneNode(true);
+            source.book.append(model);
+            source.book.classList.add('sn-paired');
+            return { el, slot, source, model, index: books.indexOf(source) };
+          });
+        }
+        for (const pair of pairs) {
+          const { model, index } = pair;
+          pair.width = width;
+          pair.height = height;
+          model.style.setProperty('--BW', width + 'px');
+          model.style.setProperty('--sn-size', geometry.height * heightFactors[index] / height);
+        }
       }
 
       function centerBooks() {
@@ -657,23 +725,71 @@
           dispatchEvent(new Event('sitenote:revealed'));
         }
 
+        function matchBooks() {
+          const stage = document.getElementById('orbit-stage');
+          if (!stage?.offsetWidth || !document.body.classList.contains('orbit-active')) return false;
+          // The deck may have resized or switched datasets during the turn.
+          dispatchEvent(new Event('sitenote:matching'));
+          pairCovers();
+          if (!pairs.length) return false;
+
+          // Read the shelf once. The live covers turn from edge-on to their
+          // first Orbit pose, then Orbit resumes from that same transform.
+          const poses = pairs.map(({ source }) => source.book.getBoundingClientRect());
+          const flights = pairs.map(({ el, slot, index, width, height }, i) => {
+            const r = poses[i];
+            const x = r.left - width / 2;
+            const y = r.top - height / 2;
+            const angle = 90 + project(index, middle).angle;
+            const start = 'translate3d(' + x + 'px,' + y + 'px,0px) rotateZ(0deg) rotateX(0deg) rotateY(' + angle + 'deg) scale(' + r.height / height + ')';
+            return el.animate([{ transform: start }, { transform: el.style.transform }], {
+              duration: 780, delay: 100 * Math.abs(2 * slot - 1),
+              easing: 'cubic-bezier(.45, 0, .16, 1)', fill: 'backwards'
+            });
+          });
+          const fade = [{ opacity: 0 }, { opacity: 1 }];
+          for (const el of stage.parentElement.querySelectorAll('.orbit-topbar, .orbit-hero, .orbit-bottom')) {
+            el.animate(fade, { delay: 470, duration: 390, fill: 'backwards' });
+          }
+          for (const shadow of stage.querySelectorAll('.bshadow:not([hidden])')) {
+            shadow.animate([{opacity: 0}, {opacity: shadow.style.opacity}], { delay: 420, duration: 340, fill: 'backwards' });
+          }
+          overlay.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 220, fill: 'forwards' });
+          app.classList.add('sn-reveal');
+          Promise.allSettled(flights.map(motion => motion.finished)).then(() => {
+            dispatchEvent(new Event('sitenote:revealing'));
+            finish();
+          });
+          return true;
+        }
+
         function handoff() {
           clearTimeout(timeout);
           retry.hidden = true;
+          if (drift) {
+            drift.pause();
+            openBook.animate([{ scale: '1.105', opacity: 0 }], {
+              duration: 155, easing: 'ease-out', fill: 'forwards'
+            });
+          }
+          if (!reduced.matches && overlay.animate && matchBooks()) return;
           app.classList.add('sn-reveal');
           dispatchEvent(new Event('sitenote:revealing'));
           if (reduced.matches || !overlay.animate) { finish(); return; }
           overlay.animate([{ opacity: 1 }, { opacity: 0 }], {
-            duration: 160, easing: 'cubic-bezier(.4, 0, .2, 1)', fill: 'both'
+            duration: 320, easing: 'cubic-bezier(.4, 0, .2, 1)', fill: 'both'
           }).finished.then(finish, finish);
         }
 
-        function handoffWhenReady() {
-          if (ready) handoff();
-          else resumeOpening = handoff;
+        function waitForHome(coverOpenDone) {
+          // Cap the animation, but never expose an unmounted application.
+          Promise.race([Promise.all([coverOpenDone, sceneReady]), deadline.then(() => {
+            showRetry();
+            return mounted;
+          })]).then(handoff);
         }
 
-        if (reduced.matches || !overlay.animate) { handoffWhenReady(); return; }
+        if (reduced.matches || !overlay.animate) { waitForHome(); return; }
 
         const cover = books[middle].cover;
         openBook = document.createElement('div');
@@ -691,12 +807,21 @@
         openBook.append(page, board);
         overlay.append(openBook);
         overlay.classList.add('sn-opening');
+        overlay.querySelector('.sn-caption-mask').animate([{ opacity: 1 }, { opacity: 0 }], {
+          duration: 280, easing: 'ease-out', fill: 'forwards'
+        });
         const turnTiming = {
-          duration: 320, easing: 'cubic-bezier(.38, 0, .2, 1)', fill: 'both'
+          duration: 1060, easing: 'cubic-bezier(.32, 0, .18, 1)', fill: 'both'
         };
         openBook.animate([{ transform: 'translateX(0)' }, { transform: 'translateX(48%)' }], turnTiming);
-        board.animate([{ transform: 'rotateY(0deg)' }, { transform: 'rotateY(-151deg)' }], turnTiming)
-          .finished.then(handoffWhenReady, handoffWhenReady);
+        const coverOpenDone = board.animate([
+          { transform: 'rotateY(0deg)' }, { transform: 'rotateY(-151deg)' }
+        ], turnTiming).finished.catch(() => {});
+        // Independent scale keeps the hinge moving through the tail of the turn.
+        drift = openBook.animate([{ scale: '1' }, { scale: '1.045' }], {
+          delay: 560, duration: maxIntroMs - rollDuration - 560, easing: 'cubic-bezier(.2,.55,.5,1)', fill: 'both'
+        });
+        waitForHome(coverOpenDone);
       }
 
       function resize() {
@@ -709,15 +834,11 @@
           settleBooks();
         } else rollBooks(elapsed);
       }
-      function showRetry() { retry.hidden = false; }
-      function signalReady() {
-        if (ready) return;
-        ready = true;
-        resumeOpening?.();
-        resumeOpening = undefined;
+      function showRetry() {
+        drift?.pause();
+        retry.hidden = false;
       }
 
-      const timeout = setTimeout(showRetry, 12000);
       window.__sitenoteReady = signalReady;
       addEventListener('sitenote:ready', signalReady);
       addEventListener('sitenote:boot-error', showRetry);

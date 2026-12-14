@@ -1158,7 +1158,7 @@ export function initOrbitHero({
       const position = `${hb.p.x.toFixed(1)}px ${(hb.p.y - (BH * hb.p.s) / 2 - 12).toFixed(1)}px`;
       if (lastTooltipPosition !== position) tooltip.style.translate = lastTooltipPosition = position;
     }
-    if (moving) rafId = requestAnimationFrame(tick);
+    if (moving && !awaitingReveal) rafId = requestAnimationFrame(tick);
   }
 
   function closeSearchResults() {
@@ -1572,7 +1572,17 @@ export function initOrbitHero({
   syncAccountUi();
   measure();
 
+  // Paint the exact landing poses once, before the intro releases the orbit.
+  function prepareMatch() {
+    if (!awaitingReveal) return;
+    tick(performance.now());
+    if (stage.offsetWidth && !stageNeedsLayout && depthOrder.length) {
+      dispatchEvent(new Event('sitenote:orbit-painted'));
+    }
+  }
+
   function startDuringReveal() {
+    window.removeEventListener('sitenote:matching', prepareMatch);
     awaitingReveal = false;
     wake();
   }
@@ -1590,6 +1600,7 @@ export function initOrbitHero({
         if (boot) {
           awaitingReveal = true;
           stage.classList.add('orbit-stage-awaiting-page');
+          window.addEventListener('sitenote:matching', prepareMatch);
           window.addEventListener('sitenote:revealing', startDuringReveal, { once: true });
         } else wake();
       }
@@ -1601,6 +1612,7 @@ export function initOrbitHero({
       finishOrbitPointer(activePointerId, true);
       cancelAnimationFrame(rafId);
       rafId = 0;
+      window.removeEventListener('sitenote:matching', prepareMatch);
       window.removeEventListener('sitenote:revealing', startDuringReveal);
       stage.classList.remove('orbit-stage-awaiting-page');
       clearTimeout(focusTimer);
