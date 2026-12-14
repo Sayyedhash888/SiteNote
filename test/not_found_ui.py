@@ -11,7 +11,7 @@ from playwright.sync_api import expect, sync_playwright
 # Measure the scene Chromium actually rendered, including animated mesh transforms.
 # No application debug API, synthetic canvas hit or screenshot colour assumptions.
 MEASURE = """async frames => {
-  const { Scene, Vector3 } = await import('/vendor/three-r160.mjs');
+  const { Scene, Vector3, Frustum, Matrix4 } = await import('/vendor/three-r160.mjs');
   const original = Scene.prototype.onAfterRender;
   const canvas = document.querySelector('#nf-canvas');
   const ext = {left: Infinity, right: -Infinity, top: Infinity, bottom: -Infinity};
@@ -38,9 +38,21 @@ MEASURE = """async frames => {
       if (--frames > 0) return;
       clearTimeout(timeout);
       Scene.prototype.onAfterRender = original;
+      const frustum = new Frustum().setFromProjectionMatrix(
+        new Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
+      const visible = books.filter(book => frustum.intersectsObject(book)).length;
+      const triangles = books.reduce((sum, book) => sum + book.geometry.index.count / 3, 0);
       const frontBook = books.find(o => o.userData.bookIndex === 0);
+      // Check the resting crop separately from the moving wave and initial entrance.
+      const corner = (x, y) => {
+        v.set(x, y, .1).applyAxisAngle(new Vector3(0, 1, 0), frontBook.rotation.y);
+        v.add(new Vector3(frontBook.position.x, -1.12, .9)).project(camera);
+        return [r.left + (1 + v.x) * r.width / 2, r.top + (1 - v.y) * r.height / 2];
+      };
+      const restingCorner = corner(.5, -.75), titleEnd = corner(.4, -.42);
       v.set(0, 0, .1).applyMatrix4(frontBook.matrixWorld).project(camera);
-      resolve({ ...ext, count: books.length, draws: renderer.info.render.calls, triangles: renderer.info.render.triangles,
+      resolve({ ...ext, count: books.length, visible, triangles, draws: renderer.info.render.calls,
+        rendered: renderer.info.render.triangles, restingCorner, titleEnd,
         front: [r.left + (1 + v.x) * r.width / 2, r.top + (1 - v.y) * r.height / 2],
         stage: r.toJSON(), sub: document.querySelector('.nf-sub').getBoundingClientRect().toJSON(),
         title: document.querySelector('.nf-wordmark').getBoundingClientRect().toJSON() });
@@ -70,16 +82,19 @@ class MissingPageLayout(unittest.TestCase):
     def check_frame(self, page, width, height):
         m = page.evaluate(MEASURE, 5)
         self.assertEqual(m["count"], 32)
-        self.assertEqual(m["triangles"], 32 * 12)  # Every original box face, including edges, still renders.
+        self.assertEqual(m["triangles"], 32 * 12)
+        self.assertEqual(m["rendered"], m["visible"] * 12)
+        self.assertEqual(m["draws"], m["visible"] * 3)
         self.assertLessEqual(m["draws"], 32 * 3)
         self.assertLessEqual(m["title"]["bottom"], m["sub"]["top"])
         self.assertGreaterEqual(m["stage"]["top"], m["sub"]["bottom"] + 6)
-        self.assertGreaterEqual(m["left"], 3)
-        self.assertLessEqual(m["right"], width - 3)
+        self.assertLess(m["left"], -3)
+        self.assertGreater(m["restingCorner"][0], width + 3)
         self.assertGreaterEqual(m["top"], m["stage"]["top"] + 3)
-        self.assertLessEqual(m["bottom"], height - 3)
-        # A postage-stamp shelf also "fits" but loses its bold, legible covers.
-        self.assertGreater(m["right"] - m["left"], width * (.78 if width < height else .59))
+        self.assertGreaterEqual(m["restingCorner"][1], height)
+        self.assertLess(m["restingCorner"][1], height + m["stage"]["height"] * .06)
+        self.assertLess(m["titleEnd"][0], width)
+        self.assertLess(m["titleEnd"][1], height - m["stage"]["height"] * .06)
         return m["front"]
 
     def test_zoom_phone_rotation_and_book_reader(self):
