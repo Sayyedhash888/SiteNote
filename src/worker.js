@@ -317,7 +317,11 @@ async function fetchWorker(request, env) {
   if (reviewId) return forward(reviewId);
 
   const preview = /^\/(preview|relay)\/([^/]+)(?:\/|$)/.exec(path);
-  if (preview?.[1] === 'preview' && request.method !== 'OPTIONS') {
+  // OPTIONS can reach the upstream app too. Only the relay's opaque-origin
+  // CORS preflight is answered locally.
+  const previewPreflight = request.method === 'OPTIONS' && request.headers.get('Origin') === 'null' &&
+    request.headers.has('Access-Control-Request-Method');
+  if (preview?.[1] === 'preview' && !previewPreflight) {
     const limited = await enforceRateLimit(request, env, 'proxy', { headers: request.headers.get('Origin') === 'null' ?
       { 'Access-Control-Allow-Origin': 'null', 'Access-Control-Allow-Credentials': 'true' } : undefined });
     if (limited) return limited;

@@ -9,7 +9,7 @@
   "scripts": {
     "build": "tsc --noEmit --allowJs --skipLibCheck --module esnext --moduleResolution bundler --target es2022 src/cloud-env.d.ts src/cloud-capture.mjs public/cloud.js && wrangler deploy --dry-run",
     "start": "node server.js",
-    "test": "node --test test/*.test.cjs",
+    "test": "node --test --test-concurrency=3 test/*.test.cjs",
     "mcp": "node mcp-server.js",
     "seed:clerk": "node scripts/seed-clerk.cjs",
     "deploy": "wrangler deploy",
