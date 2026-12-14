@@ -338,13 +338,13 @@ function createBookCoverTexture(volume, pal, variantIdx) {
     }
   }
 
-  // Title typography
+  // Only the front volume has its entire cover exposed.
   ctx.fillStyle = pal.ink;
   ctx.font = '700 48px "Inter Tight", Inter, sans-serif';
-  const lines = wrapTextLines(ctx, volume.title, w - 96, 3);
+  const lines = wrapTextLines(ctx, volume.title, variantIdx ? 246 : w - 96, 3);
   const startY = 468;
   lines.forEach((ln, idx) => {
-    ctx.fillText(ln, 48, startY + idx * 54);
+    ctx.fillText(ln, 48, startY + idx * 54, variantIdx ? 152 : w - 96);
   });
 
   // Footer rule
@@ -607,11 +607,7 @@ function init404Scene() {
   const ambientLight = new THREE.AmbientLight(0xffffff, 0.12);
   scene.add(ambientLight);
 
-  const camera = new THREE.PerspectiveCamera(35, 1, 0.1, 100);
-  const nearEye = new THREE.Vector3(3.6, 2.15, 7.4), wideEye = new THREE.Vector3(-3.6, 1.2, 23);
-  const nearAim = new THREE.Vector3(-1.4, .05, -.6), wideAim = new THREE.Vector3(-5.8, -1, -1.9);
-  const aim = new THREE.Vector3();
-
+  const camera = new THREE.PerspectiveCamera(19.5, 1, 0.1, 100);
   const ENTRY_Y = -3;
   const MAX_LIFT = 0.78;
   const BOOK_COUNT = 32;
@@ -664,49 +660,53 @@ function init404Scene() {
     });
   }
 
-  // The text owns its space. Compose the complete animated shelf into the remaining
-  // canvas, retaining perspective rather than cropping the row at a fixed FOV.
-  let stage;
+  let stage, sweepStart, sweepEnd;
   function frameStacks() {
     stage = canvas.getBoundingClientRect();
     const { width: w, height: h } = stage;
     if (!w || !h) return;
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     renderer.setSize(w, h, false);
-    camera.zoom = 1;
+
+    // Start from the original close view and pull back for wide stages.
+    const wide = THREE.MathUtils.smoothstep(w / h, 1, 3);
+    camera.position.set(2.7 - wide * 2.2, .65, 8.6 + wide * 8.6);
+    camera.lookAt(-1.4 - wide * 3, .05, -.6);
+    camera.updateMatrixWorld();
     camera.clearViewOffset();
     camera.aspect = w / h;
-    // Present the stack more broadside in a wide, shallow stage. Simply zooming
-    // out from the phone's steep, close viewpoint makes its covers postage stamps.
-    const panorama = THREE.MathUtils.clamp((camera.aspect - 1) / 2, 0, 1);
-    camera.position.lerpVectors(nearEye, wideEye, panorama);
-    camera.lookAt(aim.lerpVectors(nearAim, wideAim, panorama));
+    camera.zoom = 1;
     camera.updateProjectionMatrix();
-    camera.updateMatrixWorld();
-    const bounds = new THREE.Box2();
-    const p = new THREE.Vector3();
-    // The 32 centres are collinear; the endpoints bound every book in between.
-    // These half-extents enclose the rotated 1 × 1.5 × .2 box and the spring tilt.
-    for (const book of [books[0], books[books.length - 1]]) {
-      for (const y of [ENTRY_Y, book.baseY + MAX_LIFT + .14]) {
-        const z = book.baseZ + Math.max(0, y - book.baseY) * .35;
-        for (const dx of [-.52, .52]) for (const dy of [-.79, .79]) for (const dz of [-.36, .36]) {
-          p.set(book.baseX + dx, y + dy, z + dz).project(camera);
-          bounds.expandByPoint(p);
-        }
-      }
-    }
-    const span = bounds.getSize(new THREE.Vector2());
-    const center = bounds.getCenter(new THREE.Vector2());
-    const pad = Math.min(24, Math.min(w, h) * .04);
-    camera.zoom = Math.min((2 - 4 * pad / w) / span.x, (2 - 4 * pad / h) / span.y);
-    camera.setViewOffset(w, h, center.x * camera.zoom * w / 2, -center.y * camera.zoom * h / 2, w, h);
+
+    // Pin the nearest cover just past the right and bottom edges.
+    const front = books[0];
+    const p = new THREE.Vector3(front.baseX, front.baseY + .75, front.baseZ).project(camera);
+    const top = p.y;
+    p.set(front.baseX, front.baseY - .75, front.baseZ).project(camera);
+    const coverHeight = Math.max(.5 + wide * .18, .145 * w / h);
+    camera.zoom = 2 * coverHeight / (top - p.y);
+    camera.updateProjectionMatrix();
+    p.set(.44, -.7, .1).applyQuaternion(front.mesh.quaternion)
+      .add(new THREE.Vector3(front.baseX, front.baseY, front.baseZ)).project(camera);
+    camera.setViewOffset(w, h, (p.x - 1) * w / 2, (-1 - p.y) * h / 2, w, h);
+
+    sweepStart = books.length - 1;
+    sweepEnd = 0;
     // The sweep's influence is measured from each book's resting position,
     // not its animated pose. Those screen points change only with the camera.
     for (const book of books) {
       p.set(book.baseX, book.baseY + 0.1, book.baseZ).project(camera);
       book.sx = (p.x * 0.5 + 0.5) * w;
       book.sy = (-p.y * 0.5 + 0.5) * h;
+      if (book.sx >= 0 && book.sx <= w) {
+        sweepStart = Math.min(sweepStart, book.i);
+        sweepEnd = Math.max(sweepEnd, book.i);
+      }
+      // Reserve headroom for spring overshoot above each raised cover.
+      p.set(book.baseX, book.baseY + .75, book.baseZ).project(camera);
+      const top = p.y;
+      p.set(book.baseX, book.baseY + .75 + MAX_LIFT, book.baseZ + MAX_LIFT * .35).project(camera);
+      book.maxLift = MAX_LIFT * THREE.MathUtils.clamp((.84 - top) / (p.y - top), 0, 1);
     }
   }
   frameStacks();
@@ -753,7 +753,6 @@ function init404Scene() {
 
   const K = 70;
   const C = 12.5;
-  const projVec = new THREE.Vector3();
   const startNow = performance.now();
   let lastNow = startNow;
 
@@ -764,21 +763,19 @@ function init404Scene() {
     const t = (now - startNow) / 1000;
     const w = stage.width;
     const h = stage.height;
-    const spread = Math.max(w, h) * 0.085;
+    const spread = Math.max(w * .125, stage.bottom * .085);
     const spreadSq = spread * spread;
 
-    // Active pointer or automatic idle/coarse sweep between book 29 and book 1
+    // Active pointer or automatic idle/coarse sweep across the visible covers
     let activeX = ptrX;
     let activeY = ptrY;
     const idleSec = (now - lastMoveTime) / 1000;
     if (!readerOpen && (coarsePointer || !pointerMoved || idleSec > 4)) {
       const u = (Math.sin(t * 0.45) + 1) / 2;
-      const sweepIdx = 1 + u * (29 - 1);
-      const sx = 1.55 + sweepIdx * -0.5;
-      const sz = 0.9 + sweepIdx * -0.2;
-      projVec.set(sx, -1.12 + 0.1, sz).project(camera);
-      activeX = (projVec.x * 0.5 + 0.5) * w;
-      activeY = (-projVec.y * 0.5 + 0.5) * h;
+      const sweepIdx = THREE.MathUtils.lerp(Math.max(1, sweepStart), sweepEnd, u);
+      const first = books[Math.floor(sweepIdx)], next = books[Math.ceil(sweepIdx)];
+      activeX = THREE.MathUtils.lerp(first.sx, next.sx, sweepIdx - first.i);
+      activeY = THREE.MathUtils.lerp(first.sy, next.sy, sweepIdx - first.i);
     }
 
     const subDt = dt / 4;
@@ -793,7 +790,7 @@ function init404Scene() {
         const dx = b.sx - activeX;
         const dy = (b.sy - activeY) * 0.55;
         const influence = Math.exp(-(dx * dx + dy * dy) / spreadSq);
-        lift = MAX_LIFT * influence;
+        lift = b.maxLift * influence;
       }
 
       const targetY = b.released ? b.baseY + lift : ENTRY_Y;
