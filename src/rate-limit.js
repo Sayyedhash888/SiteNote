@@ -30,9 +30,14 @@ export async function enforceRateLimit(request, env, policy, { key, headers } = 
   // Plain local requests do not have Cloudflare ingress identity. They must not
   // all consume one shared fallback bucket. Hosted ingress provides the header.
   if (!bucket) return null;
-  const binding = env[name];
-  if (!binding) return apiError(503, 'Request limiting is temporarily unavailable.', undefined, headers);
-  if ((await binding.limit({ key: bucket })).success) return null;
+  const unavailable = () => apiError(503, 'Request limiting is temporarily unavailable.', undefined, headers);
+  try {
+    const success = (await env[name]?.limit({ key: bucket }))?.success;
+    if (success === true) return null;
+    if (success !== false) return unavailable();
+  } catch {
+    return unavailable();
+  }
   const responseHeaders = new Headers(headers);
   if (responseHeaders.has('Access-Control-Allow-Origin')) {
     responseHeaders.append('Access-Control-Expose-Headers', 'Retry-After');

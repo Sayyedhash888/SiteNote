@@ -55,6 +55,16 @@ test('edge limiting isolates policy and source keys, and ignores forwarded heade
   now = 60_000;
   assert.equal(await enforceRateLimit(ip, env, 'create'), null);
   assert.equal((await enforceRateLimit(ip, {}, 'create')).status, 503);
+  for (const binding of [{}, { limit() { throw Error('private'); } },
+    { async limit() { throw Error('private'); } },
+    ...[null, undefined, {}, { success: 'false' }, { success: 1 }].map(result => ({ limit: () => result }))]) {
+    const response = await enforceRateLimit(ip, { ROOM_CREATE_LIMITER: binding }, 'create',
+      { headers: { 'Access-Control-Allow-Origin': 'null' } });
+    assert.equal(response.status, 503);
+    assert.equal(response.headers.get('Access-Control-Allow-Origin'), 'null');
+    assert.equal(response.headers.has('Retry-After'), false);
+    assert.doesNotMatch(await response.text(), /private/);
+  }
 });
 
 test('real Worker rate bindings return scoped 429 before routing and preserve normal traffic and CORS', { timeout: 30000 }, async t => {
@@ -113,6 +123,7 @@ test('real Worker rate bindings return scoped 429 before routing and preserve no
   await status(proxy(), 404);
   await status(proxy(), 404);
   await assertLimited(await proxy(), 'null');
+  await assertLimited(await request('/preview/not-a-link/image.png', { method: 'OPTIONS' }));
 
   // An unauthenticated capture stays entirely local. No renderer is configured.
   const capture = () => request('/api/capture', { body: { url: 'https://example.com/' } });
