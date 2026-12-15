@@ -236,6 +236,7 @@ class WorkspaceTests(unittest.TestCase):
               async load() { this.loaded = true; }
               addListener() { return () => {}; }
               mountSignIn(host, { signUpUrl }) {
+                host.classList.add('account-clerk');
                 const link = document.createElement('a');
                 link.href = signUpUrl;
                 link.textContent = 'Sign up';
@@ -254,6 +255,17 @@ class WorkspaceTests(unittest.TestCase):
         form = dialog.locator("#ob-clerk-host")
         expect(form.get_by_role("link", name="Sign up")).to_be_visible()
         expect(self.page.locator("#account-screen")).to_be_hidden()
+        self.page.emulate_media(reduced_motion="reduce")
+        book = dialog.locator(".ob-book.is-open")
+        for width, height in ((1440, 900), (390, 844)):
+            self.page.set_viewport_size({"width": width, "height": height})
+            initial = book.bounding_box()
+            for button, step in (("ob-guest-skip", 2), ("ob-p2-next", 3),
+                                 ("ob-p3-back", 2), ("ob-p2-back", 1)):
+                dialog.locator("#" + button).tap()
+                expect(dialog.locator('.ob-sheet[data-pos="front"]')).to_have_attribute("data-page", str(step))
+                self.assertEqual(book.bounding_box(), initial, (width, step))
+        self.page.emulate_media(reduced_motion="no-preference")
         form.get_by_role("link", name="Sign up").tap()
         expect(self.page).to_have_url(self.origin + "/?auth=signup")
         expect(form.get_by_role("link", name="Sign in")).to_be_visible()
