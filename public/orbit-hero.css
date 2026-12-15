@@ -1629,6 +1629,57 @@ body.orbit-onboarding .orbit-bottom {
   min-height: 0;
 }
 
+/* Clerk mounts its root on the host itself and supplies a fixed card width. */
+.ob-book:has(.ob-sheet[data-pos="front"] #ob-clerk-host.account-clerk) {
+  width: min(480px, 44vw);
+  height: min(var(--auth-height, 708px), 100svh - 64px);
+}
+
+.ob-book:has(#ob-clerk-host.cl-signUp-root) {
+  --auth-height: 780px;
+}
+
+@media (min-width: 760px) {
+  .ob-book.is-open:has(.ob-sheet[data-pos="front"] #ob-clerk-host.account-clerk) {
+    transform: translateX(50%);
+  }
+}
+
+.ob-face-front:has(#ob-clerk-host.account-clerk) {
+  gap: 8px;
+  padding: 18px 24px;
+}
+
+.ob-face-front:has(#ob-clerk-host.account-clerk) :is(.ob-title, .ob-status-line:empty) {
+  display: none;
+}
+
+#ob-clerk-host.account-clerk,
+#ob-clerk-host .account-clerk-frame {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  flex-shrink: 0;
+}
+
+#ob-clerk-host .account-clerk-card {
+  gap: 18px;
+  padding: 20px clamp(16px, 2vw, 28px);
+}
+
+#ob-clerk-host.account-clerk {
+  margin-block: auto;
+}
+
+#ob-clerk-host.cl-signUp-root .account-clerk-card {
+  padding-block: 14px;
+  gap: 12px;
+}
+
+#ob-clerk-host.cl-signUp-root :is(.cl-main, .cl-form, .cl-form :has(> .cl-formFieldRow)) {
+  row-gap: 12px;
+}
+
 .ob-auth-fallback {
   display: flex;
   flex-wrap: wrap;
@@ -2046,6 +2097,19 @@ body.orbit-onboarding .orbit-bottom {
 }
 
 @media (max-width: 759px) {
+  .ob-stage:has(#ob-clerk-host.account-clerk) {
+    padding: 72px 12px 12px;
+  }
+
+  .ob-book:has(.ob-sheet[data-pos="front"] #ob-clerk-host.account-clerk) {
+    width: min(410px, 100vw - 24px);
+    height: min(var(--auth-height, 708px), 100svh - 84px);
+  }
+
+  .ob-face-front:has(#ob-clerk-host.account-clerk) {
+    padding: 14px;
+  }
+
   .ob-book {
     width: min(92vw, 410px);
     height: min(80svh, 580px);
