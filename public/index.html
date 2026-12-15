@@ -27,17 +27,12 @@
       --sn-ease: cubic-bezier(.2, .8, .2, 1);
       --H: min(44vh, 30vw);
       --cy: 46%;
-      --spine: calc(var(--H) * 142 / 840);
-      --cover: calc(var(--H) * 474 / 900);
+      --cover: min(39vw, calc(var(--H) * .70));
       position: fixed; inset: 0; z-index: 2147483646; isolation: isolate;
       overflow: hidden; background: var(--sn-paper); color: var(--sn-ink);
       font: 14px/1.4 system-ui, sans-serif;
     }
     @media (max-width: 767px) { #sn-boot { --H: min(62vw, 38svh); } }
-    .sn-grain {
-      position: absolute; inset: 0; pointer-events: none; z-index: 0;
-      background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='144' height='144'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='.15'/%3E%3C/svg%3E");
-    }
     .sn-backdrop {
       position: absolute; inset: 0; pointer-events: none; overflow: hidden; z-index: 0;
       background-image:
@@ -73,168 +68,34 @@
     }
     .sn-symbols { position: absolute; width: 0; height: 0; }
     .sn-floor {
-      position: absolute; left: 50%; top: calc(var(--cy) + var(--H) * .47);
-      width: min(94vw, calc(var(--H) * 4.4)); height: calc(var(--H) * .24);
+      position: absolute; left: 50%; top: calc(var(--cy) + var(--H) * .5);
+      width: min(94vw, calc(var(--H) * 4.4)); height: calc(var(--H) * .13);
       transform: translate(-50%, -50%);
       background: radial-gradient(ellipse, rgba(40,32,20,.26), transparent 69%);
     }
-    .sn-stage {
-      position: absolute; inset: 0; perspective: 1400px; perspective-origin: 50% var(--cy);
-    }
-    .sn-book {
-      position: absolute; left: 50%; top: var(--cy);
-      height: calc(var(--H) * var(--bh, 1));
-      --book-spine: calc(var(--spine) * var(--bw, 1));
-      transform-style: preserve-3d;
-    }
-    .sn-book:nth-child(11) { transform: rotateY(-90deg); }
-    #sn-boot.sn-rolling .sn-book:not(:nth-child(n+8):nth-child(-n+11)) .sn-cv { visibility: hidden; }
-    .sn-book > :is(.sn-sp, .sn-cv) {
-      position: absolute; top: 0; left: 0; height: 100%; box-sizing: border-box;
-      display: grid; justify-items: center; align-content: space-between;
-      border-radius: 3px; backface-visibility: hidden; overflow: hidden;
-    }
-    .sn-book.sn-paired > :is(.sn-sp, .sn-cv) { display: none; }
-    .sn-book > .b3d {
+    .sn-stage { position: absolute; inset: 0; perspective: 1900px; }
+    #sn-boot.sn-flying { background: transparent; }
+    .sn-flying .sn-stage, .sn-flying .sn-floor { visibility: hidden; }
+    .sn-paired {
       position: absolute; top: 0; left: 0;
-      width: var(--BW); height: var(--BH);
-      --BH: calc(var(--BW) * 1.327);
-      --D: calc(var(--BW) * .18);
-      transform: translate(-50%, -50%) rotateY(90deg) scale(var(--sn-size));
+      width: var(--BW); height: var(--BH); --D: calc(var(--BW) * .18);
+      transform-style: preserve-3d; font-family: "Inter", "Segoe UI", system-ui, sans-serif;
+    }
+    .sn-paired::before {
+      content: ""; position: absolute; left: -6%; width: 112%; bottom: -4%; height: 8%;
+      background: radial-gradient(ellipse, #29190755, transparent 70%);
+    }
+    .sn-board .front-face {
+      --BW: var(--cover);
       font-family: "Inter", "Segoe UI", system-ui, sans-serif;
+      box-shadow: inset 0 0 0 1px #14141424, 2px 5px 12px #28201426;
     }
-    .sn-sp {
-      --stock: #E7E1D5;
-      --sp-ink: #1B1E26;
-      --sp-border: rgba(27, 30, 38, 0.24);
-      --sp-shadow: 0 1px 0 rgba(255, 255, 255, 0.5);
-      width: var(--book-spine);
-      transform: translate(-50%, -50%) translateZ(calc(var(--cover) / 2));
-      grid-template-rows: auto auto 1fr auto auto; align-items: center; gap: calc(var(--H) * .018);
-      padding: calc(var(--H) * .036) 0;
-      color: var(--sp-ink);
-      border: 1px solid var(--sp-border);
-      box-shadow: inset 1px 0 0 rgba(255,255,255,0.26), inset 0 2px 3px rgba(255,255,255,0.25), inset 0 -2px 4px rgba(0,0,0,0.22);
-      background:
-        linear-gradient(90deg, rgba(255,255,255,0.22) 0%, rgba(255,255,255,0.06) 14%, rgba(0,0,0,0) 42%, rgba(0,0,0,0.18) 86%, rgba(0,0,0,0.34) 100%),
-        var(--stock);
-    }
-    .sn-sp::before {
-      content: ""; position: absolute; inset: 0; pointer-events: none; z-index: 2;
-      opacity: 0.14; mix-blend-mode: multiply;
-      background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='96' height='96'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.95' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Cpattern id='p' width='4' height='4' patternUnits='userSpaceOnUse'%3E%3Cpath d='M0 1h4M1 0v4' stroke='%23000' stroke-width='.5' opacity='.22'/%3E%3C/pattern%3E%3Crect width='96' height='96' filter='url(%23n)' opacity='.7'/%3E%3Crect width='96' height='96' fill='url(%23p)'/%3E%3C/svg%3E");
-    }
-    .sn-sp::after {
-      content: ""; position: absolute; inset: 0; pointer-events: none; z-index: 3;
-      background: rgb(0 0 0 / var(--shade, 0));
-    }
-    .sn-sp > * { position: relative; z-index: 1; }
-    .sn-t-cream .sn-sp { --stock: #E7E1D5; --sp-ink: #1B1E26; --sp-border: rgba(27,30,38,0.24); --sp-shadow: 0 1px 0 rgba(255,255,255,0.5); }
-    .sn-t-cobalt .sn-sp { --stock: #1F3FB0; --sp-ink: #ECE8E0; --sp-border: rgba(12,24,68,0.45); --sp-shadow: 0 1px 0 rgba(255,255,255,0.15); }
-    .sn-t-charcoal .sn-sp { --stock: #22262F; --sp-ink: #E4DFD3; --sp-border: rgba(10,12,18,0.52); --sp-shadow: 0 1px 0 rgba(255,255,255,0.15); }
-    .sn-t-slate .sn-sp { --stock: #4A5568; --sp-ink: #ECE8E0; --sp-border: rgba(24,30,40,0.42); --sp-shadow: 0 1px 0 rgba(255,255,255,0.15); }
-    .sn-t-stone .sn-sp { --stock: #CFC7B8; --sp-ink: #1A1D24; --sp-border: rgba(26,29,36,0.26); --sp-shadow: 0 1px 0 rgba(255,255,255,0.5); }
-    .sn-idx {
-      font: 600 8px/1 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-      letter-spacing: .12em; opacity: 0.6;
-    }
-    .sn-band {
-      justify-self: stretch; height: 2px;
-      background: linear-gradient(180deg, rgba(0,0,0,0.25) 0 1px, rgba(255,255,255,0.18) 1px 2px);
-    }
-    .sn-sp strong {
-      writing-mode: vertical-rl; transform: rotate(180deg);
-      font-family: "Newsreader", Georgia, "Times New Roman", serif;
-      font-weight: 600; font-size: calc(var(--H) * .041); line-height: 1;
-      letter-spacing: 0.16em; text-transform: uppercase;
-      text-shadow: var(--sp-shadow);
-      max-height: 100%; overflow: hidden; white-space: nowrap;
-    }
-    .sn-sp small {
-      border: 1px solid currentColor; padding: .18em .26em;
-      font: 700 calc(var(--H) * .022)/1 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-      letter-spacing: .08em; opacity: .88;
-    }
-    .sn-cv {
-      width: var(--cover);
-      transform: translate(-50%, -50%) rotateY(90deg) translateZ(calc(var(--book-spine) / 2));
-      grid-template-rows: auto auto 1fr auto; align-items: center;
-      padding: calc(var(--H) * .068) calc(var(--H) * .042) calc(var(--H) * .054) calc(var(--H) * .058);
-      background: linear-gradient(90deg, rgba(20, 16, 10, 0.04), transparent 14%), #F2EDE3;
-      color: var(--sn-cobalt);
-      border: 1px solid rgba(20, 24, 36, 0.24);
-      box-shadow: inset 0 0 0 5px #F2EDE3, inset 0 0 0 6px rgba(31, 63, 176, 0.35), 0 28px 50px -22px rgba(20, 16, 10, 0.55);
-      text-align: center;
-    }
-    .sn-cv::before {
-      content: ""; position: absolute; left: 10px; top: 0; bottom: 0; width: 6px;
-      background: linear-gradient(90deg, rgba(0,0,0,0.14), rgba(255,255,255,0.4) 2px, transparent 5px);
-      pointer-events: none; z-index: 3;
-    }
-    .sn-cv::after {
-      content: ""; position: absolute; inset: 0; pointer-events: none; z-index: 2;
-      opacity: 0.14; mix-blend-mode: multiply;
-      background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='96' height='96'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.95' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Cpattern id='p' width='4' height='4' patternUnits='userSpaceOnUse'%3E%3Cpath d='M0 1h4M1 0v4' stroke='%23000' stroke-width='.5' opacity='.22'/%3E%3C/pattern%3E%3Crect width='96' height='96' filter='url(%23n)' opacity='.7'/%3E%3Crect width='96' height='96' fill='url(%23p)'/%3E%3C/svg%3E");
-    }
-    .sn-cv > :not(.sn-cv-edge) { position: relative; z-index: 1; }
-    .sn-cv-edge {
-      position: absolute; inset: 0; z-index: 5; pointer-events: none; border-radius: inherit;
-      background:
-        linear-gradient(90deg, rgba(30, 24, 16, 0.14) 0%, rgba(255, 255, 255, 0.32) 3px, transparent 10px),
-        repeating-linear-gradient(180deg, rgba(92, 82, 66, 0.09) 0 1px, transparent 1px 4px),
-        repeating-linear-gradient(180deg, rgba(255, 255, 255, 0.28) 0 2px, transparent 2px 7px),
-        #E5DFD3;
-      box-shadow:
-        inset 2px 0 6px rgba(30, 24, 16, 0.14),
-        inset -1px 0 2px rgba(255, 255, 255, 0.45),
-        inset 0 2px 4px rgba(255, 255, 255, 0.35),
-        inset 0 -2px 5px rgba(30, 24, 16, 0.16);
-    }
-    #sn-boot:not(.sn-rolling) .sn-book:nth-child(11) .sn-cv-edge,
-    .sn-board .sn-cv-edge { display: none; }
-    .sn-cv small {
-      font: 700 9px/1.15 system-ui, sans-serif;
-      letter-spacing: 0.22em; text-transform: uppercase; color: var(--sn-cobalt);
-      white-space: nowrap;
-    }
-    .sn-cv strong {
-      font-family: "Newsreader", Georgia, "Times New Roman", serif;
-      font-weight: 700; font-size: clamp(24px, 2.4vw, 34px); line-height: 1.02;
-      letter-spacing: -0.02em; color: #141824; margin-top: calc(var(--H) * .012);
-    }
-    .sn-cv-emblem {
-      display: grid; place-items: center;
-      width: calc(var(--H) * .28); aspect-ratio: 1;
-      border: 1px solid rgba(31, 63, 176, 0.22);
-      background-color: rgba(31, 63, 176, 0.03);
-      background-image: radial-gradient(rgba(31, 63, 176, 0.24) 0.85px, transparent 0.85px);
-      background-size: 7px 7px;
-      box-shadow: inset 0 0 0 3px rgba(242, 237, 227, 0.72);
-    }
-    .sn-cv-emblem svg { width: 68%; height: auto; color: var(--sn-cobalt); }
-    .sn-cv-foot {
-      display: flex; align-items: center; justify-content: space-between; width: 100%;
-      border-top: 1px solid rgba(31, 63, 176, 0.3); padding-top: calc(var(--H) * .026);
-      color: var(--sn-cobalt);
-    }
-    .sn-cv-colophon {
-      border: 1px solid currentColor; padding: 2px 5px;
-      font: 700 8.5px/1 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-      letter-spacing: .12em;
-    }
-    .sn-cv-vol {
-      font: 600 8.5px/1 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-      letter-spacing: .16em; opacity: .88;
-    }
-    @media (max-width: 767px) {
-      .sn-cv { padding: calc(var(--H) * .065) 10px calc(var(--H) * .052) 15px; }
-      .sn-cv small { font-size: 7px; letter-spacing: 0.15em; }
-      .sn-cv-colophon, .sn-cv-vol { font-size: 7.5px; }
-    }
-    @media (max-width: 380px) {
-      .sn-cv strong { font-size: clamp(19px, 6vw, 24px); }
-    }
-    .sn-open-book { position: absolute; z-index: 3; perspective: 1000px; pointer-events: none; }
+    .sn-board .cov-title { font-size: calc(var(--cover) * .17); }
+    .sn-board .cov-grid svg { position: absolute; width: 26%; height: 26%; bottom: 12%; left: 12%; }
+    .sn-board .cov-glare { opacity: .45; }
+    .sn-open-book {
+      width: var(--cover); height: var(--H); left: calc(50% - var(--cover) / 2);
+      top: calc(var(--cy) - var(--H) / 2); position: absolute; z-index: 3; perspective: 1000px; pointer-events: none; }
     .sn-page {
       position: absolute; inset: 0;
       display: grid; place-items: center;
@@ -253,7 +114,6 @@
       position: absolute; inset: 0; transform-origin: 0 50%; transform-style: preserve-3d; will-change: transform;
     }
     .sn-board > div { position: absolute; inset: 0; border-radius: 3px; backface-visibility: hidden; }
-    .sn-board .sn-cv { display: grid; justify-items: center; width: 100%; box-sizing: border-box; transform: none; }
     .sn-endpaper {
       transform: rotateY(180deg);
       border: 3px solid #61594d;
@@ -263,14 +123,22 @@
         #e9e1d2;
       box-shadow: inset 0 0 0 5px #ded4c3, inset 0 0 0 6px #ac9f8a;
     }
-    #sn-boot.sn-opening .sn-book:nth-child(11) .sn-cv { visibility: hidden; }
-    .sn-caption {
-      position: absolute; top: calc(var(--cy) + var(--H) * .67); left: 50%; width: min(90vw, 380px);
-      transform: translateX(-50%); text-align: center;
+    .sn-loader {
+      position: absolute; inset: 0; z-index: 5; background: var(--sn-paper);
+      display: grid; place-content: center; justify-items: center; gap: 16px;
+      text-align: center; padding: 24px;
     }
-    .sn-caption-mask { overflow: hidden; }
-    .sn-caption-mask p { margin: 0; font-size: 11px; font-weight: 750; letter-spacing: .13em; animation: sn-caption-in 680ms var(--sn-ease) both; }
-    @keyframes sn-caption-in { from { opacity: 0; transform: translateY(5px); } to { opacity: 1; transform: translateY(0); } }
+    .sn-loader svg { width: 48px; height: 48px; color: var(--sn-cobalt); }
+    .sn-loader [role="status"] { margin: 0; font-size: 13px; font-weight: 600; letter-spacing: .025em; }
+    .sn-loader-track { width: 144px; height: 2px; overflow: hidden; background: #1f3fb022; }
+    .sn-loader-fill {
+      display: block; height: 100%; background: var(--sn-cobalt);
+      transform-origin: left; transform: scaleX(0); will-change: transform;
+    }
+    .sn-percent {
+      color: var(--sn-cobalt); font: 600 13px/1 ui-monospace, Consolas, monospace;
+      font-variant-numeric: tabular-nums;
+    }
     .sn-retry { margin: .75em 0 0; font-size: 13px; color: var(--sn-muted); }
     .sn-retry a { color: var(--sn-cobalt); }
     #workspace-boot:not([hidden]) {
@@ -283,12 +151,10 @@
     #workspace-boot a { color: #1f3fb0; padding: .5rem; }
     #app { display: contents; }
     #app[inert]:not(.sn-reveal), #app[inert]:not(.sn-reveal) dialog, #app[inert]:not(.sn-reveal) dialog::backdrop { visibility: hidden; }
-    @media (prefers-reduced-motion: reduce) { .sn-caption-mask p { animation: none; } }
   </style>
 </head>
 <body>
   <div id="sn-boot" hidden>
-    <div class="sn-grain" aria-hidden="true"></div>
     <div class="sn-backdrop" aria-hidden="true">
       <div class="sn-backdrop-type">SITENOTE</div>
       <svg class="sn-backdrop-mark" viewBox="0 0 800 460" fill="none" stroke="currentColor" stroke-width="1">
@@ -319,94 +185,15 @@
       </div>
     </template>
     <div class="sn-floor" aria-hidden="true"></div>
-    <div class="sn-stage" aria-hidden="true">
-      <div class="sn-book sn-t-cream">
-        <div class="sn-sp"><span class="sn-idx">01</span><span class="sn-band" aria-hidden="true"></span><strong>ZEPHYR</strong><span class="sn-band" aria-hidden="true"></span><small>SN</small></div>
-        <div class="sn-cv"><small>REVIEW WORKSPACE</small><strong>SiteNote</strong><div class="sn-cv-emblem"><svg viewBox="0 0 64 64"><use href="#sn-folded-page-duotone"/></svg></div><div class="sn-cv-foot"><span class="sn-cv-colophon">SN</span><span class="sn-cv-vol">VOL. 01</span></div><div class="sn-cv-edge" aria-hidden="true"></div></div>
+    <div class="sn-stage" aria-hidden="true"></div>
+    <div class="sn-book" hidden><svg viewBox="0 0 64 64"><use href="#sn-folded-page"/></svg></div>
+    <div class="sn-loader">
+      <svg aria-hidden="true" viewBox="0 0 64 64"><use href="#sn-folded-page-duotone"/></svg>
+      <p role="status">Opening SiteNote Home…</p>
+      <div class="sn-loader-track" role="progressbar" aria-label="Loading Home" aria-valuenow="0">
+        <span class="sn-loader-fill"></span>
       </div>
-      <div class="sn-book sn-t-charcoal">
-        <div class="sn-sp"><span class="sn-idx">02</span><span class="sn-band" aria-hidden="true"></span><strong>SLATE</strong><span class="sn-band" aria-hidden="true"></span><small>SN</small></div>
-        <div class="sn-cv"><small>REVIEW WORKSPACE</small><strong>SiteNote</strong><div class="sn-cv-emblem"><svg viewBox="0 0 64 64"><use href="#sn-folded-page-duotone"/></svg></div><div class="sn-cv-foot"><span class="sn-cv-colophon">SN</span><span class="sn-cv-vol">VOL. 01</span></div><div class="sn-cv-edge" aria-hidden="true"></div></div>
-      </div>
-      <div class="sn-book sn-t-stone">
-        <div class="sn-sp"><span class="sn-idx">03</span><span class="sn-band" aria-hidden="true"></span><strong>LOCAL</strong><span class="sn-band" aria-hidden="true"></span><small>SN</small></div>
-        <div class="sn-cv"><small>REVIEW WORKSPACE</small><strong>SiteNote</strong><div class="sn-cv-emblem"><svg viewBox="0 0 64 64"><use href="#sn-folded-page-duotone"/></svg></div><div class="sn-cv-foot"><span class="sn-cv-colophon">SN</span><span class="sn-cv-vol">VOL. 01</span></div><div class="sn-cv-edge" aria-hidden="true"></div></div>
-      </div>
-      <div class="sn-book sn-t-cobalt">
-        <div class="sn-sp"><span class="sn-idx">04</span><span class="sn-band" aria-hidden="true"></span><strong>NOTES</strong><span class="sn-band" aria-hidden="true"></span><small>SN</small></div>
-        <div class="sn-cv"><small>REVIEW WORKSPACE</small><strong>SiteNote</strong><div class="sn-cv-emblem"><svg viewBox="0 0 64 64"><use href="#sn-folded-page-duotone"/></svg></div><div class="sn-cv-foot"><span class="sn-cv-colophon">SN</span><span class="sn-cv-vol">VOL. 01</span></div><div class="sn-cv-edge" aria-hidden="true"></div></div>
-      </div>
-      <div class="sn-book sn-t-slate">
-        <div class="sn-sp"><span class="sn-idx">05</span><span class="sn-band" aria-hidden="true"></span><strong>BRIDGE</strong><span class="sn-band" aria-hidden="true"></span><small>SN</small></div>
-        <div class="sn-cv"><small>REVIEW WORKSPACE</small><strong>SiteNote</strong><div class="sn-cv-emblem"><svg viewBox="0 0 64 64"><use href="#sn-folded-page-duotone"/></svg></div><div class="sn-cv-foot"><span class="sn-cv-colophon">SN</span><span class="sn-cv-vol">VOL. 01</span></div><div class="sn-cv-edge" aria-hidden="true"></div></div>
-      </div>
-      <div class="sn-book sn-t-cream">
-        <div class="sn-sp"><span class="sn-idx">06</span><span class="sn-band" aria-hidden="true"></span><strong>ARCHIVE</strong><span class="sn-band" aria-hidden="true"></span><small>SN</small></div>
-        <div class="sn-cv"><small>REVIEW WORKSPACE</small><strong>SiteNote</strong><div class="sn-cv-emblem"><svg viewBox="0 0 64 64"><use href="#sn-folded-page-duotone"/></svg></div><div class="sn-cv-foot"><span class="sn-cv-colophon">SN</span><span class="sn-cv-vol">VOL. 01</span></div><div class="sn-cv-edge" aria-hidden="true"></div></div>
-      </div>
-      <div class="sn-book sn-t-charcoal">
-        <div class="sn-sp"><span class="sn-idx">07</span><span class="sn-band" aria-hidden="true"></span><strong>CLIENT</strong><span class="sn-band" aria-hidden="true"></span><small>SN</small></div>
-        <div class="sn-cv"><small>REVIEW WORKSPACE</small><strong>SiteNote</strong><div class="sn-cv-emblem"><svg viewBox="0 0 64 64"><use href="#sn-folded-page-duotone"/></svg></div><div class="sn-cv-foot"><span class="sn-cv-colophon">SN</span><span class="sn-cv-vol">VOL. 01</span></div><div class="sn-cv-edge" aria-hidden="true"></div></div>
-      </div>
-      <div class="sn-book sn-t-cobalt">
-        <div class="sn-sp"><span class="sn-idx">08</span><span class="sn-band" aria-hidden="true"></span><strong>REVIEW</strong><span class="sn-band" aria-hidden="true"></span><small>SN</small></div>
-        <div class="sn-cv"><small>REVIEW WORKSPACE</small><strong>SiteNote</strong><div class="sn-cv-emblem"><svg viewBox="0 0 64 64"><use href="#sn-folded-page-duotone"/></svg></div><div class="sn-cv-foot"><span class="sn-cv-colophon">SN</span><span class="sn-cv-vol">VOL. 01</span></div><div class="sn-cv-edge" aria-hidden="true"></div></div>
-      </div>
-      <div class="sn-book sn-t-slate">
-        <div class="sn-sp"><span class="sn-idx">09</span><span class="sn-band" aria-hidden="true"></span><strong>ZEPHYR</strong><span class="sn-band" aria-hidden="true"></span><small>SN</small></div>
-        <div class="sn-cv"><small>REVIEW WORKSPACE</small><strong>SiteNote</strong><div class="sn-cv-emblem"><svg viewBox="0 0 64 64"><use href="#sn-folded-page-duotone"/></svg></div><div class="sn-cv-foot"><span class="sn-cv-colophon">SN</span><span class="sn-cv-vol">VOL. 01</span></div><div class="sn-cv-edge" aria-hidden="true"></div></div>
-      </div>
-      <div class="sn-book sn-t-stone">
-        <div class="sn-sp"><span class="sn-idx">10</span><span class="sn-band" aria-hidden="true"></span><strong>NOTES</strong><span class="sn-band" aria-hidden="true"></span><small>SN</small></div>
-        <div class="sn-cv"><small>REVIEW WORKSPACE</small><strong>SiteNote</strong><div class="sn-cv-emblem"><svg viewBox="0 0 64 64"><use href="#sn-folded-page-duotone"/></svg></div><div class="sn-cv-foot"><span class="sn-cv-colophon">SN</span><span class="sn-cv-vol">VOL. 01</span></div><div class="sn-cv-edge" aria-hidden="true"></div></div>
-      </div>
-      <div class="sn-book sn-t-cobalt">
-        <div class="sn-sp"><span class="sn-idx">11</span><span class="sn-band" aria-hidden="true"></span><strong>REVIEW</strong><span class="sn-band" aria-hidden="true"></span><small>SN</small></div>
-        <div class="sn-cv"><small>REVIEW WORKSPACE</small><strong>SiteNote</strong><div class="sn-cv-emblem"><svg viewBox="0 0 64 64"><use href="#sn-folded-page-duotone"/></svg></div><div class="sn-cv-foot"><span class="sn-cv-colophon">SN</span><span class="sn-cv-vol">VOL. 01</span></div><div class="sn-cv-edge" aria-hidden="true"></div></div>
-      </div>
-      <div class="sn-book sn-t-cream">
-        <div class="sn-sp"><span class="sn-idx">12</span><span class="sn-band" aria-hidden="true"></span><strong>SLATE</strong><span class="sn-band" aria-hidden="true"></span><small>SN</small></div>
-        <div class="sn-cv"><small>REVIEW WORKSPACE</small><strong>SiteNote</strong><div class="sn-cv-emblem"><svg viewBox="0 0 64 64"><use href="#sn-folded-page-duotone"/></svg></div><div class="sn-cv-foot"><span class="sn-cv-colophon">SN</span><span class="sn-cv-vol">VOL. 01</span></div><div class="sn-cv-edge" aria-hidden="true"></div></div>
-      </div>
-      <div class="sn-book sn-t-charcoal">
-        <div class="sn-sp"><span class="sn-idx">13</span><span class="sn-band" aria-hidden="true"></span><strong>BRIDGE</strong><span class="sn-band" aria-hidden="true"></span><small>SN</small></div>
-        <div class="sn-cv"><small>REVIEW WORKSPACE</small><strong>SiteNote</strong><div class="sn-cv-emblem"><svg viewBox="0 0 64 64"><use href="#sn-folded-page-duotone"/></svg></div><div class="sn-cv-foot"><span class="sn-cv-colophon">SN</span><span class="sn-cv-vol">VOL. 01</span></div><div class="sn-cv-edge" aria-hidden="true"></div></div>
-      </div>
-      <div class="sn-book sn-t-stone">
-        <div class="sn-sp"><span class="sn-idx">14</span><span class="sn-band" aria-hidden="true"></span><strong>ARCHIVE</strong><span class="sn-band" aria-hidden="true"></span><small>SN</small></div>
-        <div class="sn-cv"><small>REVIEW WORKSPACE</small><strong>SiteNote</strong><div class="sn-cv-emblem"><svg viewBox="0 0 64 64"><use href="#sn-folded-page-duotone"/></svg></div><div class="sn-cv-foot"><span class="sn-cv-colophon">SN</span><span class="sn-cv-vol">VOL. 01</span></div><div class="sn-cv-edge" aria-hidden="true"></div></div>
-      </div>
-      <div class="sn-book sn-t-slate">
-        <div class="sn-sp"><span class="sn-idx">15</span><span class="sn-band" aria-hidden="true"></span><strong>CLIENT</strong><span class="sn-band" aria-hidden="true"></span><small>SN</small></div>
-        <div class="sn-cv"><small>REVIEW WORKSPACE</small><strong>SiteNote</strong><div class="sn-cv-emblem"><svg viewBox="0 0 64 64"><use href="#sn-folded-page-duotone"/></svg></div><div class="sn-cv-foot"><span class="sn-cv-colophon">SN</span><span class="sn-cv-vol">VOL. 01</span></div><div class="sn-cv-edge" aria-hidden="true"></div></div>
-      </div>
-      <div class="sn-book sn-t-cobalt">
-        <div class="sn-sp"><span class="sn-idx">16</span><span class="sn-band" aria-hidden="true"></span><strong>LOCAL</strong><span class="sn-band" aria-hidden="true"></span><small>SN</small></div>
-        <div class="sn-cv"><small>REVIEW WORKSPACE</small><strong>SiteNote</strong><div class="sn-cv-emblem"><svg viewBox="0 0 64 64"><use href="#sn-folded-page-duotone"/></svg></div><div class="sn-cv-foot"><span class="sn-cv-colophon">SN</span><span class="sn-cv-vol">VOL. 01</span></div><div class="sn-cv-edge" aria-hidden="true"></div></div>
-      </div>
-      <div class="sn-book sn-t-cream">
-        <div class="sn-sp"><span class="sn-idx">17</span><span class="sn-band" aria-hidden="true"></span><strong>ZEPHYR</strong><span class="sn-band" aria-hidden="true"></span><small>SN</small></div>
-        <div class="sn-cv"><small>REVIEW WORKSPACE</small><strong>SiteNote</strong><div class="sn-cv-emblem"><svg viewBox="0 0 64 64"><use href="#sn-folded-page-duotone"/></svg></div><div class="sn-cv-foot"><span class="sn-cv-colophon">SN</span><span class="sn-cv-vol">VOL. 01</span></div><div class="sn-cv-edge" aria-hidden="true"></div></div>
-      </div>
-      <div class="sn-book sn-t-stone">
-        <div class="sn-sp"><span class="sn-idx">18</span><span class="sn-band" aria-hidden="true"></span><strong>NOTES</strong><span class="sn-band" aria-hidden="true"></span><small>SN</small></div>
-        <div class="sn-cv"><small>REVIEW WORKSPACE</small><strong>SiteNote</strong><div class="sn-cv-emblem"><svg viewBox="0 0 64 64"><use href="#sn-folded-page-duotone"/></svg></div><div class="sn-cv-foot"><span class="sn-cv-colophon">SN</span><span class="sn-cv-vol">VOL. 01</span></div><div class="sn-cv-edge" aria-hidden="true"></div></div>
-      </div>
-      <div class="sn-book sn-t-charcoal">
-        <div class="sn-sp"><span class="sn-idx">19</span><span class="sn-band" aria-hidden="true"></span><strong>SLATE</strong><span class="sn-band" aria-hidden="true"></span><small>SN</small></div>
-        <div class="sn-cv"><small>REVIEW WORKSPACE</small><strong>SiteNote</strong><div class="sn-cv-emblem"><svg viewBox="0 0 64 64"><use href="#sn-folded-page-duotone"/></svg></div><div class="sn-cv-foot"><span class="sn-cv-colophon">SN</span><span class="sn-cv-vol">VOL. 01</span></div><div class="sn-cv-edge" aria-hidden="true"></div></div>
-      </div>
-      <div class="sn-book sn-t-slate">
-        <div class="sn-sp"><span class="sn-idx">20</span><span class="sn-band" aria-hidden="true"></span><strong>BRIDGE</strong><span class="sn-band" aria-hidden="true"></span><small>SN</small></div>
-        <div class="sn-cv"><small>REVIEW WORKSPACE</small><strong>SiteNote</strong><div class="sn-cv-emblem"><svg viewBox="0 0 64 64"><use href="#sn-folded-page-duotone"/></svg></div><div class="sn-cv-foot"><span class="sn-cv-colophon">SN</span><span class="sn-cv-vol">VOL. 01</span></div><div class="sn-cv-edge" aria-hidden="true"></div></div>
-      </div>
-      <div class="sn-book sn-t-cream">
-        <div class="sn-sp"><span class="sn-idx">21</span><span class="sn-band" aria-hidden="true"></span><strong>ARCHIVE</strong><span class="sn-band" aria-hidden="true"></span><small>SN</small></div>
-        <div class="sn-cv"><small>REVIEW WORKSPACE</small><strong>SiteNote</strong><div class="sn-cv-emblem"><svg viewBox="0 0 64 64"><use href="#sn-folded-page-duotone"/></svg></div><div class="sn-cv-foot"><span class="sn-cv-colophon">SN</span><span class="sn-cv-vol">VOL. 01</span></div><div class="sn-cv-edge" aria-hidden="true"></div></div>
-      </div>
-    </div>
-    <div class="sn-caption">
-      <div class="sn-caption-mask"><p role="status">Opening SiteNote Home…</p></div>
+      <span class="sn-percent" aria-hidden="true">0%</span>
       <p class="sn-retry" hidden>SiteNote is taking longer to open. <a href="">Reload to try again</a></p>
     </div>
   </div>
@@ -495,117 +282,68 @@
         return;
       }
       overlay.hidden = false;
-      const books = [...overlay.querySelectorAll('.sn-book')].map(book => ({
-        book,
-        spine: book.firstElementChild,
-        cover: book.lastElementChild,
-        edge: book.lastElementChild.querySelector('.sn-cv-edge')
-      }));
-      const middle = 10;
-      const heightFactors = [
-        0.96, 1.01, 0.95, 0.99, 0.94, 1.02, 0.97, 0.95, 1.01, 0.96,
-        1.00,
-        0.97, 1.02, 0.95, 0.99, 0.94, 1.01, 0.96, 1.00, 0.95, 0.98
-      ];
-      const widthFactors = [
-        0.92, 1.08, 0.90, 1.04, 1.12, 0.88, 1.06, 0.94, 1.10, 0.91,
-        1.00,
-        0.93, 1.09, 0.89, 1.05, 0.95, 1.11, 0.88, 1.03, 0.92, 1.07
-      ];
-      books.forEach(({ book }, index) => {
-        book.style.setProperty('--bh', heightFactors[index]);
-        book.style.setProperty('--bw', widthFactors[index]);
-      });
-      const perspective = 1400;
-      const phone = matchMedia('(max-width: 767px)');
+      const shelf = overlay.querySelector('.sn-stage');
       const reduced = matchMedia('(prefers-reduced-motion: reduce)');
       const retry = overlay.querySelector('.sn-retry');
-      const rollDuration = 520;
-      const sampleCount = 28;
       const maxIntroMs = 5000;
       let signalReady, timeout;
       const mounted = new Promise(resolve => { signalReady = resolve; });
       const deadline = new Promise(resolve => { timeout = setTimeout(resolve, maxIntroMs); });
-      const sceneReady = mounted.then(() => new Promise(resolve => {
-        if (!document.body.classList.contains('orbit-active')) return resolve();
+      let handingOff = false;
+      const track = overlay.querySelector('.sn-loader-track');
+      const fill = track.firstElementChild;
+      const percent = overlay.querySelector('.sn-percent');
+      let shown = 0, target = 0, progressFrame;
+      function advance(value, done) {
+        if (handingOff && value !== 100) return;
+        const from = shown;
+        const start = performance.now();
+        target = value;
+        cancelAnimationFrame(progressFrame);
+        function paint(now) {
+          const t = reduced.matches ? 1 : Math.min(1, Math.max(0, now - start) / 260);
+          shown = Math.round(from + (target - from) * t);
+          percent.textContent = shown + '%';
+          track.setAttribute('aria-valuenow', shown);
+          fill.style.transform = 'scaleX(' + shown / 100 + ')';
+          if (t < 1) progressFrame = requestAnimationFrame(paint);
+          else done?.();
+        }
+        paint(start);
+      }
+      advance(20);
+      async function completeProgress() {
+        await new Promise(resolve => advance(100, resolve));
+        // Leave the completed bar visible for a beat before fading the loader.
+        await new Promise(resolve => setTimeout(resolve, 160));
+      }
+      const sceneReady = mounted.then(info => {
+        advance(45);
+        return Promise.all([
+          Promise.resolve(info?.shelfReady).then(() => advance(target + 25)),
+          document.fonts.ready.then(() => advance(target + 15))
+        ]);
+      }).then(() => new Promise(resolve => {
+        if (handingOff || !document.body.classList.contains('orbit-active')) return resolve();
         // Orbit normally waits for the reveal. Ask it for a stationary first frame.
         addEventListener('sitenote:orbit-painted', () => {
-          if (!reduced.matches && overlay.animate) pairCovers();
-          requestAnimationFrame(resolve);
+          if (handingOff || reduced.matches || !overlay.animate) return resolve();
+          pairCovers();
+          advance(95);
+          // Give the complete shelf a paint behind the opaque loader.
+          requestAnimationFrame(() => requestAnimationFrame(resolve));
         }, { once: true });
         dispatchEvent(new Event('sitenote:matching'));
-      }));
-      let geometry;
-      let rolling = [];
-      let rollingEdges = [];
-      let settled = false;
+      })).then(async () => {
+        if (handingOff) return;
+        clearTimeout(timeout);
+        await completeProgress();
+      });
       let drift;
-      let opening = false;
       let openBook;
 
-      function sampleArray(arr, pos) {
-        if (pos <= 0) return arr[0] + pos * (arr[1] - arr[0]);
-        const last = arr.length - 1;
-        if (pos >= last) return arr[last] + (pos - last) * (arr[last] - arr[last - 1]);
-        const i = Math.floor(pos);
-        return arr[i] + (arr[i + 1] - arr[i]) * (pos - i);
-      }
-
-      function measure() {
-        const height = parseFloat(getComputedStyle(books[middle].book).height);
-        const spine = height * 142 / 840;
-        const cover = height * 474 / 900;
-        const gap = height * .018;
-        const radius = height * (phone.matches ? 1.05 : 1.3);
-        const scale = u => 1 / (1 + (Math.abs(u) / radius) ** 1.6);
-        const widths = widthFactors.map(factor => spine * factor);
-        const centers = [0];
-        for (let i = 1; i < books.length; i++) {
-          centers.push(centers[i - 1] + (widths[i - 1] + widths[i]) * .5 + gap);
-        }
-        const midCenter = centers[middle];
-        for (let i = 0; i < centers.length; i++) centers[i] -= midCenter;
-        const integral = [0];
-        const maxCenter = Math.max(Math.abs(centers[0]), Math.abs(centers.at(-1)));
-        const range = maxCenter + (cover - spine * .88 + 1.4 * gap) * .5 + 4;
-        for (let u = 2; u <= range + 2; u += 2) {
-          integral.push(integral.at(-1) + scale(u - 2) + scale(u));
-        }
-        geometry = { height, spine, cover, gap, radius, scale, integral, widths, centers };
-      }
-
-      function project(index, position) {
-        const { height, cover, gap, radius, scale, integral, widths, centers } = geometry;
-        const r = index - position;
-        const t = Math.max(0, 1 - Math.abs(r));
-        const open = t * t * (3 - 2 * t);
-        const bowl = Math.abs(r) < 1 ? (r + Math.sin(Math.PI * r) / Math.PI) / 2 : Math.sign(r) * .5;
-        const dCenter = centers[index] - sampleArray(centers, position);
-        const activeSpine = sampleArray(widths, position);
-        const u = dCenter + (cover - activeSpine + 1.4 * gap) * bowl;
-        const sc = scale(u);
-        const k = 1 / sc;
-        const step = Math.abs(u) / 2;
-        const lower = Math.min(integral.length - 2, Math.floor(step));
-        const projected = integral[lower] + (integral[lower + 1] - integral[lower]) * (step - lower);
-        const x = Math.sign(u) * projected * k;
-        const hDiff = (1 - heightFactors[index]) * .5 * height;
-        const y = (height * .5 * (1 - sc) * .42 + open * height * .012) * k + hDiff;
-        const z = perspective * (1 - k) + open * height * .1;
-        const angle = Math.sign(u) * Math.min(1, Math.abs(u) / radius) * 26 * (1 - open) - 90 * open;
-        const edgeFade = open <= .15 ? 1 : 1 - Math.min(1, (open - .15) / .75);
-        return {
-          angle,
-          centerX: x * sc,
-          transform: 'translate3d(' + x + 'px,' + y + 'px,' + z + 'px) rotateY(' + angle + 'deg)',
-          depth: Math.round(3000 + z),
-          spineShade: Math.min(.6, open * .55 + (1 - sc) * .32),
-          edgeOpacity: edgeFade * edgeFade * (3 - 2 * edgeFade)
-        };
-      }
-
-      // Use Orbit's own faces and spine on the shelf, including the actual
-      // cover grid and lettering. The centre book keeps its opening title page.
+      // Mirror only the visible exterior of each real notebook. The shelf and
+      // Orbit use identical perspective and transforms at the handoff.
       let pairs = [];
       function pairCovers() {
         const targets = [...document.querySelectorAll('#orbit-stage .book:not([hidden])')]
@@ -613,109 +351,101 @@
           .map(el => ({ el, x: el.getBoundingClientRect().left }))
           .sort((a, b) => a.x - b.x);
         const width = targets[0]?.el.offsetWidth, height = targets[0]?.el.offsetHeight;
-        // Use the settled shelf coordinates even if Orbit loads during the roll.
-        // On phones the two ends of the shelf are outside the viewport.
-        const slots = books.filter((_, i) => i !== middle && (
-          Math.abs(i - middle) <= Math.ceil(targets.length / 2) ||
-          Math.abs(project(i, middle).centerX) < innerWidth / 2 - geometry.spine
-        ));
-        const sources = targets.map((_, i) => slots[Math.round(i * (slots.length - 1) / Math.max(1, targets.length - 1))]);
-        if (targets.length !== pairs.length ||
-            targets.some(({ el }, i) => pairs[i].el !== el || pairs[i].source !== sources[i])) {
-          for (const { source, model } of pairs) {
-            source.book.classList.remove('sn-paired');
-            model.remove();
-          }
+        if (!width || !height || targets.length < 2) {
           pairs = [];
-          if (targets.length < 2 || !width || !height) return;
+          shelf.replaceChildren();
+          return;
+        }
+        if (targets.length !== pairs.length || targets.some(({ el }, i) => pairs[i].el !== el)) {
+          shelf.replaceChildren();
           pairs = targets.map(({ el }, i) => {
-            const slot = i / (targets.length - 1);
-            const source = sources[i];
-            const model = el.querySelector('.b3d').cloneNode(true);
-            source.book.append(model);
-            source.book.classList.add('sn-paired');
-            return { el, slot, source, model, index: books.indexOf(source) };
+            const source = document.createElement('div');
+            source.className = 'sn-paired';
+            const original = el.querySelector('.b3d');
+            const model = original.cloneNode(false);
+            for (const face of original.querySelectorAll('.back, .spine, .edge-right, .edge-top, .edge-bottom')) {
+              model.append(face.cloneNode(true));
+            }
+            const front = original.querySelector('.front').cloneNode(false);
+            front.append(original.querySelector('.front-face').cloneNode(true));
+            model.append(front);
+            source.append(model);
+            shelf.append(source);
+            return { el, source, slot: i / (targets.length - 1) };
           });
         }
-        for (const pair of pairs) {
-          const { model, index } = pair;
-          pair.width = width;
-          pair.height = height;
-          model.style.setProperty('--BW', width + 'px');
-          model.style.setProperty('--sn-size', geometry.height * heightFactors[index] / height);
+        const titleHeight = openBook.offsetHeight;
+        const floor = openBook.offsetTop + titleHeight;
+        const split = Math.ceil(pairs.length / 2);
+        const perspective = parseFloat(getComputedStyle(shelf).perspective);
+        const gap = Math.max(2, titleHeight * .009);
+        const inner = openBook.offsetWidth / 2 + gap * 2;
+        const limit = innerWidth * .475;
+        const room = (limit - inner) / split;
+        const odd = pairs.length % 2 === 1;
+        const tilt = Math.max(odd ? 60 : 40, Math.min(80, 100 - 95 * room / titleHeight)) * Math.PI / 180;
+        shelf.style.setProperty('--BW', width + 'px');
+        shelf.style.setProperty('--BH', height + 'px');
+
+        // Build one half from the title outwards, then mirror it. Project the
+        // actual front and back corners so each spine starts just past its neighbour.
+        function layout(firstHeight, count, yaw) {
+          let edge = inner;
+          const positions = [];
+          for (let rank = 0; rank < count; rank++) {
+            const scale = firstHeight * .91 ** rank / height;
+            const angle = yaw + Math.atan(edge / perspective);
+            const half = width * scale / 2;
+            const extent = half * (Math.cos(angle) + .18 * Math.sin(angle));
+            const depth = half * (Math.sin(angle) - .18 * Math.cos(angle));
+            const offset = edge * (1 + depth / perspective) + extent;
+            const near = half * (Math.sin(angle) + .18 * Math.cos(angle));
+            const y = floor - (floor - innerHeight / 2) * near / perspective - height * scale / 2;
+            positions.push({ offset, y, angle, scale });
+            edge = (offset + extent) / (1 - depth / perspective) + gap;
+          }
+          return { positions, edge };
         }
-      }
-
-      function centerBooks() {
-        books.forEach(({ book, spine, edge }, index) => {
-          const pose = project(index, middle);
-          book.style.transform = pose.transform;
-          book.style.zIndex = pose.depth;
-          spine.style.setProperty('--shade', pose.spineShade);
-          if (edge) edge.style.opacity = pose.edgeOpacity;
-        });
-      }
-
-      function positionOpenBook() {
-        const { top, left, width, height } = books[middle].cover.getBoundingClientRect();
-        Object.assign(openBook.style, { top: top + 'px', left: left + 'px', width: width + 'px', height: height + 'px' });
-      }
-
-      function stopRoll() {
-        for (const motion of rolling) motion.cancel();
-        for (const motion of rollingEdges) motion.cancel();
-        rolling = [];
-        rollingEdges = [];
-      }
-
-      function settleBooks() {
-        stopRoll();
-        overlay.classList.remove('sn-rolling');
-        settled = true;
-        centerBooks();
-        reveal();
-      }
-
-      function rollBooks(elapsed = 0) {
-        stopRoll();
-        overlay.classList.add('sn-rolling');
-        // Sample the curve up front so the moving books only animate their transforms.
-        rolling = books.map(({ book, edge }, index) => {
-          book.style.zIndex = project(index, middle - .8).depth;
-          const frames = [];
-          const edgeFrames = [];
-          for (let sample = 0; sample <= sampleCount; sample++) {
-            const progress = sample / sampleCount;
-            const distance = 1.35 * (1 - progress) ** 2 * (1 + 2 * progress);
-            const pose = project(index, middle - distance);
-            frames.push({ transform: pose.transform });
-            edgeFrames.push({ opacity: pose.edgeOpacity });
+        // Keep both sides at the same scale even with an odd notebook count.
+        let low = 0, high = titleHeight * .92;
+        for (let pass = 0; pass < 10; pass++) {
+          const candidate = (low + high) / 2;
+          if (layout(candidate, split, tilt).edge <= limit) low = candidate;
+          else high = candidate;
+        }
+        const left = layout(low, split, tilt);
+        let right = left;
+        if (odd) {
+          // Show more of each cover on the shorter side without adding filler.
+          let min = Math.PI / 9, max = tilt;
+          for (let pass = 0; pass < 10; pass++) {
+            const yaw = (min + max) / 2;
+            if (layout(low, split - 1, yaw).edge > left.edge) min = yaw;
+            else max = yaw;
           }
-          const motion = book.animate(frames, { duration: rollDuration, fill: 'both' });
-          motion.currentTime = elapsed;
-          if (edge) {
-            const edgeMotion = edge.animate(edgeFrames, { duration: rollDuration, fill: 'both' });
-            edgeMotion.currentTime = elapsed;
-            rollingEdges.push(edgeMotion);
-          }
-          return motion;
+          right = layout(low, split - 1, max);
+        }
+        pairs.forEach((pair, i) => {
+          const side = i < split ? -1 : 1;
+          const rank = side < 0 ? split - 1 - i : i - split;
+          const { offset, y, angle, scale } = (side < 0 ? left : right).positions[rank];
+          const x = innerWidth / 2 + side * offset;
+          pair.start = 'translate3d(' + (x - width / 2) + 'px,' + (y - height / 2) +
+            'px,0px) rotateZ(0deg) rotateX(0deg) rotateY(' + (-side * angle) +
+            'rad) scale3d(' + scale + ',' + scale + ',' + scale + ')';
+          pair.source.style.transform = pair.start;
         });
-        const center = rolling[middle];
-        center.finished.then(() => {
-          if (rolling[middle] === center) settleBooks();
-        }, () => {});
       }
 
       function reveal() {
-        const app = document.getElementById('app');
-        if (opening) return;
-        if (!app) { requestAnimationFrame(reveal); return; }
-        opening = true;
+        // Start on the inline shell's first paint, before the app markup is parsed.
+        let app;
 
         function finish() {
           try { sessionStorage.setItem(introKey, '1'); } catch {}
           app.inert = false;
           app.classList.remove('sn-reveal');
+          cancelAnimationFrame(progressFrame);
           overlay.remove();
           clearTimeout(timeout);
           removeEventListener('resize', resize);
@@ -727,21 +457,13 @@
 
         function matchBooks() {
           const stage = document.getElementById('orbit-stage');
-          if (!stage?.offsetWidth || !document.body.classList.contains('orbit-active')) return false;
-          // The deck may have resized or switched datasets during the turn.
+          if (!pairs.length || !stage?.offsetWidth || !document.body.classList.contains('orbit-active')) return false;
+          // Recompute landing positions if the viewport resized during the turn.
           dispatchEvent(new Event('sitenote:matching'));
           pairCovers();
           if (!pairs.length) return false;
 
-          // Read the shelf once. The live covers turn from edge-on to their
-          // first Orbit pose, then Orbit resumes from that same transform.
-          const poses = pairs.map(({ source }) => source.book.getBoundingClientRect());
-          const flights = pairs.map(({ el, slot, index, width, height }, i) => {
-            const r = poses[i];
-            const x = r.left - width / 2;
-            const y = r.top - height / 2;
-            const angle = 90 + project(index, middle).angle;
-            const start = 'translate3d(' + x + 'px,' + y + 'px,0px) rotateZ(0deg) rotateX(0deg) rotateY(' + angle + 'deg) scale(' + r.height / height + ')';
+          const flights = pairs.map(({ el, slot, start }) => {
             return el.animate([{ transform: start }, { transform: el.style.transform }], {
               duration: 780, delay: 100 * Math.abs(2 * slot - 1),
               easing: 'cubic-bezier(.45, 0, .16, 1)', fill: 'backwards'
@@ -754,7 +476,11 @@
           for (const shadow of stage.querySelectorAll('.bshadow:not([hidden])')) {
             shadow.animate([{opacity: 0}, {opacity: shadow.style.opacity}], { delay: 420, duration: 340, fill: 'backwards' });
           }
-          overlay.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 220, fill: 'forwards' });
+          // Switch to the live books at the same pose. Never fade duplicate covers over them.
+          overlay.classList.add('sn-flying');
+          overlay.querySelector('.sn-backdrop').animate([{ opacity: 1 }, { opacity: 0 }], {
+            duration: 220, fill: 'forwards'
+          });
           app.classList.add('sn-reveal');
           Promise.allSettled(flights.map(motion => motion.finished)).then(() => {
             dispatchEvent(new Event('sitenote:revealing'));
@@ -764,6 +490,8 @@
         }
 
         function handoff() {
+          app = document.getElementById('app');
+          handingOff = true;
           clearTimeout(timeout);
           retry.hidden = true;
           if (drift) {
@@ -783,19 +511,20 @@
 
         function waitForHome(coverOpenDone) {
           // Cap the animation, but never expose an unmounted application.
-          Promise.race([Promise.all([coverOpenDone, sceneReady]), deadline.then(() => {
+          Promise.race([Promise.all([coverOpenDone, sceneReady]), deadline.then(async () => {
+            handingOff = true;
             showRetry();
-            return mounted;
+            await mounted;
+            retry.hidden = true;
+            await completeProgress();
           })]).then(handoff);
         }
 
         if (reduced.matches || !overlay.animate) { waitForHome(); return; }
 
-        const cover = books[middle].cover;
         openBook = document.createElement('div');
         openBook.className = 'sn-open-book';
         openBook.setAttribute('aria-hidden', 'true');
-        positionOpenBook();
         const page = document.createElement('div');
         page.className = 'sn-page';
         page.append(document.getElementById('sn-title-art').content.cloneNode(true));
@@ -803,36 +532,33 @@
         board.className = 'sn-board';
         const liner = document.createElement('div');
         liner.className = 'sn-endpaper';
-        board.append(cover.cloneNode(true), liner);
+        board.append(liner);
         openBook.append(page, board);
         overlay.append(openBook);
-        overlay.classList.add('sn-opening');
-        overlay.querySelector('.sn-caption-mask').animate([{ opacity: 1 }, { opacity: 0 }], {
-          duration: 280, easing: 'ease-out', fill: 'forwards'
-        });
-        const turnTiming = {
-          duration: 1060, easing: 'cubic-bezier(.32, 0, .18, 1)', fill: 'both'
-        };
-        openBook.animate([{ transform: 'translateX(0)' }, { transform: 'translateX(48%)' }], turnTiming);
-        const coverOpenDone = board.animate([
-          { transform: 'rotateY(0deg)' }, { transform: 'rotateY(-151deg)' }
-        ], turnTiming).finished.catch(() => {});
-        // Independent scale keeps the hinge moving through the tail of the turn.
-        drift = openBook.animate([{ scale: '1' }, { scale: '1.045' }], {
-          delay: 560, duration: maxIntroMs - rollDuration - 560, easing: 'cubic-bezier(.2,.55,.5,1)', fill: 'both'
+        const coverOpenDone = sceneReady.then(async () => {
+          if (handingOff || !pairs.length || reduced.matches) return;
+          const loader = overlay.querySelector('.sn-loader');
+          await loader.animate([{ opacity: 1 }, { opacity: 0 }], {
+            duration: 300, easing: 'ease-out', fill: 'forwards'
+          }).finished.catch(() => {});
+          if (handingOff) return;
+          loader.remove();
+          drift = openBook.animate([{ scale: '1' }, { scale: '1.04' }], {
+            duration: 1400, easing: 'ease-out', fill: 'both'
+          });
+          const turnTiming = {
+            duration: 1060, easing: 'cubic-bezier(.32, 0, .18, 1)', fill: 'both'
+          };
+          openBook.animate([{ transform: 'translateX(0)' }, { transform: 'translateX(48%)' }], turnTiming);
+          return board.animate([
+            { transform: 'rotateY(0deg)' }, { transform: 'rotateY(-151deg)' }
+          ], turnTiming).finished.catch(() => {});
         });
         waitForHome(coverOpenDone);
       }
 
       function resize() {
-        const elapsed = rolling[middle]?.currentTime ?? 0;
-        measure();
-        centerBooks();
-        if (opening) {
-          if (openBook) positionOpenBook();
-        } else if (settled || reduced.matches || !books[middle].book.animate) {
-          settleBooks();
-        } else rollBooks(elapsed);
+        if (pairs.length && !handingOff) pairCovers();
       }
       function showRetry() {
         drift?.pause();
@@ -843,7 +569,7 @@
       addEventListener('sitenote:ready', signalReady);
       addEventListener('sitenote:boot-error', showRetry);
       addEventListener('resize', resize);
-      resize();
+      reveal();
     })();
   </script>
   <link rel="preconnect" href="https://fonts.googleapis.com">

@@ -1532,7 +1532,14 @@ export function initOrbitHero({
   deckResizeObserver.observe(topbar);
   new ResizeObserver(measureFocusPreview).observe(focusPreview);
 
+  let shelfLocked = false;
+  let pendingRows = null;
   function setUserNotebooks(rows) {
+    // The intro animates these exact DOM nodes. Keep only the newest refresh.
+    if (shelfLocked) {
+      pendingRows = Array.isArray(rows) ? rows.slice() : [];
+      return;
+    }
     userRows = Array.isArray(rows) ? rows.slice() : [];
     myShelfCount.textContent = String(userRows.length);
     syncAccountUi();
@@ -1577,13 +1584,34 @@ export function initOrbitHero({
     if (!awaitingReveal) return;
     tick(performance.now());
     if (stage.offsetWidth && !stageNeedsLayout && depthOrder.length) {
+      const board = document.querySelector('#sn-boot .sn-board');
+      if (board && !board.querySelector('.front-face')) {
+        const cover = coverFace({
+          category: 'Review', title: 'SiteNote', domain: 'Workspace', notes: 1,
+          covBg: '#1f3fb0', covInk: '#f8f5ec', covAccent: '#f5e743'
+        }, 0);
+        cover.querySelector('.cov-grid').append(document.querySelector('#sn-boot .sn-book svg').cloneNode(true));
+        cover.querySelector('.cov-foot span:last-child').textContent = 'Vol. 01';
+        board.prepend(cover);
+      }
+      shelfLocked = true;
       dispatchEvent(new Event('sitenote:orbit-painted'));
+    }
+  }
+
+  function releaseShelf() {
+    shelfLocked = false;
+    if (pendingRows) {
+      const rows = pendingRows;
+      pendingRows = null;
+      setUserNotebooks(rows);
     }
   }
 
   function startDuringReveal() {
     window.removeEventListener('sitenote:matching', prepareMatch);
     awaitingReveal = false;
+    releaseShelf();
     wake();
   }
 
@@ -1609,6 +1637,7 @@ export function initOrbitHero({
     unmount() {
       mounted = false;
       awaitingReveal = false;
+      releaseShelf();
       finishOrbitPointer(activePointerId, true);
       cancelAnimationFrame(rafId);
       rafId = 0;

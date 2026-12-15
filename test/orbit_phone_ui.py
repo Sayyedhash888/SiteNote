@@ -49,6 +49,66 @@ class OrbitPhoneTests(unittest.TestCase):
                 expect(enter).to_be_visible()
                 expect(enter).to_have_attribute("href", "/workspace")
 
+    def test_intro_keeps_notebooks_together_until_landing(self):
+        for width, count in ((1350, 3), (390, 3), (390, 5), (390, 6), (1350, 10)):
+            with self.subTest(width=width, count=count), self.browser.new_context(viewport={"width": width, "height": 850}) as context:
+                page = context.new_page()
+                page.route("https://fonts.googleapis.com/**", lambda route: route.abort())
+                page.add_init_script("""addEventListener('sitenote:revealing', () => {
+                    window.landed = window.flying?.every(book => book.isConnected);
+                }, {once: true});""")
+                pending = []
+                page.route("**/api/notebooks", lambda route: pending.append(route))
+                with page.expect_request("**/api/notebooks", timeout=5000):
+                    page.goto(self.origin, wait_until="domcontentloaded")
+                expect(page.locator(".sn-open-book")).to_be_visible()
+                expect(page.locator(".sn-book").first).to_be_hidden()
+                progress = page.locator(".sn-loader-track")
+                self.assertLess(int(progress.get_attribute("aria-valuenow")), 100)
+                # The book is laid out behind the loader while the library is pending.
+                self.assertTrue(page.evaluate("""() => {
+                    const loader = document.querySelector('.sn-loader');
+                    return loader.contains(document.elementFromPoint(innerWidth / 2, innerHeight / 2))
+                        && getComputedStyle(loader).opacity === '1'
+                        && !document.querySelector('.sn-board').getAnimations().length;
+                }"""))
+                rows = [{"notebook_id": str(i), "project_name": f"Sample {i}"} for i in range(count)]
+                pending.pop().fulfill(json={"notebooks": rows})
+                expect(page.locator(".sn-stage > *")).to_have_count(count)
+                expect(progress).to_have_attribute("aria-valuenow", "100")
+                expect(page.locator(".sn-percent")).to_have_text("100%")
+                expect(page.locator(".sn-board .cov-title")).to_have_text("SiteNote")
+                self.assertTrue(page.evaluate("""() => {
+                    const edges = [...document.querySelectorAll('.sn-paired')].map(book => {
+                        const faces = [...book.querySelectorAll('.front-face, .back, .spine, .edge-right')]
+                            .map(face => face.getBoundingClientRect());
+                        return {left: Math.min(...faces.map(r => r.left)), right: Math.max(...faces.map(r => r.right)),
+                                bottom: Math.max(...faces.map(r => r.bottom))};
+                    });
+                    return edges.every((r,i) => r.left >= 0 && r.right <= innerWidth &&
+                        Math.abs(r.bottom - edges[0].bottom) < 2 && (!i || edges[i - 1].right < r.left));
+                }"""))
+                expect(page.locator("#app.sn-reveal")).to_have_count(1)
+                expect(page.locator(".sn-stage")).to_be_hidden()
+                expect(page.locator(".sn-loader")).to_have_count(0)
+                self.assertEqual(page.evaluate("""() => {
+                    window.flying = [...document.querySelectorAll('#orbit-stage .book')]
+                        .filter(book => book.getAnimations().length);
+                    const titles = selector => [...document.querySelectorAll(selector)]
+                        .map(el => el.textContent).sort();
+                    return [titles('.sn-paired .spine-title'),
+                            flying.map(el => el.querySelector('.spine-title').textContent).sort()];
+                }"""), [[row["project_name"] for row in rows]] * 2)
+                rows[0]["project_name"] = "Updated"
+                page.route("**/api/notebooks", lambda route: route.fulfill(json={"notebooks": rows}))
+                with page.expect_response("**/api/notebooks", timeout=3000):
+                    page.evaluate("window.dispatchEvent(new Event('focus'))")
+                expect(page.locator("#app.sn-reveal")).to_have_count(1)
+                expect(page.locator("#sn-boot")).to_have_count(0)
+                self.assertTrue(page.evaluate("window.landed"))
+                expect(page.locator("#orbit-stage .spine-title").filter(has_text="Updated")).to_have_count(1)
+                expect(page.locator("#app[inert]")).to_have_count(0)
+
     def test_home_reload_shows_intro_but_workspace_round_trip_does_not(self):
         page = self.browser.new_page()
         self.addCleanup(page.close)

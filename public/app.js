@@ -2740,7 +2740,10 @@ async function showHome() {
       });
     }
     orbitController?.mount();
-    window.__sitenoteReady?.();
+    // Mount and library readiness are separate so a slow library cannot block Home.
+    window.__sitenoteReady?.({
+      shelfReady: notebookInitialization.then(library => library.ready).catch(() => {})
+    });
   }
 }
 async function startReview() {
