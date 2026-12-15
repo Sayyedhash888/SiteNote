@@ -776,6 +776,7 @@ export function initOrbitHero({
     document.body.classList.add('orbit-onboarding');
 
     obBook.classList.remove('is-open');
+    obBook.dataset.auth = auth;
     obNbForm.reset();
     if (obNbGroup) {
       obNbGroup.replaceChildren(el('option', { value: '', text: 'None' }));

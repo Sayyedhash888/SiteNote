@@ -1404,15 +1404,19 @@ body.orbit-onboarding .orbit-bottom {
 
 .ob-book {
   position: relative;
-  width: min(440px, 43vw);
-  height: min(600px, 82vh);
+  width: min(480px, 44vw);
+  height: min(var(--book-height, 708px), 100svh - 64px);
   transform-style: preserve-3d;
   transform: translateX(0);
   transition: transform .7s var(--out);
 }
 
 .ob-book.is-open {
-  transform: translateX(min(180px, 16vw));
+  transform: translateX(50%);
+}
+
+.ob-book[data-auth="signup"] {
+  --book-height: 780px;
 }
 
 .ob-cover-wing {
@@ -1630,21 +1634,6 @@ body.orbit-onboarding .orbit-bottom {
 }
 
 /* Clerk mounts its root on the host itself and supplies a fixed card width. */
-.ob-book:has(.ob-sheet[data-pos="front"] #ob-clerk-host.account-clerk) {
-  width: min(480px, 44vw);
-  height: min(var(--auth-height, 708px), 100svh - 64px);
-}
-
-.ob-book:has(#ob-clerk-host.cl-signUp-root) {
-  --auth-height: 780px;
-}
-
-@media (min-width: 760px) {
-  .ob-book.is-open:has(.ob-sheet[data-pos="front"] #ob-clerk-host.account-clerk) {
-    transform: translateX(50%);
-  }
-}
-
 .ob-face-front:has(#ob-clerk-host.account-clerk) {
   gap: 8px;
   padding: 18px 24px;
@@ -2097,22 +2086,17 @@ body.orbit-onboarding .orbit-bottom {
 }
 
 @media (max-width: 759px) {
-  .ob-stage:has(#ob-clerk-host.account-clerk) {
+  .ob-stage {
     padding: 72px 12px 12px;
   }
 
-  .ob-book:has(.ob-sheet[data-pos="front"] #ob-clerk-host.account-clerk) {
+  .ob-book {
     width: min(410px, 100vw - 24px);
-    height: min(var(--auth-height, 708px), 100svh - 84px);
+    height: min(var(--book-height, 708px), 100svh - 84px);
   }
 
   .ob-face-front:has(#ob-clerk-host.account-clerk) {
     padding: 14px;
-  }
-
-  .ob-book {
-    width: min(92vw, 410px);
-    height: min(80svh, 580px);
   }
 
   .ob-book.is-open {
