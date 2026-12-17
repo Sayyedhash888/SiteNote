@@ -64,6 +64,9 @@ class ReviewPolishTests(unittest.TestCase):
             ("touchMove", [{"x": x + 130, "y": y + 5}]),
             ("touchEnd", []),
         ):
+            # Space the samples like a drawn line. An instantaneous swipe can
+            # suppress the following tap as a fling cancellation in Chromium.
+            page.wait_for_timeout(60)
             input_device.send("Input.dispatchTouchEvent", {"type": event, "touchPoints": points})
 
     def test_guest_draft_is_below_the_preview_without_resizing_the_marked_view(self):
@@ -229,6 +232,17 @@ class ReviewPolishTests(unittest.TestCase):
         expect(panel.get_by_text("Your draft is not shared.", exact=False)).to_be_visible()
         page.locator("#close-notes").tap()
         expect(page.locator("#client-batch-share")).to_be_visible()
+
+    def test_owner_tools_fit_short_portrait_and_landscape(self):
+        page = self.enter_review(width=320)
+        for width, height in ((320, 568), (568, 320), (640, 360), (844, 390)):
+            page.set_viewport_size({"width": width, "height": height})
+            for selector in ("#marker", "#focus-note"):
+                expect(page.locator(selector)).to_be_in_viewport(ratio=1)
+            title = page.locator("#project-title").bounding_box()
+            status = page.locator(".header-status").bounding_box()
+            self.assertTrue(title["x"] + title["width"] <= status["x"] or
+                            title["y"] + title["height"] <= status["y"])
 
     def test_phone_slate_settings_are_in_line_without_losing_preview_height(self):
         for width in (390, 320):

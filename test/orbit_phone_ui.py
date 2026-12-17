@@ -88,7 +88,8 @@ class OrbitPhoneTests(unittest.TestCase):
                     return edges.every((r,i) => r.left >= 0 && r.right <= innerWidth &&
                         Math.abs(r.bottom - edges[0].bottom) < 2 && (!i || edges[i - 1].right < r.left));
                 }"""))
-                expect(page.locator("#app.sn-reveal")).to_have_count(1)
+                # Sample on the first reveal frame, before the shortest flight ends.
+                page.wait_for_function("() => document.querySelector('#app.sn-reveal')")
                 expect(page.locator(".sn-stage")).to_be_hidden()
                 expect(page.locator(".sn-loader")).to_have_count(0)
                 self.assertEqual(page.evaluate("""() => {
@@ -750,13 +751,15 @@ class OrbitPhoneTests(unittest.TestCase):
             ".every(book => getComputedStyle(book).opacity === '1')"
         )
 
-        for width, height in [(390, 780), (520, 790), (558, 790), (320, 568), (390, 660), (844, 390), (390, 780)]:
+        for width, height in [(390, 780), (520, 790), (558, 790), (320, 568), (390, 660), (667, 375), (844, 390), (390, 780)]:
             with self.subTest(width=width, height=height):
                 page.set_viewport_size({"width": width, "height": height})
                 # Resizing repositions the deck, but it shouldn't send covers through the hero.
                 page.evaluate("() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))")
                 self.assert_deck_clear(page)
                 if width > height:
+                    for chip in page.locator(".orbit-chip").all():
+                        chip.tap(trial=True, timeout=2000)
                     self.check_mode_switch(page)
 
     def check_mode_switch(self, page):

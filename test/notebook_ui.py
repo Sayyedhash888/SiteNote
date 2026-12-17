@@ -205,7 +205,9 @@ class NotebookInteractionTests(unittest.TestCase):
             if not real_target:
                 page.route(preview_url, lambda route: route.fulfill(content_type="text/html", body="""
                     <style>body{margin:0;background:#e2f2ed;color:#172838;font:22px system-ui}
-                    header{padding:34px;background:#24425b;color:white} section{height:180vh;padding:28px}
+                    header{padding:34px;background:#24425b;color:white} section{height:110vh;padding:28px}
+                    /* Keep the second capture distinct from a blank single-colour frame. */
+                    section + section{background:#d4e0ed}
                     aside{position:absolute;left:44%;top:35%;width:12%;height:8%;background:#9d720d}</style>
                     <header><strong>SiteNote capture fixture</strong></header>
                     <section><h1>Visible webpage content</h1><p>Captured from a separate origin.</p></section>
@@ -313,10 +315,13 @@ class NotebookInteractionTests(unittest.TestCase):
             self.assertGreater(frame.evaluate("() => scrollY"), offset)
         ink = """canvas => canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height)
             .data.some((value, index) => index % 4 === 3 && value > 0)"""
-        self.assertFalse(canvas.evaluate(ink))
+        # The uninstrumented cross-origin site is matched from sampled tab frames.
+        desktop.wait_for_function("canvas => !(" + ink + ")(canvas)",
+                                  arg=canvas.element_handle(), timeout=3000)
         desktop.locator("#marker").click()
         mouse_drag(bounds["x"] + 550, bounds["y"] + 320, 70, 60)
-        desktop.locator("#browse").click()
+        # Share explicitly to hold this view even if live matching succeeds.
+        desktop.locator("#client-batch-share").click()
         expect(desktop.locator("#notes-count")).to_have_text("2")
         expect(locked).to_be_visible()
         expect(desktop.get_by_role("button", name="More drawing tools")).to_be_disabled()

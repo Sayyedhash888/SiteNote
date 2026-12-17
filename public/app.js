@@ -2111,9 +2111,9 @@ function renderLiveDrafts() {
       control.dataset.livePin = item.id;
       control.dataset.matchState = match.match_state;
       control.setAttribute('aria-label', 'Open pin for ' + item.text);
-      control.dataset.pinEdge = match.point[0] < 50 ? 'start' : 'end';
+      control.dataset.pinEdge = match.point[0] < 50 ? 'end' : 'start';
       control.style.setProperty('--pin-x', match.point[0] + '%');
-      control.style.top = match.point[1] + '%';
+      control.style.top = 'clamp(32px, ' + match.point[1] + '%, 100%)';
       control.onclick = () => {
         filter = historyMode = 'all';
         $('history-filter').value = 'all';
@@ -2218,9 +2218,9 @@ function renderLiveDrafts() {
           const badge = node('button', 'markup-badge', '#' + (state.notes.findIndex(note => note.id === item.id) + 1));
           badge.type = 'button';
           badge.setAttribute('aria-label', 'Open review note ' + (state.notes.findIndex(note => note.id === item.id) + 1));
-          badge.dataset.pinEdge = point[0] < 50 ? 'start' : 'end';
+          badge.dataset.pinEdge = point[0] < 50 ? 'end' : 'start';
           badge.style.setProperty('--pin-x', point[0] + '%');
-          badge.style.top = point[1] + '%';
+          badge.style.top = 'clamp(32px, ' + point[1] + '%, 100%)';
           plane.append(badge);
         }
       }

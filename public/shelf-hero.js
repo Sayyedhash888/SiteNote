@@ -431,7 +431,6 @@ export function initShelfHero({ openMcpSettings, openNotebook, createNotebook, d
   const detailTitle = document.getElementById('ds-title');
   const detailMeta = document.getElementById('ds-meta');
   const detailDesc = document.getElementById('ds-desc');
-  const detailNote = document.getElementById('ds-note');
   const detailCta = document.getElementById('ds-cta');
   const detailCtaLabel = document.getElementById('ds-cta-label');
   const detailGroupSelect = document.getElementById('ds-detail-group');
@@ -466,6 +465,16 @@ export function initShelfHero({ openMcpSettings, openNotebook, createNotebook, d
   let items = [NEW_NOTEBOOK_ITEM];
   let activeFilter = 'ALL';
   let listMode = false;
+  let prefersList = false;
+  const shortShelf = matchMedia('(max-height: 549px), (min-width: 768px) and (max-height: 650px)');
+  function syncShelfLayout() {
+    const empty = !storedNotebooks.length;
+    listToggle.hidden = empty || shortShelf.matches;
+    const useList = !empty && (prefersList || shortShelf.matches);
+    if (listMode !== useList) showNotebookList(useList);
+    positionTabIndicator();
+  }
+  shortShelf.addEventListener('change', syncShelfLayout);
   let tapes = [];
 
   // Geometry & physics state
@@ -900,7 +909,6 @@ export function initShelfHero({ openMcpSettings, openNotebook, createNotebook, d
       detailTitle.textContent = item.title;
       detailMeta.textContent = `${item.mode} / ${item.notes} ANNOTATIONS / ${item.status}`;
       detailDesc.textContent = item.description;
-      detailNote.textContent = 'Synced via SiteNote MCP Server';
       detailCtaLabel.textContent = item.mode === 'SLATE' ? 'OPEN IN SLATE' : 'OPEN IN ZEPHYR';
     }
 
@@ -1124,7 +1132,10 @@ export function initShelfHero({ openMcpSettings, openNotebook, createNotebook, d
   prevBtn.addEventListener('click', event => { event.stopPropagation(); stepShelf(-1); });
   nextBtn.addEventListener('click', event => { event.stopPropagation(); stepShelf(1); });
 
-  listToggle.addEventListener('click', () => showNotebookList(!listMode));
+  listToggle.addEventListener('click', () => {
+    prefersList = !listMode;
+    syncShelfLayout();
+  });
 
   playRing.addEventListener('pointerdown', event => event.stopPropagation());
   playRing.addEventListener('click', event => {
@@ -1280,6 +1291,7 @@ export function initShelfHero({ openMcpSettings, openNotebook, createNotebook, d
       T = targetIdx;
       hoveredV = -1;
       buildTapes();
+      syncShelfLayout();
       setCaptionImmediate(items[targetIdx]);
       updateArrows();
       closeDetail(false);
@@ -1457,8 +1469,7 @@ export function initShelfHero({ openMcpSettings, openNotebook, createNotebook, d
       storedNotebooks = Array.isArray(rows) ? rows.map((r, idx) => mapNotebookRow(r, idx, groups)) : [];
       const isEmpty = storedNotebooks.length === 0;
       root.classList.toggle('shelf-is-empty', isEmpty);
-      listToggle.hidden = isEmpty;
-      if (isEmpty && listMode) showNotebookList(false);
+
       emptyState.hidden = !isEmpty;
       const actionSlot = isEmpty ? emptyAction : workspaceAction;
       if (workspaceBtn.parentElement !== actionSlot) actionSlot.append(workspaceBtn);
@@ -1474,6 +1485,7 @@ export function initShelfHero({ openMcpSettings, openNotebook, createNotebook, d
       s = T;
       hoveredV = -1;
       buildTapes();
+      syncShelfLayout();
       setCaptionImmediate(items[Math.round(T)] || items[0]);
       updateArrows();
     },
