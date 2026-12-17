@@ -128,6 +128,10 @@
       display: grid; place-content: center; justify-items: center; gap: 16px;
       text-align: center; padding: 24px;
     }
+    .sn-workspace-link {
+      position: absolute; right: 16px; top: 12px; z-index: 6;
+      padding: 12px; color: inherit; text-underline-offset: 3px;
+    }
     .sn-loader svg { width: 48px; height: 48px; color: var(--sn-cobalt); }
     .sn-loader [role="status"] { margin: 0; font-size: 13px; font-weight: 600; letter-spacing: .025em; }
     .sn-loader-track { width: 144px; height: 2px; overflow: hidden; background: #1f3fb022; }
@@ -187,6 +191,7 @@
     <div class="sn-floor" aria-hidden="true"></div>
     <div class="sn-stage" aria-hidden="true"></div>
     <div class="sn-book" hidden><svg viewBox="0 0 64 64"><use href="#sn-folded-page"/></svg></div>
+    <a class="sn-workspace-link" href="/workspace">Skip to workspace</a>
     <div class="sn-loader">
       <svg aria-hidden="true" viewBox="0 0 64 64"><use href="#sn-folded-page-duotone"/></svg>
       <p role="status">Opening SiteNote Home…</p>
@@ -301,7 +306,7 @@
         target = value;
         cancelAnimationFrame(progressFrame);
         function paint(now) {
-          const t = reduced.matches ? 1 : Math.min(1, Math.max(0, now - start) / 260);
+          const t = reduced.matches ? 1 : Math.min(1, Math.max(0, now - start) / 130);
           shown = Math.round(from + (target - from) * t);
           percent.textContent = shown + '%';
           track.setAttribute('aria-valuenow', shown);
@@ -315,7 +320,7 @@
       async function completeProgress() {
         await new Promise(resolve => advance(100, resolve));
         // Leave the completed bar visible for a beat before fading the loader.
-        await new Promise(resolve => setTimeout(resolve, 160));
+        await new Promise(resolve => setTimeout(resolve, 80));
       }
       const sceneReady = mounted.then(info => {
         advance(45);
@@ -465,16 +470,16 @@
 
           const flights = pairs.map(({ el, slot, start }) => {
             return el.animate([{ transform: start }, { transform: el.style.transform }], {
-              duration: 780, delay: 100 * Math.abs(2 * slot - 1),
+              duration: 350, delay: 30 * Math.abs(2 * slot - 1),
               easing: 'cubic-bezier(.45, 0, .16, 1)', fill: 'backwards'
             });
           });
           const fade = [{ opacity: 0 }, { opacity: 1 }];
           for (const el of stage.parentElement.querySelectorAll('.orbit-topbar, .orbit-hero, .orbit-bottom')) {
-            el.animate(fade, { delay: 470, duration: 390, fill: 'backwards' });
+            el.animate(fade, { delay: 100, duration: 220, fill: 'backwards' });
           }
           for (const shadow of stage.querySelectorAll('.bshadow:not([hidden])')) {
-            shadow.animate([{opacity: 0}, {opacity: shadow.style.opacity}], { delay: 420, duration: 340, fill: 'backwards' });
+            shadow.animate([{opacity: 0}, {opacity: shadow.style.opacity}], { delay: 120, duration: 200, fill: 'backwards' });
           }
           // Switch to the live books at the same pose. Never fade duplicate covers over them.
           overlay.classList.add('sn-flying');
@@ -539,15 +544,15 @@
           if (handingOff || !pairs.length || reduced.matches) return;
           const loader = overlay.querySelector('.sn-loader');
           await loader.animate([{ opacity: 1 }, { opacity: 0 }], {
-            duration: 300, easing: 'ease-out', fill: 'forwards'
+            duration: 110, easing: 'ease-out', fill: 'forwards'
           }).finished.catch(() => {});
           if (handingOff) return;
           loader.remove();
           drift = openBook.animate([{ scale: '1' }, { scale: '1.04' }], {
-            duration: 1400, easing: 'ease-out', fill: 'both'
+            duration: 500, easing: 'ease-out', fill: 'both'
           });
           const turnTiming = {
-            duration: 1060, easing: 'cubic-bezier(.32, 0, .18, 1)', fill: 'both'
+            duration: 380, easing: 'cubic-bezier(.32, 0, .18, 1)', fill: 'both'
           };
           openBook.animate([{ transform: 'translateX(0)' }, { transform: 'translateX(48%)' }], turnTiming);
           return board.animate([
@@ -1072,7 +1077,6 @@
               <div class="ds-mask"><h2 id="ds-title" class="ds-line ds-title"></h2></div>
               <div class="ds-mask"><span id="ds-meta" class="ds-line ds-meta lbl"></span></div>
               <div class="ds-mask"><p id="ds-desc" class="ds-line ds-desc"></p></div>
-              <div class="ds-mask"><p id="ds-note" class="ds-line ds-note"></p></div>
               <div class="ds-mask">
                 <div class="ds-line ds-group-row">
                   <label class="ds-field-label lbl" for="ds-detail-group">MOVE TO GROUP</label>

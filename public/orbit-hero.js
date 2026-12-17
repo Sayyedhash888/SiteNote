@@ -393,7 +393,6 @@ export function initOrbitHero({
         index: i,
         el: bookEl,
         shadow: shadowEl,
-        glare: frontFace.lastElementChild,
         bookPaint: {},
         shadowPaint: {},
         p: {
@@ -1134,11 +1133,10 @@ export function initOrbitHero({
       depthOrder.push(b);
       paint(style, b.bookPaint, 'pointer-events', o > 0.15 && !onboardingOpen && !navigating ? 'auto' : 'none');
       paint(style, b.bookPaint, '--open', Math.max(0, Math.min(1, open)).toFixed(4));
-      // Only this decorative leaf needs the moving light. Do not invalidate the entire book tree.
-      const gx = (ry / 22).toFixed(3);
-      if (b.gx !== gx) {
-        b.gx = gx;
-        b.glare.style.transform = `translateX(${(gx * 18).toFixed(3)}%)`;
+      const closed = open <= .0001;
+      if (closed !== b.closed) {
+        b.el.classList.toggle('is-closed', closed);
+        b.closed = closed;
       }
 
       const shX = 8 + Math.max(0, z) * 0.11;

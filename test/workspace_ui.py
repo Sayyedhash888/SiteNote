@@ -177,6 +177,27 @@ class WorkspaceTests(unittest.TestCase):
         expect(self.page).to_have_url(self.origin + "/owner/" + room["owner"])
         expect(self.page.locator("#project-title")).to_have_text(title)
 
+    def test_short_shelf_keeps_inspect_tappable_and_survives_rotation(self):
+        self.page.set_viewport_size({"width": 320, "height": 568})
+        self.page.goto(self.origin + "/workspace")
+        self.page.locator("#shelf-workspace-btn").tap()
+        expect(self.page.locator("#ds-create-submit")).to_be_in_viewport(ratio=1)
+        title = "Northwind mobile checkout review"
+        self.page.locator("#ds-create-title").fill(title)
+        self.page.locator("#ds-create-url").fill("https://example.org")
+        self.page.locator("#ds-create-submit").tap()
+        inspect = self.page.locator("#shelf-play-ring")
+        expect(inspect).to_be_in_viewport(ratio=1)
+        inspect.tap()
+        expect(self.page.locator("#ds-cta")).to_be_in_viewport(ratio=1)
+        self.page.locator("#ds-close").tap()
+        self.page.set_viewport_size({"width": 844, "height": 390})
+        row = self.page.get_by_role("button", name="Open " + title)
+        expect(row).to_be_in_viewport(ratio=1)
+        row.tap(trial=True)
+        self.page.set_viewport_size({"width": 390, "height": 844})
+        inspect.tap(trial=True)
+
     def test_saved_shelf_controls_are_touch_sized(self):
         self.seed_shelf()
         for width, height in ((390, 780), (320, 568)):
@@ -353,6 +374,8 @@ class WorkspaceTests(unittest.TestCase):
             .observe(track, {subtree: true, attributes: true, attributeFilter: ['data-active']});
         }""")
         self.page.set_viewport_size({"width": 600, "height": 440})
+        expect(self.page.locator("#shelf-list")).to_be_visible()
+        self.page.set_viewport_size({"width": 600, "height": 740})
         expect(cover).not_to_have_css("width", before)
         self.assertEqual(self.page.evaluate("window.shelfActiveWrites"), 0)
         expect(active).to_have_text("Alpha")

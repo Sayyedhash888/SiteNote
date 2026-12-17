@@ -183,16 +183,17 @@ class LocalBridgeTests(unittest.TestCase):
             page.goto(origin, wait_until="domcontentloaded")
             cover = page.locator(".sn-board")
             expect(cover).to_be_visible()
-            cover.evaluate("(board) => board.getAnimations()[0].finished")
             expect(page.locator("#home")).to_be_hidden()
+            # The cover stays closed until the notebook library is ready.
+            self.assertEqual(len(pending_auth), 1)
+            pending_auth[0].continue_()
+            page.wait_for_function("() => document.querySelector('.sn-board')?.getAnimations().length")
 
             page.set_viewport_size({"width": 844, "height": 390})
             page.wait_for_function("""() => {
                 const book = document.querySelector('.sn-open-book').getBoundingClientRect();
                 return Math.abs(book.left - innerWidth / 2) < book.width / 8;
             }""")
-            self.assertEqual(len(pending_auth), 1)
-            pending_auth[0].continue_()
             expect(page.locator("#sn-boot")).to_have_count(0)
             expect(page.get_by_role("link", name="Enter Workspace", exact=True)).to_be_visible()
         finally:
