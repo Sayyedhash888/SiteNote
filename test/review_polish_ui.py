@@ -244,6 +244,22 @@ class ReviewPolishTests(unittest.TestCase):
             self.assertTrue(title["x"] + title["width"] <= status["x"] or
                             title["y"] + title["height"] <= status["y"])
 
+    def test_signed_out_slate_notice_leaves_room_for_tools(self):
+        page = self.enter_review(mode="solo", width=320, no_capture=True)
+        expect(page.locator("#connection")).to_have_text("Sync live")
+        # The local Node runtime has no temporary rooms. Use the hosted controls.
+        page.evaluate("""() => {
+            document.querySelector('#temporary-review-note').hidden = false;
+            document.querySelector('#save-temporary-notebook').textContent = 'Sign in to save';
+            const share = document.querySelector('#share');
+            share.hidden = false;
+            share.lastChild.textContent = 'Sign in for a client link';
+        }""")
+        for width, height in ((320, 568), (390, 844), (568, 320), (640, 360), (844, 390)):
+            page.set_viewport_size({"width": width, "height": height})
+            for selector in ("#save-temporary-notebook", "#marker", "#focus-note"):
+                expect(page.locator(selector)).to_be_in_viewport(ratio=1)
+
     def test_phone_slate_settings_are_in_line_without_losing_preview_height(self):
         for width in (390, 320):
             with self.subTest(width=width):
