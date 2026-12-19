@@ -735,7 +735,8 @@ function createStore(storage, credential = id) {
 
   function snapshotBytes(session, snapshotId) {
     const note = session.notes.find(item =>
-      item.before?.id === snapshotId || item.after?.id === snapshotId || item.history.some(event => event.snapshot?.id === snapshotId));
+      item.before?.id === snapshotId || item.after?.id === snapshotId || item.crop?.id === snapshotId ||
+      item.history.some(event => event.snapshot?.id === snapshotId));
     return note && storage.readImage(snapshotId, note.id);
   }
 
@@ -777,7 +778,22 @@ function readNotebookPin(value) {
     element = { selector, role, name, tag };
   }
   const position = readScroll(scroll);
-  return { point, route, ...(element ? { element } : {}), viewport: { ...readViewport(viewport), dpr }, dom: readWitness(dom, false) || { available: false },
+  const witness = readWitness(dom, false);
+  let marks;
+  if (value.marks !== undefined) {
+    if (!Array.isArray(value.marks) || value.marks.length > 100) throw new ReviewError(400, 'Invalid mark bounds.');
+    marks = value.marks.map(mark => {
+      const { id, type, from, to, point, start, end } = mark || {};
+      const line = type === 'arrow' || type === 'line';
+      if (!short(id, 80) || !/^[\w-]+$/.test(id) || !['geo', 'arrow', 'line', 'text', 'draw', 'highlight'].includes(type) ||
+          !isPosition(from) || !isPosition(to) || !isPosition(point) || from[0] > to[0] || from[1] > to[1] ||
+          (line && (!isPosition(start) || !isPosition(end)))) throw new ReviewError(400, 'Invalid mark bounds.');
+      return { id, type, from, to, point, ...(line ? { start, end } : {}) };
+    });
+  }
+  return { point, route, ...(element ? { element } : {}), viewport: { ...readViewport(viewport), dpr },
+    dom: witness ? { ...witness, available: !!witness.dom_context } : { available: false },
+    ...(marks?.length ? { marks } : {}),
     ...(visual_patch ? { visual_patch } : {}), ...(position ? { scroll: position } : {}) };
 }
 

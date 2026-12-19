@@ -1,5 +1,5 @@
 import { box, caps, colors, defaultStyle, fractionalIndex, geometry, hitShape, normalizeStyle, rotatePoint,
-  routePath, shapeKinds, simplify } from './canvas-engine.mjs';
+  routePath, shapeKinds, simplify, markGeometry } from './canvas-engine.mjs';
 import { hatchDefinitions, hatchId, paintShapes, paintSketch } from './canvas-render.mjs';
 import { viewportMismatch } from './visual-patch.mjs';
 
@@ -1078,7 +1078,10 @@ export function createCanvasEditor({ wrap, dock, primary, preview, getRoute, get
     wipe() { finishInput(); changes.clear(); versions.clear(); past.length = future.length = 0; choose([]); changed(); },
     freeze() {
       const v = view(), visible = canvasShapes();
-      return { route_path: route || routePath(getRoute()), shapes: [...visible.values()], view: v, pins: pins(v),
+      const pinMap = pins(v);
+      const marks = [...changes.values()].filter(Boolean)
+        .map(shape => markGeometry(shape, v, visible, id => pinMap[id])).filter(Boolean);
+      return { route_path: route || routePath(getRoute()), shapes: [...visible.values()], view: v, pins: pinMap, marks,
         matchesView: !route || route === routePath(getRoute()),
         ops: [...changes].map(([id, shape]) => ({ id, version: versions.get(id),
           type: shape ? (versions.get(id) ? 'shape:patch' : 'shape:upsert') : 'shape:delete', ...(shape ? { shape } : {}) })) };

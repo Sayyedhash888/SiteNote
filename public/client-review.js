@@ -239,8 +239,11 @@ function createClientReview({ preview, send, storage, saved, onUnavailable, auth
     const hasMarks = !!(data.strokes.length || data.textAnnotations.length || canvas.ops.length);
     if (managed() || hasCanvas) Object.assign(body, { commit_id: id, canvas_ops: canvas.ops, route_path: canvas.route_path });
     const firstShape = canvas.ops.find(op => op.shape)?.shape;
-    const position = data.textAnnotations[0]?.position || data.strokes[0]?.points[0] ||
+    const target = canvas.marks?.find(mark => mark.type === 'arrow') ||
+      canvas.marks?.find(mark => mark.type !== 'text') || canvas.marks?.[0];
+    const position = data.textAnnotations[0]?.position || data.strokes[0]?.points[0] || target?.point ||
       (firstShape ? [firstShape.x, firstShape.y].map(n => Math.max(0, Math.min(100, n))) : [50, 50]);
+    const witness = local && hasMarks && !chosen ? preview.inspectPoint?.(position) : undefined;
     const prepared = !chosen && !retryCapture && localFrame && localFrame.key === current.key ? localFrame : null;
     localFrame = undefined;
     const browseLocally = local && !chosen && !afterCapture && !keepView && !retryCapture;
@@ -262,7 +265,8 @@ function createClientReview({ preview, send, storage, saved, onUnavailable, auth
             try { tracked = await trackView?.(source, body, canvas.ops, live, position); } catch { /* Evidence can still be saved. */ }
           }
           const cropped = chosen && !hasMarks && imageViewport;
-          const image = cropped ? source : await composite(source, canvas, data, managed());
+          const image = cropped ? source : await composite(source, canvas, data, managed(), false,
+            prepared && target ? position : undefined);
           return { image, snapshot: await (await storage).prepareSnapshot(image, managed(), persistent),
             viewport: cropped ? imageViewport : tabCapture ? live.viewport : viewport, patch: image.visual_patch };
         } finally {
@@ -287,6 +291,10 @@ function createClientReview({ preview, send, storage, saved, onUnavailable, auth
       body.canvas_composited = true;
       if (managed() || hasCanvas || preview.isDirect?.()) {
         body.pin = pinFor(body, { ...current, page: route }, position);
+        if (canvas.marks?.length) body.pin.marks = canvas.marks;
+        const dom = await witness;
+        if (stopped || pageGeneration !== pageAtStart) return false;
+        if (dom?.dom_context) body.pin.dom = dom;
         if (evidence?.patch) body.pin.visual_patch = evidence.patch;
       }
       const entry = { id, order: ++nextOrder, body, canvas: { ops: canvas.ops, route_path: canvas.route_path } };

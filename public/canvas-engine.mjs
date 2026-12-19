@@ -142,6 +142,23 @@ export function geometry(shape, view, shapes = new Map(), pinPoint) {
   return { bounds, center, closed: true, points: outline(shape.geo_kind, w, h).map(place) };
 }
 
+// Use the same projected geometry as the screenshot, including scroll, rotation
+// and bound arrowheads. All persisted coordinates are viewport percentages.
+export function markGeometry(shape, view, shapes, pinPoint) {
+  const { points, curve } = geometry(shape, view, shapes, pinPoint);
+  if (!points.length) return;
+  const percent = ([x, y]) => [x * 100 / view.width, y * 100 / view.height]
+    .map(n => Math.max(0, Math.min(100, Math.round(n * 10000) / 10000)));
+  const xs = points.map(p => p[0]), ys = points.map(p => p[1]);
+  const left = Math.min(...xs), right = Math.max(...xs), top = Math.min(...ys), bottom = Math.max(...ys);
+  if (right < 0 || bottom < 0 || left > view.width || top > view.height) return;
+  const from = percent([left, top]), to = percent([right, bottom]);
+  const target = shape.type === 'arrow' ? curve[shape.props.style.endCap === 'none' && shape.props.style.startCap !== 'none' ? 0 : 2] :
+    shape.type === 'text' ? [left, top] : [(left + right) / 2, (top + bottom) / 2];
+  return { id: shape.id, type: shape.type, from, to, point: percent(target),
+    ...(curve ? { start: percent(curve[0]), end: percent(curve[2]) } : {}) };
+}
+
 function inPolygon(point, vertices) {
   const [x, y] = point;
   let inside = false;

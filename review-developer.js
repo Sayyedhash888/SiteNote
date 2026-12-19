@@ -2,7 +2,7 @@ const { ReviewError, publicNote, activeAiClaim } = require('./review-model');
 const { noteContext } = require('./review-export');
 const { agentFixInput } = require('./review-input');
 
-function developerReview(store, owner, bridgeOnline, broadcast) {
+function developerReview(store, owner, bridgeOnline, broadcast, withMarkBounds = note => note) {
   const current = () => store.find(owner);
   return {
     review() {
@@ -14,12 +14,12 @@ function developerReview(store, owner, bridgeOnline, broadcast) {
     note(id) {
       const note = current().notes.find(item => item.id === id);
       if (!note) throw new ReviewError(404, 'This review item could not be found.');
-      return { ...noteContext(note), ...activeAiClaim(note) };
+      return { ...noteContext(withMarkBounds(note)), ...activeAiClaim(note) };
     },
     snapshot(id, type) {
       const session = current();
       const note = session.notes.find(item => item.id === id);
-      const image = note && ['before', 'after'].includes(type) && note[type] && store.snapshotBytes(session, note[type].id);
+      const image = note && ['before', 'after', 'crop'].includes(type) && note[type] && store.snapshotBytes(session, note[type].id);
       if (!image) throw new ReviewError(404, 'This snapshot could not be found.');
       return { data: Buffer.from(image).toString('base64') };
     },

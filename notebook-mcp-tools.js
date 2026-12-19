@@ -167,11 +167,11 @@ function registerNotebookTools(server, api, { defaultNotebookId, pinned, onSelec
     ...target, note_id, text: z.string().trim().min(1).max(1000), request_id: requestId, parent_reply_id: note_id.optional()
   }, false, async ({ note_id, text, request_id, parent_reply_id, ...scope }) => api((await feedbackPath(scope)) + '/' + note_id + '/reply',
     { text, author: 'Agent', operationId: request_id || randomUUID(), parentReplyId: parent_reply_id }));
-  register('get_note_context', 'Read one note with its evidence metadata, anchors, version, history and active claim.', {
+  register('get_note_context', 'Read note evidence, version, history and claim. pin.dom.dom_context identifies the element at the mark. pin.marks uses viewport percentages, from top-left to bottom-right, with start and end for arrows. Request a crop when present.', {
     ...target, noteId: note_id
   }, true, async args => api((await feedbackPath(args)) + '/' + args.noteId));
-  server.registerTool('get_annotation_snapshot', { description: 'Read the saved before or after WebP for one note.',
-    inputSchema: { ...target, annotation_id: note_id, type: z.enum(['before','after']) },
+  server.registerTool('get_annotation_snapshot', { description: 'Read the saved before, after or close-up crop WebP for one note.',
+    inputSchema: { ...target, annotation_id: note_id, type: z.enum(['before','after','crop']) },
     annotations: { readOnlyHint: true, destructiveHint: false } }, async args => {
     const { data } = await api((await feedbackPath(args)) + '/' + args.annotation_id + '/' + args.type);
     return { content: [{ type: 'image', mimeType: 'image/webp', data }] };

@@ -244,7 +244,7 @@ export function paintSketch(canvas, shapes, { width, height }, scroll) {
     { width, height, scrollX: scroll?.x || 0, scrollY: scroll?.y || 0 });
 }
 
-export async function compositeEvidence(image, view, shapes, pinPositions, legacy, managed = true, included, transparent = false) {
+export async function compositeEvidence(image, view, shapes, pinPositions, legacy, managed = true, included, transparent = false, point) {
   const { encodeSnapshot, webpDataUrl } = await import('./snapshot-encoding.js');
   const { imageBlob } = await import('./local-snapshots.js');
   const liveCapture = typeof ImageBitmap !== 'undefined' && image instanceof ImageBitmap;
@@ -269,6 +269,17 @@ export async function compositeEvidence(image, view, shapes, pinPositions, legac
     const ctx = canvas.getContext('2d');
     if (bitmap) ctx.drawImage(bitmap, 0, 0);
     else if (!transparent) { ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, canvas.width, canvas.height); }
+    // The first pointer press can be a box corner or an arrow's tail.
+    // Sample the final target before painting the marks over it.
+    let patch = image?.visual_patch;
+    if (point && managed && bitmap) {
+      patch = undefined;
+      try {
+        const { cssFrame, extractPatch } = await import('./visual-patch.mjs');
+        const frame = cssFrame(canvas, view.width, view.height);
+        patch = extractPatch(frame, point[0] * frame.width / 100, point[1] * frame.height / 100);
+      } catch { /* Optional matching must not block the screenshot. */ }
+    }
     ctx.scale(canvas.width / view.width, canvas.height / view.height);
     paintShapes(ctx, new Map(shapes.map(shape => [shape.id, shape])), view, id => pinPositions?.[id], undefined, included);
     for (const stroke of legacy.strokes) {
@@ -299,6 +310,6 @@ export async function compositeEvidence(image, view, shapes, pinPositions, legac
     if (transparent) return { drawingOnly: true, blob: await new Promise(resolve => canvas.toBlob(resolve)) };
     const result = await encodeSnapshot(canvas, { x: 0, y: 0, width: canvas.width, height: canvas.height },
       image ? (managed ? 'live' : 'live-legacy') : managed ? 'context' : 'legacy');
-    return { ...result, url: await webpDataUrl(result.blob), visual_patch: image?.visual_patch };
+    return { ...result, url: await webpDataUrl(result.blob), visual_patch: patch };
   } finally { if (!liveCapture) bitmap?.close?.(); }
 }

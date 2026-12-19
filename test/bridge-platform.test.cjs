@@ -117,3 +117,22 @@ test('background setup reports an unreachable app port and exits', { timeout: 15
   assert.match(output, /Start the app on that port/);
   assert.ok(output.includes(String(port)));
 });
+
+test('background launcher reports a child download failure before IPC is ready', { timeout: 15000 }, async t => {
+  let downloads = 0;
+  const notebook = http.createServer((req, res) => {
+    if (++downloads === 1) return res.end("require('./public/bridge.js')");
+    res.writeHead(503).end();
+  });
+  notebook.listen(0, '127.0.0.1');
+  await once(notebook, 'listening');
+  t.after(() => notebook.close());
+  const origin = 'http://127.0.0.1:' + notebook.address().port;
+  const command = bridgeCommand('--background 3210', 'owner-key', origin);
+  const child = spawn(process.execPath, ['-e', command.split("'")[1], '--', '--background', '3210', 'owner-key', origin]);
+  let error = '';
+  child.stderr.on('data', chunk => { error += chunk; });
+  assert.equal((await once(child, 'close'))[0], 1);
+  assert.match(error, /Bridge download failed: HTTP 503/);
+  assert.doesNotMatch(error, /owner-key/);
+});

@@ -36,7 +36,7 @@ function createReviewMcp({ review, note, snapshot, fix, claim, release, reply })
   server.registerTool('get_note_context', read('Read a saved note, history, viewport and captured anchors, plus local snapshot metadata.', { noteId }),
     async ({ noteId }) => textResult(snapshotFlags(await note(noteId))));
   server.registerTool('get_annotation_snapshot', read('Fetch the saved WebP image for a note when visual evidence is needed.',
-    { annotation_id: noteId, type: z.enum(['before', 'after']) }), async ({ annotation_id, type }) => {
+    { annotation_id: noteId, type: z.enum(['before', 'after', 'crop']) }), async ({ annotation_id, type }) => {
       const image = await snapshot(annotation_id, type);
       return { content: [{ type: 'image', mimeType: 'image/webp', data: image.data }] };
     });

@@ -171,7 +171,8 @@ function developer(req, _res, next) {
   next();
 }
 
-const developerApi = owner => developerReview(store, owner, relay.online, broadcast);
+const developerApi = owner => developerReview(store, owner, relay.online, broadcast,
+  note => store.canvas.withMarkBounds(note, roomId(store.find(owner))));
 
 app.disable('x-powered-by');
 app.use((req, res, next) => {

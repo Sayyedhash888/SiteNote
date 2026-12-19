@@ -1,6 +1,6 @@
 const assert = require('node:assert/strict');
 const { generateKeyPairSync, randomUUID, sign } = require('node:crypto');
-const { execFile } = require('node:child_process');
+const { execFile, spawn } = require('node:child_process');
 const { mkdtemp, writeFile, rm } = require('node:fs/promises');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
@@ -377,11 +377,26 @@ test('Clerk sessions own Worker notebooks while guest, bridge and agent credenti
   const credentials = await read(call('/api/dev/bridge', { auth: agent }));
   assert.equal(credentials.owner_key, localBook.owner_key);
   assert.equal((await read(call('/api/dev/bridge?notebook_id=' + localBook.notebook_id, { auth: alice }))).previewId, credentials.previewId);
-  const launch = /^node -e "([^"]+)" -- --background (\d+) ([\w-]+) "([^"]+)"$/.exec(localBook.bridge.background_command);
+  const launch = /^node -e '([^']+)' -- --background (\d+) ([\w-]+) '([^']+)'$/.exec(localBook.bridge.background_command);
   assert.ok(launch, 'MCP returned a background launcher');
   const [, script, localPort, key, backend] = launch;
   const run = require('node:util').promisify(execFile);
-  const { stdout } = await run(process.execPath, ['-e', script, '--', '--background', localPort, key, backend], { timeout: 40000 });
+  async function launchBridge(command, argv) {
+    if (process.platform !== 'win32') return run(process.execPath, argv, { timeout: 40000 });
+    const shell = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', command],
+      { timeout: 15000, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+    let stdout = '', stderr = '';
+    shell.stdout.on('data', chunk => { stdout += chunk; });
+    shell.stderr.on('data', chunk => { stderr += chunk; });
+    // A detached process may inherit the harness pipes on Windows. Wait for
+    // PowerShell itself to exit, not for the long-lived bridge to close.
+    const [code] = await once(shell, 'exit');
+    shell.stdout.destroy();
+    shell.stderr.destroy();
+    assert.equal(code, 0, stderr);
+    return { stdout };
+  }
+  const { stdout } = await launchBridge(localBook.bridge.background_command, ['-e', script, '--', '--background', localPort, key, backend]);
   const pid = /Background process ID (\d+)/.exec(stdout);
   assert.ok(pid, stdout);
   t.after(() => { try { process.kill(Number(pid[1])); } catch (error) { if (error.code !== 'ESRCH') throw error; } });
@@ -399,10 +414,10 @@ test('Clerk sessions own Worker notebooks while guest, bridge and agent credenti
     const scope = { notebook_id: staticBook.notebook_id };
     const reconnect = await tool('get_bridge_setup', { ...scope, ...input });
     assert.equal(staticBook.bridge.background_command, reconnect.bridge.background_command);
-    const match = /^node -e "([^"]+)" -- --background (--file|--dir) (\S+) ([\w-]+) "([^"]+)"$/.exec(reconnect.bridge.background_command);
+    const match = /^node -e '([^']+)' -- --background (--file|--dir) (\S+) ([\w-]+) '([^']+)'$/.exec(reconnect.bridge.background_command);
     assert.ok(match);
     const [, bootstrap, kind, encoded, ownerKey, endpoint] = match;
-    const launched = await run(process.execPath, ['-e', bootstrap, '--', '--background', kind, encoded, ownerKey, endpoint], { timeout: 40000 });
+    const launched = await launchBridge(reconnect.bridge.background_command, ['-e', bootstrap, '--', '--background', kind, encoded, ownerKey, endpoint]);
     const child = Number(/Background process ID (\d+)/.exec(launched.stdout)[1]);
     try {
       const token = (staticBook.urls.client || staticBook.urls.dev).split('/').at(-1);

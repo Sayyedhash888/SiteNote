@@ -372,6 +372,35 @@ class BrowserCapture(unittest.TestCase):
     def test_local_slate_desktop(self):
         self.verify(True, local=True, mobile=False)
 
+    def test_local_box_targets_button_and_exposes_crop(self):
+        index = self.local_bridge(True)
+        index.write_text("""<!doctype html><h1>Phone review</h1>
+            <button id="watch" class="demo" style="position:absolute;left:100px;top:130px;width:120px;height:40px">
+            <span>Watch demo</span></button><details style="position:absolute;top:190px">
+            <summary>Engineering details</summary></details>""", encoding="utf-8")
+        page = self.new_page(False)
+        self.open(page, None)
+        page.get_by_role("button", name="Shapes", exact=True).click()
+        page.get_by_role("button", name="Rectangle", exact=True).click()
+        canvas = page.locator(".shape-canvas").bounding_box()
+        page.mouse.move(canvas["x"] + 80, canvas["y"] + 120)
+        page.mouse.down()
+        page.mouse.move(canvas["x"] + 240, canvas["y"] + 180, steps=8)
+        page.mouse.up()
+        with page.expect_response(lambda r: r.request.method == "PUT" and "kind=crop" in r.url, timeout=15000) as crop:
+            with page.expect_response(lambda r: r.request.method == "POST" and r.url.endswith("/notes")) as saved:
+                page.locator("[data-tool=browse]").click()
+        self.assertTrue(crop.value.ok)
+        pin = saved.value.json()["note"]["pin"]
+        self.assertTrue(pin["dom"]["available"])
+        dom = pin["dom"]["dom_context"]
+        self.assertEqual((dom["tag"], dom["text"], dom["selector"]), ("button", "Watch demo", "#watch"))
+        self.assertEqual(dom["attributes"]["class"], ["demo"])
+        mark = pin["marks"][0]
+        for point, expected in [(mark["from"], (80,120)), (mark["to"], (240,180)), (pin["point"], (160,150))]:
+            for component, dimension, px in zip(point, ("width","height"), expected):
+                self.assertAlmostEqual(component * canvas[dimension] / 100, px, delta=2)
+
     def test_local_long_page_captures_scrolled_section_without_a_picker(self):
         index = self.local_bridge(True)
         index.write_text("""<!doctype html><body style="margin:0">

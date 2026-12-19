@@ -890,8 +890,8 @@ async function setupDrawing() {
     local: state.local,
     canShareTab: () => state.local && preview.isReady() && screenshots.canCapturePreview(),
     canRetryCapture: () => canRenderRoom() || preview.isReady() && (preview.canSnapshot() || screenshots.canCapturePreview()),
-    composite: (image, canvas, legacy, managed, transparent) => compositeEvidence(image, canvas.view, canvas.shapes, canvas.pins, legacy, managed,
-      (image || transparent) && new Set(canvas.ops?.map(op => op.id)), transparent),
+    composite: (image, canvas, legacy, managed, transparent, point) => compositeEvidence(image, canvas.view, canvas.shapes, canvas.pins, legacy, managed,
+      (image || transparent) && new Set(canvas.ops?.map(op => op.id)), transparent, point),
     pinFor: pinPosition, send: sendReviewNote });
   if (!state.canvasEnabled) return;
   canvasModules ??= import(resolveMod('./canvas-editor.js'));

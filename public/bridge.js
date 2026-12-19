@@ -63,19 +63,25 @@ async function startBackground(args, scriptMode) {
   const { spawn } = require('node:child_process');
   const entry = scriptMode ? [__filename] : [...process.execArgv, '--'];
   const child = spawn(process.execPath, [...entry, ...args], {
-    detached: true, windowsHide: true, stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
+    detached: true, windowsHide: true, stdio: ['ignore', 'ignore', 'pipe', 'ipc'],
     env: { ...process.env, SITENOTE_BACKGROUND_START: '1' }
   });
-  let timer;
+  let timer, diagnostic = '';
+  child.stderr.setEncoding('utf8');
+  child.stderr.on('data', text => { diagnostic = (diagnostic + text).slice(-2048); });
   try {
     await new Promise((resolve, reject) => {
       timer = setTimeout(() => reject(Error('Bridge startup timed out. Run the foreground bridge command to see its output.')), 30000);
       child.once('error', reject);
-      child.once('exit', () => reject(Error('Bridge exited before connecting. Run the foreground bridge command to see its output.')));
+      child.once('close', (code, signal) => {
+        const reason = diagnostic.trim().replaceAll(args.at(-2), '[redacted]');
+        reject(Error(reason || 'Bridge exited before connecting (' + (signal || 'exit code ' + code) + ').'));
+      });
       child.once('message', message => message.ready ? resolve() : reject(Error(message.error)));
     });
     console.log('Bridge connected. Background process ID ' + child.pid + '. Stop this process to end the bridge.');
     child.disconnect();
+    child.stderr.destroy();
     child.unref();
   } catch (error) {
     child.kill();

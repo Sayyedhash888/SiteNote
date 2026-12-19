@@ -57,6 +57,30 @@ function createPreview({ changed, moved, resized, notify, health, editingText, l
     });
   }
 
+  function inspectPoint(point) {
+    if (!relayed || !canSnapshot()) return;
+    const id = crypto.randomUUID();
+    const key = clientViewKey();
+    return new Promise(resolve => {
+      function finish(witness) {
+        clearTimeout(timer);
+        window.removeEventListener('message', receive);
+        resolve(key === clientViewKey() ? witness : undefined);
+      }
+      function receive(event) {
+        if (event.source === frame.contentWindow && event.origin === 'null' &&
+            event.data?.type === 'scopeshield:pin-result' && event.data.id === id) finish(event.data.witness);
+      }
+      const timer = setTimeout(finish, 800);
+      window.addEventListener('message', receive);
+      tell('pin-target', { id, x: point[0] / 100, y: point[1] / 100, scrollX: scroll.x, scrollY: scroll.y });
+    });
+  }
+
+  function clientViewKey(view = viewport()) {
+    return `${generation}:${scrollRevision}:${view.width}:${view.height}`;
+  }
+
   async function takeSnapshot({ preserve = false, point } = {}) {
     await waitForHook();
     if (!canSnapshot()) return null;
@@ -719,7 +743,7 @@ function createPreview({ changed, moved, resized, notify, health, editingText, l
     });
   }
 
-  return { frame, viewport, setSource, setMode, drawing, takeSnapshot, canSnapshot, update, focusText: text.focus, generation: () => generation,
+  return { frame, viewport, setSource, setMode, drawing, takeSnapshot, canSnapshot, inspectPoint, update, focusText: text.focus, generation: () => generation,
     showCapturedView, heldSnapshot, capturedView: () => !captured.hidden,
     mode: () => mode,
     finishInput() { finishStroke(); text.finish(); },
@@ -739,7 +763,7 @@ function createPreview({ changed, moved, resized, notify, health, editingText, l
     enableClient() { client = true; setMode('browse', true); },
     clientView() {
       const view = viewport();
-      return { key: `${generation}:${scrollRevision}:${view.width}:${view.height}`, generation,
+      return { key: clientViewKey(view), generation,
         viewport: view, scroll: relayed ? { ...scroll, page } : stagingView };
     },
     currentScroll: () => ({ ...scroll, page }),
