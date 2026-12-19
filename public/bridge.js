@@ -1,6 +1,7 @@
 const { WebSocket } = require('ws');
 const { randomBytes } = require('node:crypto');
 const { init, parse } = require('es-module-lexer');
+const { rewriteRouterReads } = require('../preview-router');
 const { selectSource, hostSource, decodePreviewPath } = require('./bridge-host');
 const { navigationUrl, localPreviewPath, stripFrameAncestors } = require('../preview-navigation');
 const { hmrTarget, hmrMaxFrame, hmrMaxChannels } = require('../bridge-hmr');
@@ -175,7 +176,7 @@ async function main() {
       source = source.slice(0, item.start) + (quoted ? replacement : replacement.slice(1, -1).replace(/'/g, '\\u0027')) +
         source.slice(item.end);
     }
-    return source;
+    return rewriteRouterReads(source, prefix);
   }
   function authorizeCspPolicy(policy, helperUrl, nonce) {
     return policy.split(',').map(entry => {
@@ -519,9 +520,14 @@ async function main() {
         const text = error.cause?.code === 'ECONNREFUSED'
           ? 'No local website responded on port ' + port + '.' : 'Local preview failed: ' + error.message;
         reply = { status: 502, upstreamError: true, headers: { 'content-type': 'text/plain; charset=utf-8' }, body: Buffer.from(text).toString('base64') };
-      } finally {
-        requests.delete(message.id);
       }
+      // Concurrent module loads can fill the socket faster than the developer's
+      // uplink drains. Keep the reply cancellable until there is room to send.
+      while (!controller.signal.aborted && connection.readyState === WebSocket.OPEN &&
+             connection.bufferedAmount > maxBuffered) {
+        await new Promise(resolve => setTimeout(resolve, 25));
+      }
+      requests.delete(message.id);
       if (!controller.signal.aborted) send({ id: message.id, ...reply });
     });
     let alive = true;

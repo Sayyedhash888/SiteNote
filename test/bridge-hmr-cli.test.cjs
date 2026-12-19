@@ -32,6 +32,39 @@ function inbox(socket) {
 
 const send = (socket, type, properties = {}) => socket.send(JSON.stringify({ type, ...properties }));
 
+test('a slow relay drains a large response without disconnecting the next module', { timeout: 16000 }, async t => {
+  const local = createServer((req, res) => {
+    if (req.url === '/large') return res.end(Buffer.alloc(12 * 1024 * 1024));
+    res.end('export default 42');
+  });
+  await listen(local);
+  const hosted = createServer((req, res) => res.end(JSON.stringify({ role: 'owner', previewId: 'preview' })));
+  const tunnels = new WebSocketServer({ server: hosted });
+  const base = await listen(hosted);
+  const first = once(tunnels, 'connection');
+  const child = spawn(process.execPath, [runner, String(local.address().port), owner, base], { stdio: 'ignore' });
+  t.after(() => {
+    child.kill();
+    for (const socket of tunnels.clients) socket.terminate();
+    tunnels.close();
+    hosted.close();
+    local.close();
+  });
+  const [socket] = await first;
+  const incoming = inbox(socket);
+  send(socket, 'ready');
+  socket.pause();
+  const large = randomUUID(), small = randomUUID();
+  send(socket, 'request', { id: large, method: 'GET', path: '/large' });
+  await new Promise(resolve => setTimeout(resolve, 500));
+  send(socket, 'request', { id: small, method: 'GET', path: '/next.js' });
+  await new Promise(resolve => setTimeout(resolve, 250));
+  socket.resume();
+  const replies = [await incoming.take(undefined), await incoming.take(undefined)];
+  assert.equal(replies.find(r => r.id === large).body.length, 16 * 1024 * 1024);
+  assert.equal(Buffer.from(replies.find(r => r.id === small).body, 'base64').toString(), 'export default 42');
+});
+
 test('a rate-limited bridge tells the developer when to retry the same command', { timeout: 8000 }, async t => {
   const server = createServer((request, response) => {
     assert.equal(request.url, '/api/dev/bridge');
