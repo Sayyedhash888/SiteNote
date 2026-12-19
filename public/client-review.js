@@ -1,15 +1,27 @@
 function createClientReview({ preview, send, storage, saved, onUnavailable, author, capturePreview, composite,
   getRoute, getCanvas, getText, clearText, label, managed, pinFor, notify, stopCapture,
-  pendingChanged = () => {}, draftChanged = () => {}, trackView, canRetryCapture = () => false, persistent = true }) {
+  pendingChanged = () => {}, draftChanged = () => {}, trackView, canRetryCapture = () => false,
+  local = false, canShareTab = () => false, persistent = true }) {
   const $ = id => document.getElementById(id);
   const queue = new Map();
   let namespace, draftRoute, stopped, committing, drainPromise, recovered, statusTimer, status, warning = false;
   let phase = 'BROWSE_IDLE';
   let undoingLegacy, evidencePending, nextOrder = 0, restoring = false;
   let lastDraft, lastMessage, captureFailure, pageGeneration = 0;
+  let localFrame;
+  // Start the private still with the first mark, before the reviewer finishes
+  // typing or drawing. Nothing goes to the room until Browse or Share.
+  function prepareLocal(point) {
+    if (!local || stopped || committing || captureFailure || !preview.canSnapshot()) return;
+    const view = preview.clientView();
+    if ((localFrame && localFrame.key === view.key) || !view.viewport.width || !view.viewport.height) return;
+    const result = capturePreview(view.viewport, point).then(image => ({ image }), error => ({ error }));
+    localFrame = { key: view.key, result };
+  }
   const phaseNames = { browse: 'BROWSE_IDLE', clean: 'MARKUP_CLEAN', dirty: 'MARKUP_DIRTY', committing: 'COMMITTING_TO_BROWSE' };
   const retry = $('client-batch-retry');
   const retryCapture = $('client-batch-retry-capture');
+  const shareTab = $('client-batch-share-tab');
   const attach = $('client-batch-attach');
   const discard = $('client-batch-undo');
   const share = $('client-batch-share');
@@ -49,6 +61,7 @@ function createClientReview({ preview, send, storage, saved, onUnavailable, auth
     }
     retry.hidden = !failed || !!failed.blocked;
     retryCapture.hidden = attach.hidden = !active || !captureFailure;
+    shareTab.hidden = retryCapture.hidden || !canShareTab();
     retryCapture.disabled = attach.disabled = !!committing;
     recover.hidden = dismiss.hidden = !failed?.blocked;
     recover.disabled = active || !!committing || restoring;
@@ -109,12 +122,15 @@ function createClientReview({ preview, send, storage, saved, onUnavailable, auth
   function update() {
     if (stopped || committing) return;
     phase = dirty() ? phaseNames.dirty : preview.mode() === 'browse' ? phaseNames.browse : phaseNames.clean;
+    if (phase === phaseNames.browse || (localFrame && localFrame.key !== preview.clientView().key)) localFrame = undefined;
+    if (phase === phaseNames.dirty && !getCanvas()?.usesTools?.()) prepareLocal();
     if (phase !== phaseNames.dirty) captureFailure = undefined;
     persistDraft();
     paint();
   }
   function discardDraft(confirmFirst = true) {
     if (committing || (confirmFirst && items() > 1 && !confirm('Discard this unsaved draft?'))) return false;
+    localFrame = undefined;
     const marks = tracks().map(mark => mark.id);
     getCanvas()?.wipe();
     preview.clearCaptured({ strokes: marks, labels: marks });
@@ -225,10 +241,15 @@ function createClientReview({ preview, send, storage, saved, onUnavailable, auth
     const firstShape = canvas.ops.find(op => op.shape)?.shape;
     const position = data.textAnnotations[0]?.position || data.strokes[0]?.points[0] ||
       (firstShape ? [firstShape.x, firstShape.y].map(n => Math.max(0, Math.min(100, n))) : [50, 50]);
+    const prepared = !chosen && !retryCapture && localFrame && localFrame.key === current.key ? localFrame : null;
+    localFrame = undefined;
+    const browseLocally = local && !chosen && !afterCapture && !keepView && !retryCapture;
     committing = (async () => {
       let tracked = false;
       async function prepareEvidence() {
-        const source = chosen || (viewport.width && viewport.height && await capturePreview(viewport, position, retryCapture));
+        const result = prepared && await prepared.result;
+        if (result?.error) throw result.error;
+        const source = chosen || result?.image || (viewport.width && viewport.height && await capturePreview(viewport, position, retryCapture));
         try {
           const live = preview.clientView();
           const tabCapture = typeof source?.close === 'function' && preview.isDirect?.() && !current.scroll && !live.scroll;
@@ -277,11 +298,15 @@ function createClientReview({ preview, send, storage, saved, onUnavailable, auth
       preview.clearCaptured({ strokes: ids, labels: ids });
       clearText('');
       recovered = false;
-      useBrowse();
+      if (!browseLocally) useBrowse();
       pendingChanged();
       if (holdView) preview.showCapturedView?.(evidence.image, evidence.snapshot.id);
       return true;
     })();
+    if (browseLocally) {
+      preview.setMode('browse', true);
+      getCanvas()?.browse();
+    }
     paint();
     let savedDraft;
     try { savedDraft = await committing; }
@@ -414,16 +439,18 @@ function createClientReview({ preview, send, storage, saved, onUnavailable, auth
   discard.onclick = () => discardDraft();
   share.onclick = () => void transitionToBrowse({ keepView: true });
   retry.onclick = () => void drain();
-  retryCapture.onclick = () => captureFailure && !committing && transitionToBrowse({
-    retryCapture: true, keepView: captureFailure.keepView, sendToAi: captureFailure.sendToAi
+  const retryWith = method => captureFailure && !committing && transitionToBrowse({
+    retryCapture: method, keepView: captureFailure.keepView, sendToAi: captureFailure.sendToAi
   });
+  retryCapture.onclick = () => retryWith(true);
+  shareTab.onclick = () => canShareTab() && retryWith('tab');
   attach.onclick = () => { if (captureFailure && !committing) $('attach-note-image').click(); };
   recover.onclick = () => void resolveBlocked(true);
   dismiss.onclick = () => void resolveBlocked(false);
   window.addEventListener('online', drain);
   function pagehide() { pageGeneration++; persistDraft(); }
   window.addEventListener('pagehide', pagehide);
-  return { start, mark: update, update, begin: update, dirty, discard: discardDraft, browse: transitionToBrowse, draftText,
+  return { start, mark: update, update, prepareLocal, begin: update, dirty, discard: discardDraft, browse: transitionToBrowse, draftText,
     legacyUndo, phase: () => phase, exportEvidence, pendingNotes: () => [...queue.values()].map(entry => entry.body),
     evidencePending(value) { evidencePending = value; paint(); },
     stop() { persistDraft(); stopped = true; stopCapture?.(); paint(); window.removeEventListener('online', drain); window.removeEventListener('pagehide', pagehide);

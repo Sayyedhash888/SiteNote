@@ -6,7 +6,7 @@ const vm = require('node:vm');
 const source = readFileSync('public/client-review.js', 'utf8');
 const tick = () => new Promise(resolve => setImmediate(resolve));
 
-function harness(t, { shared, send, capture, scroll, online = true, direct = false, marks = [] } = {}) {
+function harness(t, { shared, send, capture, scroll, online = true, direct = false, marks = [], relayed = false } = {}) {
   const local = shared?.local ?? new Map(), pending = shared?.pending ?? new Map();
   const browser = { onLine: online };
   const events = new Map(), elements = new Map(), sent = [], actions = [];
@@ -29,8 +29,9 @@ function harness(t, { shared, send, capture, scroll, online = true, direct = fal
   let mode = 'browse', text = '', capturedView = false;
   const viewport = { width: 400, height: 600 };
   const client = context.create({
-    preview: { draftAnnotations: () => [], mode: () => mode, setMode: value => { mode = value; actions.push(value); },
-      finishInput: () => actions.push('flush'), viewport: () => viewport, clientView: () => ({ viewport, scroll }),
+    local: relayed,
+    preview: { draftAnnotations: () => [], canSnapshot: () => relayed, mode: () => mode, setMode: value => { mode = value; actions.push(value); },
+      finishInput: () => actions.push('flush'), viewport: () => viewport, clientView: () => ({ viewport, scroll, key: scroll?.y }),
       isDirect: () => direct, textAnnotations: () => [], drawing: () => marks, clearCaptured() {}, restoreDraft() {},
       capturedView: () => capturedView,
       showCapturedView: image => {
@@ -69,6 +70,35 @@ test('typing stays private across pagehide, and undoing back to clean sends noth
   assert.equal(h.sent.length, 0);
   assert.equal(h.actions.filter(action => action === 'capture').length, 0);
   assert.equal(h.events.has('beforeunload'), false);
+});
+
+test('a local mark starts one private still and releases Browse before capture finishes', async t => {
+  let release;
+  const h = harness(t, { relayed: true, scroll: { y: 100 }, capture: () => new Promise(resolve => { release = resolve; }) });
+  await h.client.start('local');
+  h.input('typing');
+  h.input('final text');
+  const saved = h.client.browse();
+  assert.deepEqual(h.actions, ['capture', 'flush', 'browse']);
+  assert.equal(h.local.get('unsaved_draft:local:/').text, 'final text');
+  assert.equal(h.sent.length, 0);
+  release({});
+  assert.equal(await saved, true);
+  await tick();
+  assert.equal(h.sent.length, 1);
+  assert.equal(h.sent[0].text, 'final text');
+  assert.ok(h.sent[0].snapshot);
+});
+
+test('a scrolled local preview does not reuse the previous view’s draft image', async t => {
+  const scroll = { y: 10 };
+  const h = harness(t, { relayed: true, scroll, capture: async () => ({}) });
+  await h.client.start('local');
+  h.input('mark');
+  await tick();
+  scroll.y = 500;
+  assert.equal(await h.client.browse(), true);
+  assert.equal(h.actions.filter(action => action === 'capture').length, 2);
 });
 
 test('rapid Browse freezes one payload, switches before sending, and leaves a second draft independent', async t => {
