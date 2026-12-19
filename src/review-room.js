@@ -658,7 +658,7 @@ export class ReviewRoomDO extends DurableObject {
     if (resource === 'feedback' && noteId && method === 'GET') {
       const developer = this.developerApi(session.owner);
       if (!action) return json(developer.note(noteId));
-      if (['before', 'after'].includes(action)) return json(developer.snapshot(noteId, action));
+      if (['before', 'after', 'crop'].includes(action)) return json(developer.snapshot(noteId, action));
     }
     if (resource === 'feedback' && !noteId && method === 'GET') return json({ notes: session.notes.map(publicNote),
       sessions: this.sessionHistory(), markups: this.canvas.list().map(shape => ({
@@ -928,7 +928,8 @@ export class ReviewRoomDO extends DurableObject {
   }
 
   developerApi(owner) {
-    return developerReview(this.store, owner, () => !!this.relay.bridge, () => this.broadcast());
+    return developerReview(this.store, owner, () => !!this.relay.bridge, () => this.broadcast(),
+      note => this.canvas.withMarkBounds(note));
   }
 
   async developer(session, [resource, id, action, extra], method, body, origin) {

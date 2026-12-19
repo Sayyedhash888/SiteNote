@@ -17,7 +17,11 @@ export function captureDomContext(target) {
   const attributes = {};
   for (const attr of target.attributes) {
     if (/^(id|class|href|src|aria-label|data-[\w-]+)$/.test(attr.name)) {
-      attributes[attr.name] = attr.name === 'class' ? Array.from(target.classList).slice(0, 32).map(name => name.slice(0, 128)) : attr.value.slice(0, 256);
+      if (attr.name === 'href' || attr.name === 'src') {
+        // A relayed link may carry the preview capability or a signed query.
+        const path = attr.value.split(/[?#]/, 1)[0].replace(/^(?:https?:\/\/[^/]+)?\/(?:preview|bridge)\/[\w-]+(?=\/|$)/, '');
+        if (path.startsWith('/') && !path.startsWith('//')) attributes[attr.name] = path.slice(0, 256);
+      } else attributes[attr.name] = attr.name === 'class' ? Array.from(target.classList).slice(0, 32).map(name => name.slice(0, 128)) : attr.value.slice(0, 256);
     }
     if (Object.keys(attributes).length >= 32) break;
   }

@@ -555,6 +555,30 @@ if (typeof window !== 'undefined') (() => {
       return;
     }
     if (event.data.type === 'scopeshield:remove-anchor') { anchors.delete(event.data.id); return; }
+    if (event.data.type === 'scopeshield:pin-target') {
+      const { id, x, y, scrollX, scrollY } = event.data;
+      if (typeof id !== 'string' || ![x, y].every(n => Number.isFinite(n) && n >= 0 && n <= 1)) return;
+      let witness;
+      try {
+        if (Math.abs(window.scrollX - scrollX) > 1 || Math.abs(window.scrollY - scrollY) > 1) return;
+        const px = Math.min(innerWidth - 1, x * innerWidth), py = Math.min(innerHeight - 1, y * innerHeight);
+        const hit = document.elementFromPoint(px, py);
+        const privateNodes = '[data-sitenote-private], [contenteditable], input, textarea, select, iframe, object, embed';
+        if (!hit || hit.closest(privateNodes)) return;
+        const target = hit.closest('button, a[href], summary, [role="button"], [role="link"]') || hit;
+        if (target === document.body || target === document.documentElement || target.querySelector(privateNodes)) return;
+        const rect = target.getBoundingClientRect();
+        if (!rect.width || !rect.height) return;
+        witness = targetWitness(target, {
+          point: [x * 100, y * 100].map(rounded),
+          offset: [(px - rect.left) / rect.width * 100, (py - rect.top) / rect.height * 100].map(rounded),
+          size: [rect.width, rect.height].map(rounded), viewport: { width: innerWidth, height: innerHeight }
+        });
+      } finally {
+        parentWindow.postMessage({ type: 'scopeshield:pin-result', id, witness }, event.origin);
+      }
+      return;
+    }
     if (event.data.type !== 'scopeshield:anchor') return;
     notebookOrigin = event.origin;
     const { id, x, y, checkVisibility, bounds } = event.data;

@@ -46,6 +46,16 @@ For a private owner preview on the hosted Worker, set `SITENOTE_BRIDGE_HMR=1` in
 With the downloaded bridge script, run `node bridge.js --check PORT OWNER_KEY NOTEBOOK_URL` for a JSON diagnostic. It tests the local port and reports the hosted bridge connection, round-trip time, and observed framing response without replacing an existing tunnel or displaying the owner key. It does not claim development HMR is working unless a development channel actually opens.
 4. Wait for **Bridge connected**. If the process stops, rerun the same command. The review links and notes remain available.
 
+Paste the background command directly into PowerShell 5.1 or a POSIX shell. The single quotes protect the JavaScript argument. Keep the command private. If startup fails, check the reported download, local port or WebSocket error before retrying.
+
+### Identifying a marked control
+
+Use `get_note_context` with the note ID. For a local preview, `pin.dom.dom_context` can include the element tag, visible text, selector, classes and bounding box. A rectangle targets its center and an arrow targets its tip. The DOM target is a hint. Check it against the screenshot, especially when a mark spans several controls.
+
+In `pin.marks`, `from` and `to` are the top-left and bottom-right corners of the drawing bounds. Each pair is [x, y] in percentages of the saved viewport. Arrows also have `start` and `end`. Older notes can show `bounds_source: matching_revision` when the original drawing version still exists. Missing historical DOM details cannot be reconstructed.
+
+When `crop` is present, request `get_annotation_snapshot` with the annotation ID and `type` set to `crop`. Use `before` for the full view. The crop uploads separately and may arrive after the note.
+
 For a quick Express demo, start your site on port 3210 and run `node demo.js 3210` with SiteNote already running. It creates a review, starts the bridge, and prints the review links.
 
 | Bridge input | Behavior |

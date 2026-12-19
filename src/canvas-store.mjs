@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { publicNote, ReviewError } from '../review-model.js';
-import { detachBindings, normalizeStyle, routePath, shapeId, shapeKinds, shapeTypes, validRoute } from '../public/canvas-engine.mjs';
+import { detachBindings, markGeometry, normalizeStyle, routePath, shapeId, shapeKinds, shapeTypes, validRoute } from '../public/canvas-engine.mjs';
 
 const fail = (status, message) => { throw new ReviewError(status, message); };
 const finite = (v, min, max) => Number.isFinite(v) && v >= min && v <= max;
@@ -206,5 +206,20 @@ export function createCanvasStore(storage) {
     const shapes = new Map(list(route, scope).map(shape => [shape.id, shape]));
     detach(new Set([note.id]), shapes, shapes, pinLocation(notes, route), Date.now(), scope);
   }
-  return { list, commit, noteSketch, reviewNote, removeNote };
+  // Only recover a historical box from its exact revision. A later edit or
+  // a moved arrow binding is not evidence of what the reviewer saw.
+  function withMarkBounds(note, scope = '') {
+    const pin = note.pin;
+    if (!pin || pin.marks?.length || !note.canvasMarks?.length) return note;
+    const view = { ...pin.viewport, scrollX: pin.scroll?.x || 0, scrollY: pin.scroll?.y || 0 };
+    const shapes = new Map(list(routePath(pin.route), scope).map(shape => [shape.id, shape]));
+    const marks = note.canvasMarks.map(({ id, version }) => {
+      const shape = shapes.get(id);
+      if (!shape || shape.version !== version || shape.props.startBinding || shape.props.endBinding) return;
+      if (!pin.scroll && (shape.anchor.scrollX || shape.anchor.scrollY)) return;
+      return markGeometry(shape, view, shapes);
+    }).filter(Boolean);
+    return marks.length ? { ...note, pin: { ...pin, marks, bounds_source: 'matching_revision' } } : note;
+  }
+  return { list, commit, noteSketch, reviewNote, removeNote, withMarkBounds };
 }

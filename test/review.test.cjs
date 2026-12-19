@@ -115,6 +115,41 @@ test('local canvases commit with notes, survive restart and isolate identical ID
   assert.equal((await save(first.guest, commit)).replayed, true);
 });
 
+test('developer context recovers only matching historical mark bounds and validates new pins', async t => {
+  const { base, post } = await notebook(t);
+  const { owner } = await post('/api/sessions', { name: 'Pin geometry', port: 3210 }).then(json);
+  const path = '/api/session/' + owner + '/notes';
+  const shape = { id: randomUUID(), type: 'geo', geo_kind: 'rect', x: 20, y: 25, w: 30, h: 15,
+    rotation: 0, seed: 1, z_index: 0, props: {}, anchor: { ...viewport, scrollX: 0, scrollY: 0 } };
+  const pin = { point: [20,25], route: '/', viewport };
+  const operationId = randomUUID();
+  const { note } = await post(path, { operationId, commit_id: operationId, route_path: '/', viewport, strokes: [],
+    text: 'Old box', pin, canvas_ops: [{ id: shape.id, type: 'shape:upsert', shape, version: 0 }] }).then(json);
+  const context = () => fetch(base + '/api/dev/notes/' + note.id, { headers: { Authorization: 'Bearer ' + owner } }).then(json);
+  const historical = (await context()).pin;
+  assert.equal(historical.bounds_source, 'matching_revision');
+  assert.deepEqual(historical.marks[0].point, [35, 32.5]);
+  const next = randomUUID();
+  await post(path, { operationId: next, commit_id: next, route_path: '/', viewport, strokes: [], text: 'Changed',
+    canvas_ops: [{ id: shape.id, type: 'shape:patch', shape: { ...shape, y: 45 }, version: 1 }] }).then(json);
+  assert.equal((await context()).pin.marks, undefined);
+  const invalid = await post(path, request({ text: 'Bad box', viewport, strokes: [],
+    pin: { ...pin, marks: [{ ...historical.marks[0], to: [101, 20] }] } }));
+  assert.equal(invalid.status, 400);
+});
+
+test('arrow evidence uses the rendered tip, including reverse direction and page scroll', async () => {
+  const { markGeometry } = await import('../public/canvas-engine.mjs');
+  const shape = { id: 'arrow', type: 'arrow', x: 10, y: 30, w: 50, h: 25, rotation: 0,
+    props: { start: [1, 0], end: [0, 1], style: { endCap: 'arrow' } } };
+  const mark = markGeometry(shape, { ...viewport, scrollY: 40 });
+  assert.deepEqual(mark.from, [10, 20]);
+  assert.deepEqual(mark.to, [60, 45]);
+  assert.deepEqual(mark.start, [60, 20]);
+  assert.deepEqual(mark.end, [10, 45]);
+  assert.deepEqual(mark.point, mark.end);
+});
+
 test('detaching an arrow preserves the drawing revision linked to its review note', async t => {
   const { get, post, restart } = await notebook(t);
   const { owner, guest } = await post('/api/sessions', { name: 'Bound review arrow', port: 3210 }).then(json);
