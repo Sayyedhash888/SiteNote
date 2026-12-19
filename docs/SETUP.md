@@ -77,6 +77,7 @@ The relay supports 32 concurrent requests per bridge, a 20-second timeout, and l
 | What you see | What to try |
 | --- | --- |
 | **Local preview is offline** | Start the site on the configured port and run the bridge command again. If the bridge connects and the preview still reports a port error, verify the app’s port and reload. |
+| **Local site shows its own 404 for `/preview/…`** | Restart with the latest bridge and refresh the preview. The bridge translates common `location.pathname` reads in relayed scripts to the local route. Code that parses the full browser URL separately or runs from an external CDN can still see the preview prefix. |
 | **Local app waits on development WebSockets** | The relay carries HTTP assets, forms, and preview-scoped server cookies. Upstream WebSockets, streaming, JavaScript cookie access, and persistent origin storage can be limited. If your Next.js configuration uses the React development debug channel, try disabling `experimental.reactDebugChannel`. Reload from SiteNote after edits. |
 | **Live URL is blank or sign-in fails** | Check the site’s framing rules, redirects, and cookie requirements. **Open site** opens the original site separately. |
 | **The browser cannot capture the preview** | Choose **This Tab** if prompted. If the browser cannot capture the preview, choose an existing PNG, JPEG, or WebP and crop it to the marked view. |

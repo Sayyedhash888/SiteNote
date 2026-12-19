@@ -26,11 +26,18 @@ class PreviewSite(BaseHTTPRequestHandler):
         routes = {
             "/": ("text/html", '''<!doctype html><script nonce=fixture type=module src=/entry.mjs></script>
                 <script nonce=fixture>history.replaceState(null, '', '/?entry=1');
+                window.routePath = () => location.pathname;
                 window.early = () => history.pushState(null, '', '/early')</script>
                 <a href="/subpage?foo=a%2Bb">Subpage</a>'''),
             "/entry.mjs": ("application/octet-stream", '''import value from '/static.js';
                 const { default: lazy } = await import(`/lazy.mjs`);
                 const response = await fetch(new URL('/api/example', import.meta.url));
+                function router(win, saved) {
+                    const { pathname, search, hash } = saved || win.location;
+                    return pathname + search + hash;
+                }
+                document.body.dataset.route = router(window);
+                window.router = router;
                 document.body.dataset.modules = value + lazy + await response.text();'''),
             "/api/example": ("text/plain", "+api"),
             "/static.js": ("text/javascript", "export default 'static';"),
@@ -42,7 +49,9 @@ class PreviewSite(BaseHTTPRequestHandler):
             "/done?from=form": ("text/html", '''<!doctype html><h1>Form received</h1><output id=state></output>
                 <script>fetch(new Request('/api/state', {method: 'POST', body: 'check'}))
                     .then(response => response.text()).then(state => document.querySelector('#state').textContent = state);</script>'''),
-            "/spa?step=2": ("text/html", "<!doctype html><h1>SPA deep link</h1>"),
+            "/spa?step=2": ("text/html", """<!doctype html><h1>SPA deep link</h1>
+                <script>const current = document.location;
+                window.routePath = () => current.pathname + current.search + current.hash</script>"""),
             "/touch": ("text/html", '''<!doctype html><meta name=viewport content="width=device-width, initial-scale=1">
                 <style>body { min-height: 2400px; margin: 0; }
                 #under-mark { position: absolute; inset: 64px auto auto 20px; width: 140px; height: 60px; }
@@ -273,8 +282,14 @@ class LocalBridgeTests(unittest.TestCase):
 
         expect(frame.locator("body")).to_have_attribute("data-modules", "static+lazy+api", timeout=5000)
         expect_route("/?entry=1")
+        expect(frame.locator("body")).to_have_attribute("data-route", "/?entry=1")
+        self.assertEqual(document.evaluate("routePath()"), "/")
         frame.locator("body").evaluate("() => window.early()")
         expect_route("/early")
+        self.assertEqual(document.evaluate("router(window)"), "/early")
+        self.assertEqual(document.evaluate("router(window, new URL('https://example.org/saved?q#part'))"),
+                         "/saved?q#part")
+        self.assertEqual(document.evaluate("routePath()"), "/early")
         frame.get_by_role("link", name="Subpage").click()
         expect(frame.get_by_role("heading", name="Subpage")).to_be_visible()
         frame.get_by_role("button", name="Push").click()
@@ -285,8 +300,9 @@ class LocalBridgeTests(unittest.TestCase):
         expect(frame.get_by_role("heading", name="Form received")).to_be_visible()
         expect(frame.locator("#state")).to_have_text("Session available")
         expect_route("/done?from=form")
-        document.goto(origin + preview + "/spa?step=2")
+        document.goto(origin + preview + "/spa?step=2#part")
         expect(frame.get_by_role("heading", name="SPA deep link")).to_be_visible()
+        self.assertEqual(document.evaluate("routePath()"), "/spa?step=2#part")
         self.assertEqual(errors, [])
         self.assertEqual([error for error in browser_errors if re.search(
             r"about:blank|refused to (connect|frame)|failed to fetch dynamically imported module|preview-hook\.js",
