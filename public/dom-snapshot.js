@@ -26,8 +26,10 @@ function verifyCanvases() {
 
 export async function viewportSnapshot(excluded, { preserveScroll = false, transferPixels = false, kind = 'legacy', point } = {}) {
   const root = document.documentElement;
+  const isolated = window.origin === 'null';
   const { innerWidth: width, innerHeight: height, scrollX, scrollY } = window;
-  if (!width || !height || Math.max(width, height) > 10000 || root.querySelectorAll('*').length > 50000) {
+  const elements = root.querySelectorAll('*');
+  if (!width || !height || Math.max(width, height) > 10000 || elements.length > 50000) {
     throw Error('Preview is too large to capture');
   }
   // modern-screenshot catches image fetch failures internally, including CSS
@@ -46,12 +48,40 @@ export async function viewportSnapshot(excluded, { preserveScroll = false, trans
       if (!url.startsWith('#')) requireAsset(new URL(url, document.baseURI).href, 'background image');
     }
   }
-  for (const node of [root, ...root.querySelectorAll('*')]) {
+  // Retain ancestors of visible content, including fixed children of offscreen
+  // containers. Leave the outer box of each skipped branch in the layout so
+  // earlier sections still occupy their space after scrolling.
+  const visible = new WeakSet([root]);
+  if (document.body) visible.add(document.body);
+  function clippedByAncestor(node, style) {
+    if (style.position === 'fixed') return false;
+    for (let parent = node.parentElement; parent && !visible.has(parent); parent = parent.parentElement) {
+      const parentStyle = getComputedStyle(parent);
+      const box = parent.getBoundingClientRect();
+      if (parentStyle.overflowY !== 'visible' && (box.bottom <= 0 || box.top >= height)) return true;
+      if (parentStyle.overflowX !== 'visible' && (box.right <= 0 || box.left >= width)) return true;
+      if (parentStyle.position === 'fixed') break;
+    }
+    return false;
+  }
+  const started = performance.now();
+  let lastYield = started;
+  async function yieldToPage() {
+    await new Promise(resolve => setTimeout(resolve, 0));
+    lastYield = performance.now();
+    if (lastYield - started > 6000) throw Error('Preview is too complex to capture quickly.');
+  }
+  for (const node of [root, ...elements]) {
+    if (isolated && performance.now() - lastYield > 16) await yieldToPage();
     const box = node.getBoundingClientRect();
     if (!box.width || !box.height || box.right <= 0 || box.left >= width || box.bottom <= 0 || box.top >= height ||
         excluded?.contains(node) || node.closest('[data-sitenote-private], [contenteditable]')) continue;
     const style = getComputedStyle(node);
     if (style.visibility !== 'visible' || style.opacity === '0') continue;
+    if (isolated) {
+      if (clippedByAncestor(node, style)) continue;
+      for (let parent = node; parent && !visible.has(parent); parent = parent.parentElement) visible.add(parent);
+    }
     if (node.localName === 'img') {
       const src = node.currentSrc || node.src;
       if (src && (!node.complete || !node.naturalWidth)) throw Error('Visible image has not loaded.');
@@ -89,13 +119,21 @@ export async function viewportSnapshot(excluded, { preserveScroll = false, trans
       font: false,
       fetchFn: fetchAsset,
       fetch: { requestInit: { credentials: 'omit' }, placeholderImage: null },
-      filter: node => node !== excluded && !node.matches?.('script, iframe, object, embed, input, textarea, select, [contenteditable], [data-sitenote-private]'),
+      filter(node) {
+        if (node === excluded || node.matches?.('script, iframe, object, embed, input, textarea, select, [contenteditable], [data-sitenote-private]')) return false;
+        if (!isolated) return true;
+        if (node === document.head) return false;
+        if (node.getRootNode() !== document || node.parentElement?.closest('svg, picture')) return true;
+        return visible.has(node.parentElement);
+      },
       onCloneEachNode(clone) {
         // The renderer turns canvas pixels, including the PDF and image viewers, into inline images.
         if (clone.localName === 'img' && !clone.src.startsWith('data:') && !required.has(clone.src)) {
           clone.removeAttribute('srcset');
           clone.src = blankImage;
         }
+        // The staging widget's style iframe can navigate during a yield.
+        if (isolated && performance.now() - lastYield > 16) return yieldToPage();
       },
       onCloneNode(clone) {
         for (const source of clone.querySelectorAll('picture source')) source.removeAttribute('srcset');
@@ -107,7 +145,7 @@ export async function viewportSnapshot(excluded, { preserveScroll = false, trans
     });
     // An opaque preview cannot read the library's nested style comparison iframe.
     // Render with the full computed styles instead.
-    if (window.origin === 'null') context.sandbox = { remove() {} };
+    if (isolated) context.sandbox = { remove() {} };
     try { return await domToCanvas(context); }
     finally { destroyContext(context); }
   }

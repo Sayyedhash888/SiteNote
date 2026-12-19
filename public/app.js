@@ -887,6 +887,8 @@ async function setupDrawing() {
     onUnavailable: showReviewUnavailable, notify: statusMessage, managed: () => !!state.notebookId,
     stopCapture: screenshots.stopCapture,
     capturePreview: captureReviewViewport,
+    local: state.local,
+    canShareTab: () => state.local && preview.isReady() && screenshots.canCapturePreview(),
     canRetryCapture: () => canRenderRoom() || preview.isReady() && (preview.canSnapshot() || screenshots.canCapturePreview()),
     composite: (image, canvas, legacy, managed, transparent) => compositeEvidence(image, canvas.view, canvas.shapes, canvas.pins, legacy, managed,
       (image || transparent) && new Set(canvas.ops?.map(op => op.id)), transparent),
@@ -911,6 +913,7 @@ async function setupDrawing() {
       return pin ? [{ ...pin, id: note.id, live: pinMatches.get(note.id)?.point }] : [];
     }),
     onChange: () => { preview.update(); clientReview.update(); }, browse: () => clientReview.browse(), begin: () => clientReview.begin(),
+    onMarkStart: point => clientReview.prepareLocal(point),
     sendLaser: message => {
       if (socket?.readyState === WebSocket.OPEN && socket.bufferedAmount < 8192) socket.send(JSON.stringify(message));
     },
@@ -969,13 +972,13 @@ async function captureCloudViewport(viewport, kind) {
 function captureBySource(viewport, { point, kind = 'legacy', retry = false, crop = false } = {}) {
   const readViewport = preview.isDirect() && !preview.clientView().scroll ? preview.viewport : undefined;
   const localCapture = (preferTab = retry) => selectReviewCapture({
-    helper: preview.canSnapshot() ? async () => {
+    helper: state.local || preview.canSnapshot() ? async () => {
       const image = await preview.takeSnapshot({ point });
       if (image && screenshots.matches(image.width, image.height, viewport)) return image;
       image?.close?.();
       throw Error(image ? 'Preview size changed.' : 'Preview helper is unavailable.');
     } : null,
-    tab: preview.isReady() && screenshots.canCapturePreview() ? () => crop
+    tab: (!state.local || preferTab === 'tab') && preview.isReady() && screenshots.canCapturePreview() ? () => crop
       ? screenshots.capturePreview(preview.frame, viewport, kind)
       : screenshots.grabPreview(preview.frame, viewport, { readViewport }) : null,
     retry: preferTab,

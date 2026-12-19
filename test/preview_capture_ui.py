@@ -372,6 +372,29 @@ class BrowserCapture(unittest.TestCase):
     def test_local_slate_desktop(self):
         self.verify(True, local=True, mobile=False)
 
+    def test_local_long_page_captures_scrolled_section_without_a_picker(self):
+        index = self.local_bridge(True)
+        index.write_text("""<!doctype html><body style="margin:0">
+            <section style="height:8000px;overflow:hidden;background:red">""" +
+            "<div><span>Earlier content</span></div>" * 5000 +
+            """</section><main style="height:200vh;background:#1746b8">
+            <h1 style="margin:0">Phone review</h1></main></body>""", encoding="utf-8")
+        page = self.browser.new_page(viewport={"width":1200,"height":880})
+        page.add_init_script("""window.prompts = 0;
+            navigator.mediaDevices.getDisplayMedia = async () => { window.prompts++; throw Error('unexpected picker'); }""")
+        page.goto(self.origin + "/owner/" + self.room["owner"], wait_until="networkidle")
+        frame = page.locator("#preview").element_handle().content_frame()
+        frame.evaluate("window.scrollTo(0,8000)")
+        expect(page.frame_locator("#preview").get_by_role("heading")).to_be_in_viewport()
+        note = self.share_logo_note(page)
+        self.assertEqual(page.evaluate("window.prompts"), 0)
+        res = page.request.get(self.origin + "/api/rooms/" + self.room["notebook_id"] +
+            "/snapshots/" + note["before"]["id"], headers={"Authorization": "Bearer " + self.room["owner"]})
+        self.assertTrue(res.ok)
+        image = Image.open(io.BytesIO(res.body())).convert("RGB")
+        red, _, blue = image.getpixel((50, 140))
+        self.assertGreater(blue - red, 100)
+
     def test_owned_slate_desktop(self):
         self.verify(True, mobile=False)
 
@@ -424,7 +447,7 @@ class BrowserCapture(unittest.TestCase):
                 expect(img).to_be_visible()
         expect(frame.locator("#local")).to_have_attribute("crossorigin", "anonymous")
 
-    def share_logo_note(self, page, expect_image=True):
+    def share_logo_note(self, page, expect_image=True, share_tab=False):
         page.locator("[data-tool=text]").click()
         page.locator(".shape-canvas").click(position={"x": 640, "y": 260})
         page.get_by_role("textbox", name="Drawing text").fill("Check logos")
@@ -432,9 +455,12 @@ class BrowserCapture(unittest.TestCase):
             page.locator("[data-tool=browse]").click()
             self.expect_private_draft(page)
             return
+        if share_tab:
+            page.locator("[data-tool=browse]").click()
+            self.expect_private_draft(page)
         try:
             with page.expect_response(lambda r: r.request.method == "POST" and r.url.endswith("/notes"), timeout=20000) as saved:
-                page.locator("[data-tool=browse]").click()
+                page.locator("#client-batch-share-tab" if share_tab else "[data-tool=browse]").click()
         except Exception as error:
             status = page.locator("#client-batch-message").text_content()
             raise AssertionError(f"No note was submitted: {status}") from error
@@ -479,7 +505,7 @@ class BrowserCapture(unittest.TestCase):
         page.on("console", lambda m: errors.append(m.text) if m.type == "error" else None)
         for img in page.frame_locator("#preview").locator("img").all():
             expect(img).to_have_js_property("naturalWidth", 580)
-        note = self.share_logo_note(page)
+        note = self.share_logo_note(page, share_tab=True)
         self.assertTrue(any("Incomplete snapshot" in message for message in errors))
         res = page.request.get(self.origin + "/api/rooms/" + self.room["notebook_id"] +
             "/snapshots/" + note["before"]["id"], headers={"Authorization": "Bearer " + self.room["guest"]})

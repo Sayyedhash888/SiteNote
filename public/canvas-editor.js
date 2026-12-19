@@ -36,7 +36,7 @@ const presets = [
 ];
 
 export function createCanvasEditor({ wrap, dock, primary, preview, getRoute, getPins, onChange, browse, begin, sendLaser, canEdit, load, visualOffsets,
-  simpleOnPhone = false, hideShape = () => false }) {
+  simpleOnPhone = false, hideShape = () => false, onMarkStart = () => {} }) {
   const layer = add('div', wrap, { className: 'shape-layer' });
   const savedDrawings = document.getElementById('view-saved-drawings');
   const canvas = add('canvas', layer, { className: 'shape-canvas', tabIndex: -1 });
@@ -673,6 +673,7 @@ export function createCanvasEditor({ wrap, dock, primary, preview, getRoute, get
       erase(g, p);
     } else if (tool === 'laser') laser(p, v);
     else if (['geo', 'line', 'text', 'arrow', 'draw', 'highlight'].includes(tool)) {
+      onMarkStart(percent(p, v));
       g.shape = create(p, v);
       g.points = [[...p, event.pointerType === 'pen' ? clamp(event.pressure, .05, 1) : .65]];
       if (tool === 'arrow') g.startBinding = bind(p, v, map, g.shape.id);
