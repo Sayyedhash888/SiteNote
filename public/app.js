@@ -1066,7 +1066,8 @@ function syncClientSheet() {
 }
 
 function startNotesLayout() {
-  clientSheet = matchMedia(state.role === 'owner' ? '(max-width: 800px)' : '(max-width: 479px), (max-width: 767px) and (orientation: portrait)');
+  clientSheet = matchMedia(state.role === 'owner' ? '(max-width: 800px)' :
+    '(max-width: 479px), (max-width: 767px) and (orientation: portrait), (max-width: 920px) and (max-height: 500px) and (pointer: coarse)');
   if (clientSheet.addEventListener) clientSheet.addEventListener('change', syncClientSheet);
   else clientSheet.addListener(syncClientSheet);
   const viewport = window.visualViewport;

@@ -282,7 +282,7 @@ main:has(> :is(#home, #account-screen):not([hidden])) + .entry-footer {
 .session-message { max-width: 660px; margin: 0 auto; padding: 60px 22px; }
 .session-message p { margin: 12px 0 18px; color: var(--muted); }
 
-.workspace { display: grid; grid-template-columns: minmax(0, 1fr); padding: 14px; max-width: 1700px; height: calc(100dvh - var(--header-height)); min-height: 480px; margin: auto; }
+.workspace { display: grid; grid-template-columns: minmax(0, 1fr); padding: 14px; max-width: 1700px; height: calc(100dvh - var(--header-height) - 1px); min-height: 480px; margin: auto; }
 .preview-panel, .review-panel { min-width: 0; min-height: 0; background: var(--paper); border: 1px solid var(--rule); border-radius: 12px; }
 .preview-panel { box-shadow: var(--surface-shadow); }
 .preview-panel { display: flex; flex-direction: column; overflow: hidden; }
@@ -427,6 +427,9 @@ dialog::backdrop { background: #0009; }
   #fix-review-dialog .comparison .snapshot { padding: 8px; }
   #fix-review-dialog .snapshot figcaption { min-height: 2lh; margin-top: 0; font-size: .72rem; }
   #fix-review-dialog .snapshot .button { max-width: 100%; padding-inline: 6px; font-size: .74rem; }
+}
+@media (max-width: 359px) {
+  #fix-review-dialog .comparison:has(> figure + figure) { grid-template-columns: minmax(0, 1fr); }
 }
 #compare-dialog { width: min(1160px, calc(100% - 24px)); }
 #compare-dialog.compact:not(:has(.snapshot-sketch)), #compare-dialog:has(#compare-body > .snapshot-notice:only-child) {
@@ -587,6 +590,7 @@ body.client-review {
   font-size: .83rem;
 }
 .client-review .review-panel {
+  position: fixed;
   z-index: 4;
   inset: var(--client-top) var(--client-right) calc(66px + var(--client-bottom)) auto;
   width: min(390px, calc(100% - var(--client-left) - var(--client-right)));
@@ -615,15 +619,22 @@ body.client-review {
   background: var(--paper); text-shadow: none;
 }
 
+.client-review.notes-modal .review-panel {
+  inset: auto 0 var(--client-keyboard-bottom, 0px); width: 100%;
+  max-height: min(86dvh, calc(100dvh - var(--client-top) - var(--client-bottom) - 12px));
+  border-radius: 16px 16px 0 0; border-bottom: 0;
+  padding-inline: env(safe-area-inset-left) env(safe-area-inset-right);
+}
 @media (max-width: 479px), (max-width: 767px) and (orientation: portrait) {
-  .client-review .review-panel {
-    inset: auto 0 var(--client-keyboard-bottom, 0px); width: 100%;
-    max-height: 76vh;
-    max-height: min(76dvh, calc(100dvh - var(--client-top) - var(--client-bottom) - 12px));
-    border-radius: 16px 16px 0 0; border-bottom: 0;
-    padding-inline: env(safe-area-inset-left) env(safe-area-inset-right);
-  }
   .client-review .dialog-card .dialog-actions { flex-wrap: wrap; }
+}
+@media (min-width: 520px) and (max-height: 500px) {
+  .notes-modal .review-panel-heading { padding-block: 2px; }
+  .notes-modal .notes-panel { display: grid; grid-template-columns: 1fr 1fr; align-content: start; }
+  .notes-modal .notes-panel > * { grid-column: 1 / -1; }
+  .notes-modal .notes-panel .history-filter { grid-column: 1; margin-block: 0; }
+  .notes-modal .notes-panel #search { grid-column: 2; margin-block: 0; }
+  .notes-modal .notes-head { padding-block: 3px; }
 }
 @media (max-width: 480px) {
   .client-tools .button { padding-inline: 8px; gap: 4px; }
@@ -878,8 +889,8 @@ label.settings-option:not(.button) { display: flex; align-items: center; justify
 .asset-sync { position: fixed; z-index: 8; bottom: 12px; right: 12px; display: flex; gap: 8px; align-items: center; }
 .client-review .asset-sync { inset: 7px 7px auto auto; }
 .session-group { margin: 12px 0 0; font-size: .85rem; }
-.history-filter { display: flex; align-items: center; gap: 8px; font-size: .8rem; margin-block: 6px; }
-.history-filter select { width: auto; }
+label.history-filter:not(.button) { display: flex; align-items: center; gap: 8px; font-size: .8rem; margin: 6px 15px; }
+.history-filter select { flex: 1; min-width: 0; width: auto; }
 .pin-status { display: inline-block; margin-inline-end: 8px; }
 .snapshot-image .historical-pin { position: absolute; z-index: 2; width: 13px; height: 13px; translate: -50% -50%; border: 2px solid white; border-radius: 50%; background: black; box-shadow: 0 0 0 1px black; pointer-events: none; }
 .notebook-live-pins .markup-badge { pointer-events: auto; }
@@ -956,7 +967,7 @@ label.settings-option:not(.button) { display: flex; align-items: center; justify
   .client-tools #client-notes > span { display: none; }
 }
 .client-review .client-controls { z-index: 6; }
-.client-review .client-notes-backdrop { z-index: 7; }
+.client-review .client-notes-backdrop { position: fixed; z-index: 7; }
 .client-review .review-panel { z-index: 8; }
 .client-review .shape-inspector { top: calc(62px + var(--client-top)); }
 .client-review.notes-modal .shape-layer { visibility: hidden; }
@@ -1091,7 +1102,7 @@ body.preview-fullscreen .review-panel { z-index: 8; }
   body:not(.preview-fullscreen) .preview-note-actions { flex-basis: auto; }
 }
 
-@media (640px <= width < 960px) {
+@media (640px <= width < 1100px) {
   body:has(#workspace:not([hidden])) .header-inner { padding-inline: 12px; gap: 10px; }
   .header-inner .project { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0; padding-left: 8px; }
   .project .role { font-size: .67rem; overflow: hidden; text-overflow: ellipsis; }
@@ -1099,6 +1110,31 @@ body.preview-fullscreen .review-panel { z-index: 8; }
   #owner-settings-open span, #share svg, #clear-canvas:disabled { display: none; }
   #owner-settings-open { min-width: 44px; }
   .header-status { font-size: .75rem; gap: 5px; }
+}
+
+/* Keep the managed notebook title readable when account actions take a full row. */
+@media (max-width: 419px), (640px <= width < 800px) {
+  .header-inner:has(#mcp-connection:not([hidden])):has(.project:not([hidden])) {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    gap: 2px 8px;
+  }
+  .header-inner:has(#mcp-connection:not([hidden])) .brand { grid-row: 1 / 3; }
+  .header-inner:has(#mcp-connection:not([hidden])) .header-status { grid-column: 2; margin: 0; }
+  .header-inner:has(#mcp-connection:not([hidden])) .header-actions { grid-area: 1 / 3 / 3; }
+}
+@media (max-width: 419px) {
+  .header-inner:has(#mcp-connection:not([hidden])) .project,
+  .header-inner:has(#mcp-connection:not([hidden])) .header-status { grid-column: 2 / -1; }
+  .header-inner:has(#mcp-connection:not([hidden])) .header-actions { grid-area: 3 / 1 / 4 / -1; }
+}
+@media (520px <= width < 640px) and (max-height: 500px) {
+  body:has(#mcp-connection:not([hidden])):not(.preview-fullscreen) .preview-stage {
+    height: max(72px, calc(100dvh - 240px));
+  }
+  .preview-note-actions :is(#send-note-to-ai, #focus-note) { font-size: .75rem; }
+  .preview-note-actions :is(#send-note-to-ai, #focus-note) svg { display: none; }
+  .preview-tools .preview-note-actions { flex: 0 0 200px; gap: 4px; }
 }
 
 /* Signed-out Slate adds a save notice and a longer invitation action. */

@@ -6,7 +6,8 @@ const vm = require('node:vm');
 const source = readFileSync('public/client-review.js', 'utf8');
 const tick = () => new Promise(resolve => setImmediate(resolve));
 
-function harness(t, { shared, send, capture, scroll, online = true, direct = false, marks = [], relayed = false } = {}) {
+function harness(t, { shared, send, capture, scroll, online = true, direct = false, marks = [], relayed = false,
+  saved = () => {}, sessionStorage = { length: 0 }, getRoute = () => '/' } = {}) {
   const local = shared?.local ?? new Map(), pending = shared?.pending ?? new Map();
   const browser = { onLine: online };
   const events = new Map(), elements = new Map(), sent = [], actions = [];
@@ -23,7 +24,7 @@ function harness(t, { shared, send, capture, scroll, online = true, direct = fal
     document: { querySelectorAll: () => [], getElementById: id => {
       if (!elements.has(id)) elements.set(id, { dataset: {}, classList, hidden: true });
       return elements.get(id);
-    } }, localStorage, sessionStorage: { length: 0 }, structuredClone, navigator: browser, crypto: { randomUUID },
+    } }, localStorage, sessionStorage, structuredClone, navigator: browser, crypto: { randomUUID },
     confirm: () => true, setTimeout: () => 1, clearTimeout() {} };
   vm.runInNewContext(source + '\nglobalThis.create = createClientReview;', context);
   let mode = 'browse', text = '', capturedView = false;
@@ -38,10 +39,10 @@ function harness(t, { shared, send, capture, scroll, online = true, direct = fal
         capturedView = !!image;
         if (image) actions.push('hold captured view');
       } },
-    getText: () => text, clearText: next => { text = next; }, getRoute: () => '/',
+    getText: () => text, clearText: next => { text = next; }, getRoute,
     storage: Promise.resolve(storage), getCanvas: () => undefined, managed: () => false,
     composite: async (image, canvas, legacy, managed, transparent) => image || (transparent ? { drawingOnly: true } : null),
-    label: () => 'Saved', author: () => 'Client', saved() {}, notify() {},
+    label: () => 'Saved', author: () => 'Client', saved, notify() {},
     capturePreview: (_, __, retry) => { actions.push(retry ? 'retry capture' : 'capture'); return capture ? capture() : null; },
     pinFor: () => ({}), onUnavailable: code => actions.push(code), send: async body => {
       sent.push(structuredClone(body));
@@ -88,6 +89,45 @@ test('a local mark starts one private still and releases Browse before capture f
   assert.equal(h.sent.length, 1);
   assert.equal(h.sent[0].text, 'final text');
   assert.ok(h.sent[0].snapshot);
+});
+
+test('clearing the final edit releases the old still even at the same scroll position', async t => {
+  let closed = 0;
+  const h = harness(t, { relayed: true, capture: async () => ({ close() { closed++; } }) });
+  await h.client.start('tab');
+  h.input('first');
+  h.input('');
+  h.input('replacement');
+  await tick();
+  assert.deepEqual(h.actions, ['capture', 'capture']);
+  assert.equal(closed, 1);
+  await h.client.browse();
+  assert.equal(closed, 2);
+});
+
+test('a rendering failure after acknowledgement cannot resurrect a saved operation', async t => {
+  const h = harness(t, { capture: () => ({}), saved() { throw Error('render failed'); } });
+  await h.client.start('tab');
+  h.input('accepted');
+  await h.client.browse();
+  await tick();
+  assert.equal(h.pending.size, 0);
+  assert.equal(h.sent.length, 1);
+  assert.equal(h.client.pendingNotes().length, 0);
+});
+
+test('broken session records do not hide later frozen notes or replace valid database copies', async t => {
+  const entry = id => ({ id, body: { text: id, snapshot: { data: 'fixture' } } });
+  const pending = new Map([['first', entry('first')]]);
+  const records = ['{"id":"first"}', '{', JSON.stringify(entry('last'))];
+  const h = harness(t, { shared: { pending }, sessionStorage: {
+    length: records.length, key: i => 'sitenote.pending:tab:' + ['first', 'bad', 'last'][i],
+    getItem: name => records[['first', 'bad', 'last'].indexOf(name.split(':').at(-1))],
+    removeItem() {}
+  } });
+  await h.client.start('tab');
+  await tick();
+  assert.deepEqual(h.sent.map(body => body.text), ['first', 'last']);
 });
 
 test('a scrolled local preview does not reuse the previous view’s draft image', async t => {
@@ -268,6 +308,23 @@ test('the first marked Live URL view stays visible when the browser cannot track
   assert.equal(h.sent[0].strokes.length, 1);
   await h.client.browse();
   assert.equal(h.capturedView(), false);
+});
+
+test('a blocked text note stays queued until the original page is open', async t => {
+  let route = '/elsewhere';
+  const pending = new Map([['old', { id: 'old', body: { text: 'Keep me' }, canvas: { route_path: '/original', ops: [] } }]]);
+  const h = harness(t, { shared: { pending }, getRoute: () => route });
+  await h.client.start('tab');
+  h.elements.get('client-batch-recover').onclick();
+  await tick();
+  assert.equal(pending.size, 1);
+  assert.equal(h.client.dirty(), false);
+  route = '/original';
+  h.elements.get('client-batch-recover').onclick();
+  await tick();
+  assert.equal(pending.size, 0);
+  assert.equal(h.client.draftText(), 'Keep me');
+  assert.equal(h.sent.length, 0);
 });
 
 test('restored saves keep submission order and a rejected save can be opened as a private draft', async t => {

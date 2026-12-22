@@ -20,7 +20,7 @@ body:
     id: environment
     attributes:
       label: Browser, OS, SiteNote version and app framework
-      placeholder: Chrome on Android, SiteNote 0.5.0, Vite
+      placeholder: Chrome on Android, SiteNote 0.6.0, Vite
     validations:
       required: true
   - type: dropdown

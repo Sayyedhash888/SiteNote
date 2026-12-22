@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.6.0 - 2026-12-22
+
+- Local Bridge prepares a screenshot on the first mark and lets you browse while the note saves. Clearing the last edit also clears the prepared screenshot.
+- Recover failed notes on their original page. A damaged browser record no longer blocks later notes, and display errors after a successful save no longer trigger another upload.
+- Keep review tools and notes accessible on compact screens and after rotating a phone.
+- Enable development updates through Local Bridge for owner previews with `SITENOTE_BRIDGE_HMR=1`.
+- Coding agents can inspect cropped evidence, filter the inbox, and record verification results. New claims are tied to the credential that made them.
+
 ## 0.5.0 - 2026-12-12
 
 - Signed-in owners can use Cloud Render for full-page Live URL snapshots. SiteNote checks framing headers and remembers blocked hosts for seven days.

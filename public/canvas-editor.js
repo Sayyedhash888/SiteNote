@@ -1058,6 +1058,7 @@ export function createCanvasEditor({ wrap, dock, primary, preview, getRoute, get
     return copies.size;
   }
   return {
+    matchesRoute: path => path === routePath(getRoute()),
     begin: setTool, finish: finishInput, undo, refresh, render, reopen, dropPending, isDirty: () => !!changes.size || !!edit?.element.value.trim(),
     usesTools: () => !stopped && !phone?.matches,
     tool: () => tool,

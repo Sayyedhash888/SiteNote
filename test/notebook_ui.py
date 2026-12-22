@@ -230,6 +230,8 @@ class NotebookInteractionTests(unittest.TestCase):
         desktop.goto(self.origin + "/owner/" + keys["owner"], wait_until="networkidle")
         self.assertTrue(desktop.locator("#preview").evaluate("frame => frame.contentDocument === null"))
         frame = desktop.frame_locator("#preview").locator("body")
+        if real_target:
+            self.assertEqual(frame.evaluate("() => location.protocol"), "https:")
         if real_target and "syedhasir-portfolio.vercel.app" in real_target:
             project = desktop.frame_locator("#preview").get_by_role(
                 "heading", name="Operations and MIS Portfolio with AI Assistant")
@@ -315,9 +317,15 @@ class NotebookInteractionTests(unittest.TestCase):
             self.assertGreater(frame.evaluate("() => scrollY"), offset)
         ink = """canvas => canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height)
             .data.some((value, index) => index % 4 === 3 && value > 0)"""
-        # The uninstrumented cross-origin site is matched from sampled tab frames.
-        desktop.wait_for_function("canvas => !(" + ink + ")(canvas)",
-                                  arg=canvas.element_handle(), timeout=3000)
+        # Only a scroll beyond the lowest mark (470px) should clear all ink.
+        displacement = frame.evaluate("() => scrollY") - offset
+        if displacement > 500:
+            desktop.wait_for_function("canvas => !(" + ink + ")(canvas)",
+                                      arg=canvas.element_handle(), timeout=3000)
+        else:
+            frame.evaluate("y => scrollTo({top: y, behavior: 'instant'})", offset)
+            self.assertEqual(frame.evaluate("() => scrollY"), offset)
+            desktop.wait_for_function(ink, arg=canvas.element_handle(), timeout=3000)
         desktop.locator("#marker").click()
         mouse_drag(bounds["x"] + 550, bounds["y"] + 320, 70, 60)
         # Share explicitly to hold this view even if live matching succeeds.

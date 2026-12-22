@@ -233,6 +233,45 @@ class ReviewPolishTests(unittest.TestCase):
         page.locator("#close-notes").tap()
         expect(page.locator("#client-batch-share")).to_be_visible()
 
+    def test_guest_notes_clear_the_toolbar_after_rotation(self):
+        page = self.enter_review(actor="guest", width=320)
+        page.set_viewport_size({"width": 320, "height": 568})
+        self.draw_guest_mark(page)
+        page.wait_for_timeout(500)
+        page.tap("#client-notes")
+        sheet = page.locator("#review-panel")
+        for width, height in ((320, 568), (568, 320), (844, 390), (390, 844)):
+            page.set_viewport_size({"width": width, "height": height})
+            expect(sheet).to_have_attribute("aria-modal", "true")
+            expect(page.locator("#close-notes")).to_be_in_viewport(ratio=1)
+            box = sheet.bounding_box()
+            self.assertAlmostEqual(box["y"] + box["height"], height, delta=1)
+            if width > height:
+                self.assertGreater(box["height"], height * .6)
+            self.assertEqual(sheet.evaluate("el => el.scrollWidth"), sheet.evaluate("el => el.clientWidth"))
+            self.assertTrue(page.locator("#client-controls").evaluate("el => el.inert"))
+        page.tap("#close-notes")
+        expect(page.locator("#client-batch-share")).to_be_visible()
+
+    def test_managed_review_header_and_tools_fit_with_account_and_ai(self):
+        page = self.enter_review(width=320)
+        expect(page.locator("#connection")).to_have_text("Sync live")
+        # Include the controls normally supplied by the signed-in Worker.
+        page.evaluate("""() => {
+          document.querySelector('#project-title').textContent = 'Northwind mobile checkout review';
+          document.querySelector('#account-button').append(document.createElement('button'));
+          document.querySelector('#account-button button').style.width = '44px';
+          document.querySelector('#mcp-connection').hidden = false;
+          const ai = document.querySelector('#send-note-to-ai');
+          ai.hidden = false;
+          ai.lastChild.textContent = 'Browse & send to AI';
+        }""")
+        for width, height in ((320, 568), (390, 844), (568, 320), (640, 360), (960, 640)):
+            page.set_viewport_size({"width": width, "height": height})
+            self.assertGreater(page.locator("#project-title").bounding_box()["width"], 100)
+            for selector in ("#share", "#send-note-to-ai", "#focus-note", "#owner-drawing-tools-more"):
+                expect(page.locator(selector)).to_be_in_viewport(ratio=1)
+
     def test_owner_tools_fit_short_portrait_and_landscape(self):
         page = self.enter_review(width=320)
         for width, height in ((320, 568), (568, 320), (640, 360), (844, 390)):

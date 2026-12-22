@@ -9,12 +9,18 @@ function createClientReview({ preview, send, storage, saved, onUnavailable, auth
   let undoingLegacy, evidencePending, nextOrder = 0, restoring = false;
   let lastDraft, lastMessage, captureFailure, pageGeneration = 0;
   let localFrame;
+  function releaseLocalFrame() {
+    const frame = localFrame;
+    localFrame = undefined;
+    if (frame) void frame.result.then(({ image }) => image?.close?.());
+  }
   // Start the private still with the first mark, before the reviewer finishes
   // typing or drawing. Nothing goes to the room until Browse or Share.
   function prepareLocal(point) {
     if (!local || stopped || committing || captureFailure || !preview.canSnapshot()) return;
     const view = preview.clientView();
     if ((localFrame && localFrame.key === view.key) || !view.viewport.width || !view.viewport.height) return;
+    releaseLocalFrame();
     const result = capturePreview(view.viewport, point).then(image => ({ image }), error => ({ error }));
     localFrame = { key: view.key, result };
   }
@@ -122,7 +128,7 @@ function createClientReview({ preview, send, storage, saved, onUnavailable, auth
   function update() {
     if (stopped || committing) return;
     phase = dirty() ? phaseNames.dirty : preview.mode() === 'browse' ? phaseNames.browse : phaseNames.clean;
-    if (phase === phaseNames.browse || (localFrame && localFrame.key !== preview.clientView().key)) localFrame = undefined;
+    if (phase !== phaseNames.dirty || (localFrame && localFrame.key !== preview.clientView().key)) releaseLocalFrame();
     if (phase === phaseNames.dirty && !getCanvas()?.usesTools?.()) prepareLocal();
     if (phase !== phaseNames.dirty) captureFailure = undefined;
     persistDraft();
@@ -130,7 +136,7 @@ function createClientReview({ preview, send, storage, saved, onUnavailable, auth
   }
   function discardDraft(confirmFirst = true) {
     if (committing || (confirmFirst && items() > 1 && !confirm('Discard this unsaved draft?'))) return false;
-    localFrame = undefined;
+    releaseLocalFrame();
     const marks = tracks().map(mark => mark.id);
     getCanvas()?.wipe();
     preview.clearCaptured({ strokes: marks, labels: marks });
@@ -173,20 +179,9 @@ function createClientReview({ preview, send, storage, saved, onUnavailable, auth
         entry.failed = false;
         paint();
         for (let attempt = 0; attempt < 3 && !stopped; attempt++) {
+          let result;
           try {
-            const result = await send(entry.body, () => { void remember(entry); });
-            queue.delete(entry.id);
-            await remember(entry, true);
-            if (entry.canvas) getCanvas()?.accepted(entry.canvas, false);
-            saved(result.note, entry.id);
-            pendingChanged();
-            const confirmed = !!result.note?.before?.id;
-            if (entry.body.snapshot && !confirmed) {
-              entry.reason = report('Snapshot storage', 'The server did not confirm a saved image.');
-              notify(entry.reason);
-            }
-            savedStatus(confirmed, entry.reason);
-            break;
+            result = await send(entry.body, () => { void remember(entry); });
           } catch (error) {
             entry.failed = true;
             entry.reason = report('Note upload', error);
@@ -198,7 +193,27 @@ function createClientReview({ preview, send, storage, saved, onUnavailable, auth
             if (error.status === 410) { onUnavailable(error.code || 'LINK_EXPIRED'); return; }
             if (entry.blocked || navigator.onLine === false || attempt === 2) return;
             await delay(350 * 2 ** attempt);
+            continue;
           }
+          // Once acknowledged, only local reconciliation remains. Never requeue it.
+          queue.delete(entry.id);
+          await remember(entry, true);
+          if (stopped) return;
+          const confirmed = !!result.note?.before?.id;
+          if (entry.body.snapshot && !confirmed) {
+            entry.reason = report('Snapshot storage', 'The server did not confirm a saved image.');
+            notify(entry.reason);
+          }
+          savedStatus(confirmed, entry.reason);
+          try {
+            if (entry.canvas) getCanvas()?.accepted(entry.canvas, false);
+            saved(result.note, entry.id);
+            pendingChanged();
+          } catch (error) {
+            report('Review display', error);
+            notify('Note saved. Refresh the review to see the latest changes.');
+          }
+          break;
         }
       }
     })();
@@ -245,7 +260,8 @@ function createClientReview({ preview, send, storage, saved, onUnavailable, auth
       (firstShape ? [firstShape.x, firstShape.y].map(n => Math.max(0, Math.min(100, n))) : [50, 50]);
     const witness = local && hasMarks && !chosen ? preview.inspectPoint?.(position) : undefined;
     const prepared = !chosen && !retryCapture && localFrame && localFrame.key === current.key ? localFrame : null;
-    localFrame = undefined;
+    if (prepared) localFrame = undefined;
+    else releaseLocalFrame();
     const browseLocally = local && !chosen && !afterCapture && !keepView && !retryCapture;
     committing = (async () => {
       let tracked = false;
@@ -334,13 +350,22 @@ function createClientReview({ preview, send, storage, saved, onUnavailable, auth
       notify(report('Draft recovery', error));
       return [];
     });
-    for (const item of stored) queue.set(item.id, item);
+    const prefix = 'sitenote.pending:' + id + ':';
+    function restoreEntry(entry, name) {
+      if (!entry?.id || typeof entry.id !== 'string' || typeof entry.body?.text !== 'string' ||
+          (name && name !== prefix + entry.id)) {
+        notify('A damaged pending note could not be restored.');
+        return;
+      }
+      queue.set(entry.id, entry);
+    }
+    for (const item of stored) restoreEntry(item);
     try {
       for (let i = 0; i < sessionStorage.length; i++) {
         const name = sessionStorage.key(i);
-        if (name?.startsWith('sitenote.pending:' + id + ':')) {
-          const entry = JSON.parse(sessionStorage.getItem(name));
-          queue.set(entry.id, entry);
+        if (name?.startsWith(prefix)) {
+          try { restoreEntry(JSON.parse(sessionStorage.getItem(name)), name); }
+          catch { notify('A damaged pending note could not be restored.'); }
         }
       }
     } catch (error) { notify(report('Session recovery', error)); }
@@ -389,7 +414,12 @@ function createClientReview({ preview, send, storage, saved, onUnavailable, auth
     const editor = getCanvas();
     try {
       if (reopen) {
-        const route = entry.canvas?.route_path || getRoute();
+        const route = getRoute();
+        const original = entry.canvas?.route_path || entry.body.route_path;
+        if (original && !(editor ? editor.matchesRoute(original) : original === route)) {
+          notify('Return to the original preview page to reopen this draft.');
+          return;
+        }
         if (editor && entry.canvas?.ops.length && await editor.reopen(entry.canvas)) {
           notify('Recovered conflicting drawings as copies.');
         }
@@ -461,6 +491,6 @@ function createClientReview({ preview, send, storage, saved, onUnavailable, auth
   return { start, mark: update, update, prepareLocal, begin: update, dirty, discard: discardDraft, browse: transitionToBrowse, draftText,
     legacyUndo, phase: () => phase, exportEvidence, pendingNotes: () => [...queue.values()].map(entry => entry.body),
     evidencePending(value) { evidencePending = value; paint(); },
-    stop() { persistDraft(); stopped = true; stopCapture?.(); paint(); window.removeEventListener('online', drain); window.removeEventListener('pagehide', pagehide);
+    stop() { persistDraft(); stopped = true; releaseLocalFrame(); stopCapture?.(); paint(); window.removeEventListener('online', drain); window.removeEventListener('pagehide', pagehide);
       clearTimeout(statusTimer); } };
 }
